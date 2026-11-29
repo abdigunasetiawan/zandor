@@ -5,7 +5,7 @@ use crate::core::automation::{fmt_time, next_run, parse_local, run_task, Automat
 use crate::core::projects::{now_ms, ProjectStore};
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme, H3};
-use crate::ui::{button, icon_button, select, switch, ButtonVariant, ControlSize, TextInput, TypeExt};
+use crate::ui::{banner, button, card, empty_state, icon_button, select, switch, BannerTone, ButtonVariant, ControlSize, SurfaceKind, TextInput, TypeExt};
 use gpui::{div, prelude::*, AnyElement, Context, Entity, FontWeight, IntoElement, SharedString, Window};
 
 const DAYS: [&str; 7] = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"];
@@ -126,9 +126,10 @@ impl Render for AutomationPage {
         let now = now_ms();
 
         let mut body = div().flex().flex_col().gap(t.space(3));
-        body = body
-            .child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("auto.openOnly")))
-            .child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("auto.noAutoApprove")));
+        body = body.child(
+            banner(BannerTone::Neutral, i.t("auto.openOnly"))
+                .description(i.t("auto.noAutoApprove")),
+        );
 
         if let Some(f) = &self.form {
             let field = |label: String, el: AnyElement| div().flex().flex_col().gap(t.space(1)).child(div().font_weight(FontWeight::MEDIUM).child(label)).child(el);
@@ -185,15 +186,11 @@ impl Render for AutomationPage {
                 }
             };
             body = body.child(
-                div()
+                card(&t, SurfaceKind::Chrome)
                     .flex()
                     .flex_col()
                     .gap(t.space(3))
                     .p(t.space(4))
-                    .rounded(t.rem(rem::RADIUS_LG))
-                    .border_1()
-                    .border_color(t.colors.border)
-                    .bg(t.colors.surface)
                     .child(field(i.t("auto.name"), f.name.clone().into_any_element()))
                     .child(field(
                         i.t("auto.project"),
@@ -227,7 +224,7 @@ impl Render for AutomationPage {
         }
 
         if st.tasks.is_empty() && self.form.is_none() {
-            body = body.child(div().py(t.space(4)).text_color(t.colors.fg_muted).child(i.t("auto.empty")));
+            body = body.child(empty_state("clock", "", i.t("auto.empty")).compact(true));
         }
         for task in &st.tasks {
             let running = st.running.contains(&task.id);
@@ -242,13 +239,11 @@ impl Render for AutomationPage {
             };
             let (id1, id2, id3, id4) = (task.id.clone(), task.id.clone(), task.id.clone(), task.clone());
             body = body.child(
-                div()
+                card(&t, SurfaceKind::Chrome)
                     .flex()
                     .flex_col()
                     .gap(t.space(2))
                     .p(t.space(3))
-                    .rounded(t.rem(rem::RADIUS_LG))
-                    .bg(t.colors.surface)
                     .child(
                         div()
                             .flex()
@@ -294,14 +289,17 @@ impl Render for AutomationPage {
                     .flex()
                     .items_center()
                     .gap(t.space(2))
-                    .when(!embedded, |d| d.child(icon_button("auto-back", "arrow_left", i.t("mem.back")).on_click(cx.listener(|s, _, _, cx| s.app.update(cx, |a, cx| a.push("/", cx))))))
-                    .child(div().flex_1().typo(&t, H3).child(i.t("auto.title")))
+                    .when(!embedded, |d| {
+                        d.child(icon_button("auto-back", "arrow_left", i.t("mem.back")).on_click(cx.listener(|s, _, _, cx| s.app.update(cx, |a, cx| a.push("/", cx)))))
+                            .child(div().flex_1().typo(&t, H3).child(i.t("auto.title")))
+                    })
+                    .when(embedded, |d| d.child(div().flex_1()))
                     .child(button("auto-new").label(i.t("auto.new")).variant(ButtonVariant::Solid).size(ControlSize::Sm).on_click(cx.listener(|s, _, _, cx| s.open_form(None, cx)))),
             )
             .child(body);
         if embedded {
             return div().w_full().child(col).into_any_element();
         }
-        div().id("auto-page").flex().flex_col().size_full().overflow_y_scroll().bg(t.colors.frame).child(col).into_any_element()
+        div().id("auto-page").flex().flex_col().size_full().overflow_y_scroll().bg(t.colors.bg).child(col).into_any_element()
     }
 }

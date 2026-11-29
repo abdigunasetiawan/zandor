@@ -112,7 +112,7 @@ impl RenderOnce for MenuItem {
             .gap(t.space(2))
             .min_h(t.rem(rem::CONTROL_MD))
             .px(t.space(2))
-            .rounded(t.rem(rem::RADIUS_MD))
+            .rounded(t.inner_radius(rem::RADIUS_LG, rem::SPACE[1]))
             .text_size(t.rem(t.ty(crate::theme::BUTTON).size))
             .text_color(fg)
             .when(described, |d| d.items_start().py(t.space(2)))
@@ -216,8 +216,13 @@ impl RenderOnce for Tabs {
             .flex_none()
             .gap(t.space(1))
             .when(!self.nav, |d| d.p(t.space(1)).rounded(t.rem(rem::RADIUS_LG)).bg(c.segment))
-            .when(self.nav, |d| d.gap(t.space(1) * 0.5).pr(t.space(2)).min_h_full().w_full().border_r_1().border_color(c.border))
+            .when(self.nav, |d| d.gap(t.space(1) * 0.5).pr(t.space(2)).min_h_full().w_full().border_r_1().border_color(c.border_soft))
             .when(self.vertical, |d| d.flex_col());
+        let tab_radius = if self.nav {
+            t.rem(rem::RADIUS_MD)
+        } else {
+            t.inner_radius(rem::RADIUS_LG, rem::SPACE[1])
+        };
         for (i, it) in self.items.into_iter().enumerate() {
             let active = it.value == self.value;
             let fg = c.fg;
@@ -232,9 +237,7 @@ impl RenderOnce for Tabs {
                 .whitespace_nowrap()
                 .when(!self.nav, |d| d.h(t.rem(rem::CONTROL_MD)).px(t.space(3)))
                 .when(self.nav, |d| d.h(t.rem(rem::CONTROL_SM)).px(t.space(2)).overflow_hidden())
-                .border_1()
-                .border_color(gpui::transparent_black())
-                .rounded(t.rem(rem::RADIUS_MD))
+                .rounded(tab_radius)
                 .text_size(t.rem(t.ty(crate::theme::BUTTON).size))
                 .font_weight(FontWeight(t.ty(crate::theme::BUTTON).weight))
                 .text_color(if active { c.fg } else { c.fg_muted })
@@ -358,7 +361,7 @@ impl RenderOnce for Dialog {
             .p(t.space(5))
             .border_1()
             .border_color(c.border)
-            .rounded(t.rem(rem::RADIUS_LG))
+            .rounded(t.rem(rem::RADIUS_XL))
             .bg(c.raised)
             .text_color(c.fg)
             .shadow(t.shadow_3())

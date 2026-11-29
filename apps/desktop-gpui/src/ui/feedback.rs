@@ -36,24 +36,27 @@ impl RenderOnce for Badge {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = cx.global::<Theme>();
         let c = &t.colors;
-        let clear = gpui::transparent_black();
-        let (bg, border, fg) = match self.tone {
-            BadgeTone::Neutral => (c.raised, c.border, c.fg),
-            BadgeTone::Outline => (clear, c.border_strong, c.fg_muted),
-            BadgeTone::Danger => (clear, c.danger, c.danger),
-            BadgeTone::Success => (clear, c.success, c.success),
-            BadgeTone::Warning => (clear, c.warning, c.warning),
+        let (bg, fg) = match self.tone {
+            BadgeTone::Neutral => (c.accent, c.on_accent),
+            BadgeTone::Outline => (c.surface, c.fg_muted),
+            BadgeTone::Danger => (c.danger, gpui::white()),
+            BadgeTone::Success => (c.success, gpui::white()),
+            BadgeTone::Warning => (c.warning, gpui::white()),
         };
+        let (a1, a2) = if t.dark { (0.24, 0.14) } else { (0.055, 0.03) };
+        let shadow = vec![
+            gpui::BoxShadow { color: gpui::black().opacity(a1), offset: gpui::point(gpui::px(0.), gpui::px(1.)), blur_radius: gpui::px(2.), spread_radius: gpui::px(0.), inset: false },
+            gpui::BoxShadow { color: gpui::black().opacity(a2), offset: gpui::point(gpui::px(0.), gpui::px(2.)), blur_radius: gpui::px(6.), spread_radius: gpui::px(0.), inset: false },
+        ];
         div()
             .flex()
             .flex_none()
             .items_center()
             .px(t.space(2))
             .h(t.space(5))
-            .border_1()
-            .border_color(border)
             .rounded(t.rem(rem::RADIUS_FULL))
             .bg(bg)
+            .shadow(shadow)
             .text_color(fg)
             .text_size(t.rem(t.ty(crate::theme::SMALL).size))
             .font_weight(FontWeight(t.ty(crate::theme::LABEL).weight))
@@ -105,27 +108,23 @@ impl RenderOnce for Kbd {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = cx.global::<Theme>();
         let parts: Vec<String> = self.keys.split('+').filter(|s| !s.is_empty()).map(String::from).collect();
-        let n = parts.len();
-        let mut row = div().flex().items_center().gap(t.space(1));
-        for (i, p) in parts.into_iter().enumerate() {
+        let mut row = div().flex().flex_none().items_center().gap(t.rem(0.125));
+        for p in parts {
             row = row.child(
                 div()
-                    .min_w(t.space(4))
+                    .min_w(t.rem(1.125))
                     .px(t.space(1))
                     .border_1()
-                    .border_color(t.colors.border)
-                    .rounded(t.rem(rem::RADIUS_SM))
-                    .bg(t.colors.raised)
+                    .border_color(t.colors.border_soft)
+                    .rounded(t.rem(rem::RADIUS_XS))
+                    .bg(t.colors.surface)
                     .text_color(t.colors.fg_muted)
                     .font_family(t.font_code.clone())
                     .text_size(t.rem(t.ty(crate::theme::SMALL).size))
-                    .line_height(gpui::relative(1.3))
+                    .line_height(gpui::relative(1.25))
                     .text_center()
                     .child(p),
             );
-            if i + 1 < n {
-                row = row.child(div().mx(t.space(1)).text_color(t.colors.fg_subtle).child("+"));
-            }
         }
         row
     }

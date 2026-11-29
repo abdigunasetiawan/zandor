@@ -18,7 +18,8 @@ fn pre(t: &Theme, id: SharedString) -> gpui::Stateful<gpui::Div> {
 
 /// DiffBlock: baris bernomor (tambah/hapus/konteks/hunk).
 pub(crate) fn diff_block(t: &Theme, i: &I18n, id: impl Into<SharedString>, rows: &[DiffRow]) -> AnyElement {
-    let mut col = div().flex().flex_col().rounded(t.rem(rem::RADIUS_MD)).bg(t.colors.bg);
+    let inner_r = t.inner_radius(rem::RADIUS_MD, rem::SPACE[1]);
+    let mut col = div().flex().flex_col().rounded(inner_r).bg(t.colors.bg);
     let line = |kind: RowKind, no: Option<u32>, text: String| {
         let (fg, bg) = match kind {
             RowKind::Add => (t.colors.success, Some(mix(t.colors.success, 0.12))),
@@ -53,7 +54,8 @@ fn output_pre(t: &Theme, i: &I18n, id: SharedString, text: &str) -> AnyElement {
         body.push('\n');
         body.push_str(&i.tp("tool.more", &[("n", &(lines.len() - MAX_ROWS).to_string())]));
     }
-    pre(t, id).p(t.space(2)).rounded(t.rem(rem::RADIUS_MD)).bg(t.colors.bg).child(body).into_any_element()
+    let inner_r = t.inner_radius(rem::RADIUS_MD, rem::SPACE[1]);
+    pre(t, id).p(t.space(2)).rounded(inner_r).bg(t.colors.bg).child(body).into_any_element()
 }
 
 fn file_path(t: &Theme, p: &tv::SplitPath) -> gpui::Div {
@@ -171,7 +173,7 @@ fn body(t: &Theme, i: &I18n, pid: &str, tool: &str, st: &ToolState, v: &ToolView
             col = col.child(label(t, i.t("tool.command"))).child(
                 pre(t, id("c"))
                     .p(t.space(2))
-                    .rounded(t.rem(rem::RADIUS_MD))
+                    .rounded(t.inner_radius(rem::RADIUS_MD, rem::SPACE[1]))
                     .bg(t.colors.bg)
                     .child(div().flex().child(div().flex_none().text_color(t.colors.fg_subtle).child("$ ")).child(div().flex_1().min_w_0().child(v.command.clone().unwrap_or_else(|| v.target.clone())))),
             );
@@ -348,14 +350,10 @@ pub(super) fn tool_card(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, p: &Mes
             );
         }
     }
-    div()
+    crate::ui::card(t, crate::ui::SurfaceKind::Inset)
         .flex()
         .flex_col()
         .w_full()
-        .rounded(t.rem(rem::RADIUS_MD))
-        // semua langkah proses (Thinking dan tool) selalu berbingkai, `border` yang sama
-        .border_1()
-        .border_color(t.colors.border)
         .child(row)
         .when(open, |d| d.child(body(t, i, &p.id, tool, st, &v)))
         .into_any_element()
@@ -447,36 +445,19 @@ fn resume_step(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, note: &str, turn
 
 /// Baris "proses terputus" di bawah giliran asisten + tombol Lanjutkan (hanya pada giliran terakhir saat sesi idle).
 fn interrupted_notice(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, ctx: &TurnCtx, turn_id: &str) -> AnyElement {
-    let mut row = div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(t.space(2))
-        .px(t.space(3))
-        .py(t.space(2))
-        .rounded(t.rem(rem::RADIUS_LG))
-        .border_1()
-        .border_color(t.colors.border_soft)
-        .bg(t.colors.surface)
-        .child(icon("octagon_x").size(IconSize::Sm).color(t.colors.fg_muted))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .child(div().font_weight(gpui::FontWeight::MEDIUM).child(i.t("chat.interrupted.title")))
-                .child(div().small(t).text_color(t.colors.fg_muted).child(i.t(if ctx.can_resume { "chat.interrupted.desc" } else { "chat.interrupted.descOld" }))),
-        );
+    let mut b = crate::ui::banner(crate::ui::BannerTone::Neutral, i.t("chat.interrupted.title"))
+        .icon("octagon_x")
+        .description(i.t(if ctx.can_resume { "chat.interrupted.desc" } else { "chat.interrupted.descOld" }));
     if ctx.can_resume {
         let (me, sid) = (me.clone(), ctx.sid.clone());
-        row = row.child(
+        b = b.action(
             crate::ui::button(SharedString::from(format!("resume-{turn_id}")))
                 .size(ControlSize::Sm)
                 .variant(ButtonVariant::Solid)
                 .leading_icon("play")
                 .label(i.t("chat.resume"))
                 .tooltip_text(i.t("chat.resume.hint"))
+                .radius(t.inner_radius(rem::RADIUS_LG, rem::SPACE[2]))
                 .on_click(move |_, _, cx| {
                     let visible = cx.global::<I18n>().t("chat.resume.prompt");
                     let r = me.update(cx, |s, cx| s.chat.update(cx, |c, cx| c.resume(&sid, visible, cx)));
@@ -486,7 +467,7 @@ fn interrupted_notice(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, ctx: &Tur
                 }),
         );
     }
-    row.into_any_element()
+    b.into_any_element()
 }
 
 /// ProcessBlock.
@@ -590,13 +571,9 @@ fn part_el(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, p: &MessagePart, exp
             let me = me.clone();
             let k2 = key.clone();
             Some(
-                div()
+                crate::ui::card(t, crate::ui::SurfaceKind::Inset)
                     .flex()
                     .flex_col()
-                    .rounded(t.rem(rem::RADIUS_MD))
-                    // semua langkah proses (Thinking dan tool) selalu berbingkai, `border` yang sama
-                    .border_1()
-                    .border_color(t.colors.border)
                     .child(
                         div()
                             .id(SharedString::from(format!("rs-{}", p.id)))
@@ -688,18 +665,21 @@ pub(super) fn assistant_msg(t: &Theme, i: &I18n, cx: &App, me: &WeakEntity<ChatP
         col = col.child(div().small(t).text_color(t.colors.danger).child(if e.name == "MessageAbortedError" { i.t("chat.aborted") } else { e.message.clone() }));
     }
     if let Some(model) = &info.model_id {
-        let mut meta = div().flex().flex_wrap().items_center().gap(t.space(2)).min_w_0().small(t).text_color(t.colors.fg_subtle);
+        let sep_pair = |el: gpui::Div| {
+            div().flex().flex_none().items_center().gap(t.space(1)).child("•").child(el)
+        };
+        let mut meta = div().flex().flex_wrap().items_center().gap(t.space(1)).min_w_0().small(t).text_color(t.colors.fg_subtle);
         meta = meta.child(crate::shell::widgets::model_logo(t, cx, info.provider_id.as_deref(), Some(model), provider_name, streaming, &format!("ml-{}", info.id)));
         if !provider_name.is_empty() {
-            meta = meta.child(div().text_color(t.colors.fg_muted).child(provider_name.to_string()));
+            meta = meta.child(div().flex_none().text_color(t.colors.fg_muted).child(provider_name.to_string()));
         }
-        meta = meta.child("•").child(div().font_family(t.font_code.clone()).child(model.clone()));
+        meta = meta.child(sep_pair(div().font_family(t.font_code.clone()).child(model.clone())));
         if done {
             if let Some(c) = info.completed {
-                meta = meta.child("•").child(fmt_secs(i, tv::elapsed_seconds(c - info.created)));
+                meta = meta.child(sep_pair(div().child(fmt_secs(i, tv::elapsed_seconds(c - info.created)))));
                 use chrono::TimeZone;
                 let when = chrono::Local.timestamp_millis_opt(c as i64).single().map(|d| d.format("%-d %b %H.%M").to_string()).unwrap_or_default();
-                meta = meta.child("•").child(when);
+                meta = meta.child(sep_pair(div().child(when)));
             }
         }
         col = col.child(div().flex().items_center().justify_between().gap(t.space(3)).mt(t.space(2)).child(meta).children(if done { toolbar } else { None }));

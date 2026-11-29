@@ -62,6 +62,9 @@ pub struct Button {
     round: bool,
     square_right: bool,
     soft_border: bool,
+    full_width: bool,
+    align_start: bool,
+    custom_radius: Option<gpui::Pixels>,
     /// Toggle aktif berwarna sukses (port `.composer__toggle[aria-pressed]`: teks hijau + tint 18%, hover 28%).
     success_on: bool,
     /// Tombol di atas permukaan berwarna sendiri (mis. latar blok kode dari tema editor): ikon/teks memakai warna ini,
@@ -87,6 +90,9 @@ pub fn button(id: impl Into<ElementId>) -> Button {
         round: false,
         square_right: false,
         soft_border: false,
+        full_width: false,
+        align_start: false,
+        custom_radius: None,
         success_on: false,
         on_surface: None,
         children: Vec::new(),
@@ -126,6 +132,19 @@ impl Button {
     /// Garis tepi `border-soft` + latar transparan (kontrol di dalam kartu composer).
     pub fn soft(mut self, v: bool) -> Self {
         self.soft_border = v;
+        self
+    }
+    pub fn full_width(mut self, v: bool) -> Self {
+        self.full_width = v;
+        self
+    }
+    pub fn align_start(mut self, v: bool) -> Self {
+        self.align_start = v;
+        self
+    }
+    /// Radius kustom (mis. hasil rumus nested border radius dari wadah induk).
+    pub fn radius(mut self, r: gpui::Pixels) -> Self {
+        self.custom_radius = Some(r);
         self
     }
     pub fn tooltip_text(mut self, t: impl Into<SharedString>) -> Self {
@@ -189,15 +208,16 @@ impl RenderOnce for Button {
             ButtonVariant::Solid => (c.accent, gpui::transparent_black(), c.on_accent),
             ButtonVariant::Outline => (c.hover, gpui::transparent_black(), c.fg),
             ButtonVariant::Ghost => (gpui::transparent_black(), gpui::transparent_black(), c.fg),
-            ButtonVariant::Danger => (c.hover, gpui::transparent_black(), c.danger),
+            ButtonVariant::Danger => (c.surface, gpui::transparent_black(), c.danger),
         };
         let (hover_bg, active_bg) = match self.variant {
             ButtonVariant::Solid => (c.accent, c.accent),
             ButtonVariant::Ghost => (c.hover, c.active),
+            ButtonVariant::Danger => (c.hover, c.active),
             _ => (c.active, c.border_strong),
         };
         let solid = self.variant == ButtonVariant::Solid;
-        let bg = if self.pressed { c.active } else { bg };
+        let bg = if self.pressed && !solid { c.active } else { bg };
         let (bg, border) = if self.soft_border && !solid && self.variant != ButtonVariant::Danger {
             (if self.pressed { c.active } else { gpui::transparent_black() }, c.border_soft)
         } else {
@@ -205,23 +225,25 @@ impl RenderOnce for Button {
         };
         let hover_bg = if self.soft_border && !solid { c.hover } else { hover_bg };
         let (bg, fg, hover_bg) = if self.success_on { (c.success.opacity(0.18), c.success, c.success.opacity(0.28)) } else { (bg, fg, hover_bg) };
-        let (bg, fg, hover_bg) = match self.on_surface {
-            Some(s) => (if self.pressed { s.opacity(0.2) } else { gpui::transparent_black() }, s, s.opacity(0.14)),
-            None => (bg, fg, hover_bg),
+        let (bg, fg, hover_bg, active_bg) = match self.on_surface {
+            Some(s) => (if self.pressed { s.opacity(0.2) } else { gpui::transparent_black() }, s, s.opacity(0.14), s.opacity(0.22)),
+            None => (bg, fg, hover_bg, active_bg),
         };
 
         let mut el = div()
             .id(self.id)
             .flex()
-            .flex_none()
+            .when(!self.full_width, |d| d.flex_none())
+            .when(self.full_width, |d| d.w_full())
             .items_center()
-            .justify_center()
+            .when(self.align_start, |d| d.justify_start())
+            .when(!self.align_start, |d| d.justify_center())
             .gap(t.space(2))
             .h(h)
             .border_1()
             .border_color(border)
             .when(self.round, |d| d.rounded_full())
-            .when(!self.round, |d| d.rounded(t.rem(rem::RADIUS_MD)))
+            .when(!self.round, |d| d.rounded(self.custom_radius.unwrap_or_else(|| t.rem(rem::RADIUS_MD))))
             .when(self.square_right, |d| d.rounded_tr_none().rounded_br_none())
             .bg(bg)
             .text_color(fg)

@@ -1,13 +1,20 @@
-//! Color picker standar: kotak saturasi (kiri→kanan) × kecerahan (bawah→atas) dan bilah hue pelangi di bawahnya.
-//! Dipakai dialog kustomisasi project. Memancarkan `ColorPicked("#rrggbb")` saat pengguna memilih;
-//! `set_hex` menyelaraskan pemilih dengan kolom hex tanpa memancarkan peristiwa.
+//! Color picker standar modern: pratinjau warna + bidang saturasi/kecerahan 2D mulus (gradien GPU),
+//! slider hue pelangi mulus, input HEX + salin, serta kartu format RGB/CMYK/HSV/HSL.
+//! Memancarkan `ColorPicked("#rrggbb")` saat pengguna memilih/mengetik; `set_hex` menyelaraskan tanpa loop.
+use super::button::{icon_button, ControlSize};
+use super::surface::{surface, SurfaceKind};
+use super::text_input::{InputChanged, TextInput};
+use super::typo::TypeExt;
+use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
-use gpui::{canvas, div, point, prelude::*, px, size, Bounds, Context, EventEmitter, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Rgba, Window};
+use gpui::{
+    canvas, div, linear_color_stop, linear_gradient, prelude::*, px, Bounds, ClipboardItem, Context,
+    Entity, EventEmitter, FontWeight, Hsla, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
+    Pixels, Rgba, SharedString, Window,
+};
+use std::time::Duration;
 
 pub struct ColorPicked(pub String);
-
-const CELLS: usize = 28;
-const HUE_STEPS: usize = 72;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Drag {
@@ -23,6 +30,8 @@ pub struct ColorPicker {
     square: Option<Bounds<Pixels>>,
     bar: Option<Bounds<Pixels>>,
     drag: Drag,
+    hex_input: Entity<TextInput>,
+    copied: Option<&'static str>,
 }
 impl EventEmitter<ColorPicked> for ColorPicker {}
 
@@ -57,6 +66,34 @@ pub fn rgb_to_hsv(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
     (if h < 0. { h + 360. } else { h }, if max == 0. { 0. } else { d / max }, max)
 }
 
+/// Konversi RGB `[0, 1]` ke persen CMYK bulat `(C, M, Y, K)`.
+pub fn rgb_to_cmyk(r: f32, g: f32, b: f32) -> (u8, u8, u8, u8) {
+    let (r, g, b) = (r.clamp(0., 1.), g.clamp(0., 1.), b.clamp(0., 1.));
+    let k = 1. - r.max(g).max(b);
+    if 1. - k <= 1e-6 {
+        return (0, 0, 0, 100);
+    }
+    let denom = 1. - k;
+    let c = ((1. - r - k) / denom * 100.).round().clamp(0., 100.) as u8;
+    let m = ((1. - g - k) / denom * 100.).round().clamp(0., 100.) as u8;
+    let y = ((1. - b - k) / denom * 100.).round().clamp(0., 100.) as u8;
+    let k = (k * 100.).round().clamp(0., 100.) as u8;
+    (c, m, y, k)
+}
+
+/// Konversi HSV ke HSL `(H°, S%, L%)`, mempertahankan `hue` ketika akromatik.
+pub fn hsv_to_hsl(h: f32, s: f32, v: f32) -> (u16, u8, u8) {
+    let h_norm = ((h % 360.) + 360.) % 360.;
+    let (s, v) = (s.clamp(0., 1.), v.clamp(0., 1.));
+    let l = v * (1. - s * 0.5);
+    let sl = if l <= 1e-6 || l >= 1. - 1e-6 { 0. } else { (v - l) / l.min(1. - l) };
+    (
+        (h_norm.round() as u16) % 360,
+        (sl * 100.).round().clamp(0., 100.) as u8,
+        (l * 100.).round().clamp(0., 100.) as u8,
+    )
+}
+
 fn rgba(h: f32, s: f32, v: f32) -> Rgba {
     let (r, g, b) = hsv_to_rgb(h, s, v);
     Rgba { r, g, b, a: 1. }
@@ -70,9 +107,50 @@ fn to_hex(h: f32, s: f32, v: f32) -> String {
 
 impl ColorPicker {
     pub fn new(hex: &str, cx: &mut Context<Self>) -> Self {
-        let mut me = Self { hue: 0., sat: 0., val: 1., square: None, bar: None, drag: Drag::None };
+        let hex_input = cx.new(|cx| {
+            let mut ti = TextInput::new(cx, "#000000");
+            ti.bare = true;
+            ti.size = ControlSize::Sm;
+            ti
+        });
+        let mut me = Self { hue: 0., sat: 0., val: 1., square: None, bar: None, drag: Drag::None, hex_input, copied: None };
+        cx.subscribe(&me.hex_input, |this, _, ev: &InputChanged, cx| this.on_hex_typed(&ev.0, cx)).detach();
         me.set_hex(hex, cx);
+        me.sync_hex_input(cx);
         me
+    }
+
+    fn current_hex(&self) -> String {
+        to_hex(self.hue, self.sat, self.val)
+    }
+
+    fn sync_hex_input(&self, cx: &mut Context<Self>) {
+        let target = self.current_hex();
+        if self.hex_input.read(cx).text().trim().to_ascii_lowercase() != target {
+            self.hex_input.update(cx, |ti, cx| ti.set_text(target, cx));
+        }
+    }
+
+    fn on_hex_typed(&mut self, raw: &str, cx: &mut Context<Self>) {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let cand = if trimmed.starts_with('#') { trimmed.to_string() } else { format!("#{trimmed}") };
+        let Some(c) = crate::core::appearance::parse_color(&cand) else { return };
+        let c: Rgba = c.into();
+        let (h, s, v) = rgb_to_hsv(c.r, c.g, c.b);
+        let new_hex = to_hex(h, s, v);
+        if new_hex == self.current_hex() {
+            return;
+        }
+        if s > 0.001 && v > 0.001 {
+            self.hue = h;
+        }
+        self.sat = s;
+        self.val = v;
+        cx.emit(ColorPicked(new_hex));
+        cx.notify();
     }
 
     /// Selaraskan dengan nilai hex (abaikan bila bukan warna valid). Tidak memancarkan peristiwa.
@@ -80,7 +158,8 @@ impl ColorPicker {
         let Some(c) = crate::core::appearance::parse_color(hex) else { return };
         let c: Rgba = c.into();
         let (h, s, v) = rgb_to_hsv(c.r, c.g, c.b);
-        if to_hex(self.hue, self.sat, self.val) == to_hex(h, s, v) {
+        if self.current_hex() == to_hex(h, s, v) {
+            self.sync_hex_input(cx);
             return;
         }
         // Abu-abu/hitam tidak punya hue bermakna: pertahankan hue yang ada.
@@ -89,12 +168,32 @@ impl ColorPicker {
         }
         self.sat = s;
         self.val = v;
+        self.sync_hex_input(cx);
         cx.notify();
     }
 
     fn emit_color(&mut self, cx: &mut Context<Self>) {
-        cx.emit(ColorPicked(to_hex(self.hue, self.sat, self.val)));
+        let hex = self.current_hex();
+        self.sync_hex_input(cx);
+        cx.emit(ColorPicked(hex));
         cx.notify();
+    }
+
+    fn copy_value(&mut self, tag: &'static str, value: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(value));
+        self.copied = Some(tag);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(1400)).await;
+            this.update(cx, |s, cx| {
+                if s.copied == Some(tag) {
+                    s.copied = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn pick(&mut self, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) {
@@ -117,51 +216,75 @@ impl ColorPicker {
 impl Render for ColorPicker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.global::<Theme>().clone();
+        let i = cx.global::<I18n>().clone();
+        let uid = cx.entity_id().as_u64();
         let (sq_entity, bar_entity) = (cx.entity(), cx.entity());
         let (hue, sat, val) = (self.hue, self.sat, self.val);
-        let width = t.rem(14.);
-        let marker = t.space(4);
-        let current = crate::core::appearance::parse_color(&to_hex(hue, sat, val));
+        let inner_r = t.inner_radius(rem::RADIUS_XL, rem::SPACE[2]);
+        let current_rgba = rgba(hue, sat, val);
+        let current_hsla: Hsla = current_rgba.into();
+        let pure_hue: Hsla = rgba(hue, 1., 1.).into();
+        let hex = self.current_hex();
+
+        let (r_f, g_f, b_f) = hsv_to_rgb(hue, sat, val);
+        let (r8, g8, b8) = (
+            (r_f.clamp(0., 1.) * 255.).round() as u8,
+            (g_f.clamp(0., 1.) * 255.).round() as u8,
+            (b_f.clamp(0., 1.) * 255.).round() as u8,
+        );
+        let (cm, ym, yl, kk) = rgb_to_cmyk(r_f, g_f, b_f);
+        let (hsl_h, hsl_s, hsl_l) = hsv_to_hsl(hue, sat, val);
+        let hsv_h = ((((hue % 360.) + 360.) % 360.).round() as u16) % 360;
+        let hsv_s = (sat.clamp(0., 1.) * 100.).round() as u8;
+        let hsv_v = (val.clamp(0., 1.) * 100.).round() as u8;
+
+        let preview = div()
+            .w(gpui::relative(0.30))
+            .h_full()
+            .flex_none()
+            .bg(current_hsla)
+            .border_r_1()
+            .border_color(t.colors.border_soft);
 
         let square = div()
-            .id("cp-square")
+            .id(SharedString::from(format!("cp-{uid}-square")))
+            .flex_1()
+            .h_full()
             .relative()
-            .w(width)
-            .h(t.rem(9.))
-            .rounded(t.rem(rem::RADIUS_SM))
-            .overflow_hidden()
             .cursor_crosshair()
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(linear_gradient(90., linear_color_stop(gpui::white(), 0.), linear_color_stop(pure_hue, 1.))),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(linear_gradient(180., linear_color_stop(gpui::transparent_black(), 0.), linear_color_stop(gpui::black(), 1.))),
+            )
             .child(
                 canvas(
                     move |b, _, cx| sq_entity.update(cx, |s, _| s.square = Some(b)),
-                    move |b, _, w, _| {
-                        let (cw, ch) = (f32::from(b.size.width) / CELLS as f32, f32::from(b.size.height) / CELLS as f32);
-                        for y in 0..CELLS {
-                            for x in 0..CELLS {
-                                let c = rgba(hue, (x as f32 + 0.5) / CELLS as f32, 1. - (y as f32 + 0.5) / CELLS as f32);
-                                // +1px agar tidak ada celah antar-sel.
-                                let cell = Bounds::new(point(b.origin.x + px(x as f32 * cw), b.origin.y + px(y as f32 * ch)), size(px(cw + 1.), px(ch + 1.)));
-                                w.paint_quad(gpui::fill(cell, c));
-                            }
-                        }
-                    },
+                    |_, _, _, _| {},
                 )
                 .absolute()
-                .size_full(),
+                .inset_0(),
             )
             .child(
                 div()
                     .absolute()
                     .left(gpui::relative(sat))
                     .top(gpui::relative(1. - val))
-                    .ml(-marker / 2.)
-                    .mt(-marker / 2.)
-                    .size(marker)
-                    .rounded(t.rem(rem::RADIUS_FULL))
+                    .ml(px(-8.))
+                    .mt(px(-8.))
+                    .size(px(16.))
+                    .rounded_full()
                     .border_2()
                     .border_color(gpui::white())
-                    .shadow(t.shadow_1())
-                    .when_some(current, |d, c| d.bg(c)),
+                    .bg(current_hsla)
+                    .shadow(t.shadow_2()),
             )
             .on_mouse_down(
                 MouseButton::Left,
@@ -171,40 +294,70 @@ impl Render for ColorPicker {
                 }),
             );
 
+        let top_area = div()
+            .flex()
+            .w_full()
+            .h(t.rem(10.5))
+            .rounded(inner_r)
+            .border_1()
+            .border_color(t.colors.border_soft)
+            .overflow_hidden()
+            .child(preview)
+            .child(square);
+
+        const RAINBOW: [u32; 7] = [0xff0000, 0xffff00, 0x00ff00, 0x00ffff, 0x0000ff, 0xff00ff, 0xff0000];
+        let mut track = div().flex().w_full().h(px(10.)).rounded_full().overflow_hidden();
+        for seg in 0..6 {
+            let c0: Hsla = gpui::rgb(RAINBOW[seg]).into();
+            let c1: Hsla = gpui::rgb(RAINBOW[seg + 1]).into();
+            track = track.child(
+                div()
+                    .flex_1()
+                    .h_full()
+                    .when(seg == 0, |d| d.rounded_l_full())
+                    .when(seg == 5, |d| d.rounded_r_full())
+                    .bg(linear_gradient(90., linear_color_stop(c0, 0.), linear_color_stop(c1, 1.))),
+            );
+        }
+
         let bar = div()
-            .id("cp-hue")
-            .relative()
-            .w(width)
-            .h(t.space(4))
-            .rounded(t.rem(rem::RADIUS_FULL))
+            .id(SharedString::from(format!("cp-{uid}-hue")))
+            .w_full()
+            .h(t.rem(1.25))
+            .px(px(9.))
+            .flex()
+            .items_center()
             .cursor_pointer()
             .child(
-                canvas(
-                    move |b, _, cx| bar_entity.update(cx, |s, _| s.bar = Some(b)),
-                    move |b, _, w, _| {
-                        let sw = f32::from(b.size.width) / HUE_STEPS as f32;
-                        for k in 0..HUE_STEPS {
-                            let cell = Bounds::new(point(b.origin.x + px(k as f32 * sw), b.origin.y), size(px(sw + 1.), b.size.height));
-                            w.paint_quad(gpui::fill(cell, rgba((k as f32 + 0.5) / HUE_STEPS as f32 * 360., 1., 1.)));
-                        }
-                    },
-                )
-                .absolute()
-                .size_full()
-                .rounded(t.rem(rem::RADIUS_FULL)),
-            )
-            .child(
                 div()
-                    .absolute()
-                    .left(gpui::relative(hue / 360.))
-                    .top_0()
-                    .ml(-t.space(2))
-                    .size(t.space(4))
-                    .rounded(t.rem(rem::RADIUS_FULL))
-                    .border_2()
-                    .border_color(gpui::white())
-                    .shadow(t.shadow_1())
-                    .bg(rgba(hue, 1., 1.)),
+                    .relative()
+                    .w_full()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .child(track)
+                    .child(
+                        canvas(
+                            move |b, _, cx| bar_entity.update(cx, |s, _| s.bar = Some(b)),
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .left(gpui::relative(hue / 360.))
+                            .top(gpui::relative(0.5))
+                            .ml(px(-9.))
+                            .mt(px(-9.))
+                            .size(px(18.))
+                            .rounded_full()
+                            .border_2()
+                            .border_color(gpui::white())
+                            .bg(pure_hue)
+                            .shadow(t.shadow_2()),
+                    ),
             )
             .on_mouse_down(
                 MouseButton::Left,
@@ -214,12 +367,84 @@ impl Render for ColorPicker {
                 }),
             );
 
-        div()
+        let hex_copied = self.copied == Some("hex");
+        let hex_to_copy = hex.clone();
+        let hex_box = div()
+            .flex()
+            .items_center()
+            .gap(t.space(2))
+            .px(t.space(3))
+            .py(t.space(1))
+            .rounded(inner_r)
+            .border_1()
+            .border_color(t.colors.border)
+            .bg(t.colors.bg)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(div().small(&t).text_color(t.colors.fg_subtle).font_weight(FontWeight::MEDIUM).child("HEX"))
+                    .child(self.hex_input.clone()),
+            )
+            .child(
+                icon_button(
+                    SharedString::from(format!("cp-{uid}-copy-hex")),
+                    if hex_copied { "check" } else { "copy" },
+                    i.t(if hex_copied { "ui.copied" } else { "ui.copy" }),
+                )
+                .size(ControlSize::Sm)
+                .on_click(cx.listener(move |s, _, _, cx| s.copy_value("hex", hex_to_copy.clone(), cx))),
+            );
+
+        let formats = [
+            ("rgb", "RGB", format!("{r8}, {g8}, {b8}"), format!("rgb({r8}, {g8}, {b8})")),
+            ("cmyk", "CMYK", format!("{cm}%, {ym}%, {yl}%, {kk}%"), format!("cmyk({cm}%, {ym}%, {yl}%, {kk}%)")),
+            ("hsv", "HSV", format!("{hsv_h}°, {hsv_s}%, {hsv_v}%"), format!("hsv({hsv_h}°, {hsv_s}%, {hsv_v}%)")),
+            ("hsl", "HSL", format!("{hsl_h}°, {hsl_s}%, {hsl_l}%"), format!("hsl({hsl_h}°, {hsl_s}%, {hsl_l}%)")),
+        ];
+        let mut fmt_row = div().flex().flex_wrap().gap(t.space(2));
+        for (tag, title, display, clip) in formats {
+            let is_copied = self.copied == Some(tag);
+            fmt_row = fmt_row.child(
+                div()
+                    .id(SharedString::from(format!("cp-{uid}-fmt-{tag}")))
+                    .flex_1()
+                    .min_w(t.rem(6.5))
+                    .px(t.space(2))
+                    .py(t.space(1))
+                    .rounded(inner_r)
+                    .border_1()
+                    .border_color(if is_copied { t.colors.success } else { t.colors.border_soft })
+                    .bg(t.colors.bg)
+                    .cursor_pointer()
+                    .hover(|s| s.border_color(t.colors.border).bg(t.colors.hover))
+                    .on_click(cx.listener(move |s, _, _, cx| s.copy_value(tag, clip.clone(), cx)))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(t.space(1))
+                            .child(div().small(&t).text_color(t.colors.fg_subtle).font_weight(FontWeight::MEDIUM).child(title))
+                            .when(is_copied, |d| d.child(div().small(&t).text_color(t.colors.success).child(i.t("ui.copied")))),
+                    )
+                    .child(div().small(&t).code(&t).truncate().text_color(t.colors.fg).child(display)),
+            );
+        }
+
+        surface(&t, SurfaceKind::Chrome)
+            .w_full()
+            .p(t.space(2))
+            .rounded(t.rem(rem::RADIUS_XL))
             .flex()
             .flex_col()
-            .gap(t.space(2))
-            .child(square)
+            .gap(t.space(3))
+            .child(top_area)
             .child(bar)
+            .child(hex_box)
+            .child(fmt_row)
             .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
                 if s.drag != Drag::None && e.dragging() {
                     s.pick(e.position, cx);
@@ -228,5 +453,29 @@ impl Render for ColorPicker {
                 }
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(|s, _, _, _| s.drag = Drag::None))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|s, _, _, _| s.drag = Drag::None))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn konversi_hsv_rgb_dan_cmyk() {
+        assert_eq!(hsv_to_rgb(0., 0., 1.), (1., 1., 1.));
+        assert_eq!(hsv_to_rgb(120., 1., 1.), (0., 1., 0.));
+        assert_eq!(rgb_to_cmyk(1., 1., 1.), (0, 0, 0, 0));
+        assert_eq!(rgb_to_cmyk(0., 0., 0.), (0, 0, 0, 100));
+        assert_eq!(rgb_to_cmyk(1., 0., 0.), (0, 100, 100, 0));
+    }
+
+    #[test]
+    fn konversi_hsv_ke_hsl_mempertahankan_hue_putih() {
+        assert_eq!(hsv_to_hsl(136., 0., 1.), (136, 0, 100));
+        assert_eq!(hsv_to_hsl(0., 0., 0.), (0, 0, 0));
+        assert_eq!(hsv_to_hsl(120., 1., 1.), (120, 100, 50));
+        let (h, s, v) = rgb_to_hsv(1., 0., 0.);
+        assert!((h - 0.).abs() < 1e-3 && (s - 1.).abs() < 1e-3 && (v - 1.).abs() < 1e-3);
     }
 }

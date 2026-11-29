@@ -2,8 +2,8 @@
 //! Ukuran panel = persentase lebar grup (bawaan 18/34/22/26), minimum dalam rem; separator bisa diseret.
 use super::state::{AppState, PanelId, PANEL_IDS};
 use crate::i18n::I18n;
-use crate::theme::{rem, Theme, H4, P};
-use crate::ui::{icon_button, ButtonVariant, ControlSize, TypeExt};
+use crate::theme::{rem, Theme};
+use crate::ui::{empty_state, icon, icon_button, panel_header, surface, ControlSize, SurfaceKind};
 use gpui::{
     canvas, div, prelude::*, px, AnyView, App, Bounds, Context, Entity, IntoElement, MouseButton,
     MouseMoveEvent, Pixels, Window,
@@ -339,18 +339,8 @@ impl ShellLayout {
     }
 }
 
-fn panel_empty(t: &Theme, title: String, body: String) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_1()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap(t.space(2))
-        .p(t.space(5))
-        .text_center()
-        .child(div().typo(t, H4).text_color(t.colors.fg).child(title))
-        .child(div().max_w(t.rem(rem::SPACE[7] * 7.)).typo(t, P).text_color(t.colors.fg_muted).child(body))
+fn panel_empty(title: String, body: String) -> impl IntoElement {
+    empty_state("panel_doc", title, body)
 }
 
 impl Render for ShellLayout {
@@ -385,16 +375,16 @@ impl Render for ShellLayout {
         let rail_labels: Vec<String> = TOOL_IDS.iter().map(|x| i18n.t(&format!("tools.{}", x.key()))).collect();
         let this = cx.entity();
 
-        let frame = |inner: gpui::AnyElement| {
-            div()
+        let frame = |pid: PanelId, inner: gpui::AnyElement| {
+            let kind = match pid {
+                PanelId::Sidebar | PanelId::Rail => SurfaceKind::SidePanel,
+                _ => SurfaceKind::Panel,
+            };
+            surface(&t, kind)
                 .flex()
                 .flex_col()
                 .size_full()
                 .overflow_hidden()
-                .border_1()
-                .border_color(c.border)
-                .rounded(t.rem(rem::RADIUS_LG))
-                .bg(c.bg)
                 .child(inner)
         };
 
@@ -447,7 +437,7 @@ impl Render for ShellLayout {
                 },
                 PanelId::Docs => match &self.content.docs {
                     Some(v) => v.clone().cached(gpui::StyleRefinement::default().flex().flex_col().size_full()).into_any_element(),
-                    None => panel_empty(&t, empty_p3.0.clone(), empty_p3.1.clone()).into_any_element(),
+                    None => panel_empty(empty_p3.0.clone(), empty_p3.1.clone()).into_any_element(),
                 },
                 _ => {
                     let app = self.app.clone();
@@ -464,41 +454,30 @@ impl Render for ShellLayout {
                         .flex_col()
                         .min_h_0()
                         .child(
-                            // .ptb
-                            div()
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .gap(t.space(2))
-                                .h(t.rem(rem::CONTROL_LG))
-                                .border_b_1()
-                                .border_color(c.border)
-                                .child(
+                            panel_header()
+                                .left(
                                     div()
                                         .flex()
                                         .flex_1()
                                         .items_center()
                                         .gap(t.space(2))
                                         .min_w_0()
-                                        .h_full()
-                                        .pl(t.space(2))
-                                        .child(crate::ui::icon(self.active_tool.icon()).color(c.fg_muted))
+                                        .pl(t.space(3))
+                                        .child(icon(self.active_tool.icon()).color(c.fg_muted))
                                         .child(
                                             div()
                                                 .flex_1()
-                                                .typo(&t, crate::theme::LABEL)
-                                                .overflow_hidden()
-                                                .text_ellipsis()
-                                                .whitespace_nowrap()
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_size(t.rem(t.ty(crate::theme::LABEL).size))
+                                                .font_weight(gpui::FontWeight(t.ty(crate::theme::LABEL).weight))
                                                 .child(tool_label.clone()),
                                         ),
                                 )
-                                .child(
-                                    div().flex_none().mr(t.space(2)).child(
-                                        icon_button("ptb-close-tools", "close", close_tools.clone())
-                                            .size(ControlSize::Sm)
-                                            .on_click(move |_, _, cx| app.update(cx, |a, cx| a.toggle(PanelId::Tools, cx))),
-                                    ),
+                                .right(
+                                    icon_button("ptb-close-tools", "close", close_tools.clone())
+                                        .size(ControlSize::Sm)
+                                        .on_click(move |_, _, cx| app.update(cx, |a, cx| a.toggle(PanelId::Tools, cx))),
                                 ),
                         )
                         .child(div().flex().flex_1().flex_col().min_h_0().child(body))
@@ -517,7 +496,7 @@ impl Render for ShellLayout {
                     .w_0()
                     // fase capture: panel tercatat aktif walau anaknya menelan klik; klik tidak dihentikan
                     .capture_any_mouse_down(move |_, _, cx| app_for_focus.update(cx, |a, cx| a.set_active_panel(pid, cx)))
-                    .child(frame(inner)),
+                    .child(frame(pid, inner)),
             );
 
             if k + 1 < open.len() {
@@ -583,7 +562,7 @@ impl Render for ShellLayout {
 
         if !rail_hidden {
             let tools_open = !self.app.read(cx).is_collapsed(PanelId::Tools);
-            let mut rail = div()
+            let mut rail = surface(&t, SurfaceKind::SidePanel)
                 .flex()
                 .flex_none()
                 .flex_col()
@@ -591,17 +570,17 @@ impl Render for ShellLayout {
                 .gap(t.space(1))
                 .w(t.rem(rem::RAIL_WIDTH))
                 .ml(sep_w)
-                .pt(t.space(2))
-                .border_1()
-                .border_color(c.border)
-                .rounded(t.rem(rem::RADIUS_LG))
-                .bg(c.bg)
+                .py(t.space(2))
                 .capture_any_mouse_down({
                     let app = self.app.clone();
                     move |_, _, cx| app.update(cx, |a, cx| a.set_active_panel(PanelId::Rail, cx))
                 });
+            let btn_radius = t.inner_radius(rem::RADIUS_LG, rem::SPACE[1]);
             let rc = cx.try_global::<RailCounts>().copied().unwrap_or_default();
             for (n, tool) in TOOL_IDS.iter().enumerate() {
+                if n == 6 {
+                    rail = rail.child(div().w(t.rem(1.25)).h(gpui::px(1.)).my(t.space(1)).bg(t.colors.border_soft));
+                }
                 let tool = *tool;
                 let pressed = tool == self.active_tool && tools_open;
                 let count = match tool {
@@ -612,7 +591,9 @@ impl Render for ShellLayout {
                     _ => 0,
                 };
                 let label = if count > 0 { format!("{} · {count}", rail_labels[n]) } else { rail_labels[n].clone() };
-                let mut b = icon_button(("rail", n), tool.icon(), label)
+                let b = icon_button(("rail", n), tool.icon(), label)
+                    .radius(btn_radius)
+                    .pressed(pressed)
                     .on_click(cx.listener(move |s, _, _, cx| {
                         // klik ikon yang sedang aktif → tutup Panel 4
                         if tool == s.active_tool && !s.app.read(cx).is_collapsed(PanelId::Tools) {
@@ -623,10 +604,13 @@ impl Render for ShellLayout {
                             s.open_tool(tool, cx);
                         }
                     }));
-                if pressed {
-                    b = b.variant(ButtonVariant::Outline).pressed(true);
-                }
-                rail = rail.child(div().relative().flex_none().child(b).when(count > 0, |d| d.child(rail_badge(&t, count))));
+                rail = rail.child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .child(b)
+                        .when(count > 0, |d| d.child(rail_badge(&t, count))),
+                );
             }
             body = body.child(rail);
         }

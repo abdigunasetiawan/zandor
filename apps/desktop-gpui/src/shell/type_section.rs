@@ -100,8 +100,7 @@ impl Render for TypeSection {
                 .flex()
                 .flex_col()
                 .gap(t.space(1))
-                .flex_1()
-                .min_w(t.rem(9.))
+                .min_w_0()
                 .child(div().small(&t).child(label))
                 .child(f.input.clone())
                 .children(f.error.clone().map(|e| div().small(&t).text_color(t.colors.danger).child(e)))
@@ -120,7 +119,7 @@ impl Render for TypeSection {
             .child(div().typo(&t, H4).child(i.t("ap.type.vars")))
             .child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("ap.type.varsHint")));
         for v in TYPE_VARS {
-            let mut row = div().flex().flex_wrap().gap(t.space(2));
+            let mut row = div().grid().grid_cols(2).gap(t.space(2));
             for f in self.fields.iter().filter(|f| f.kind == "type" && f.a == v) {
                 row = row.child(field(f, format!("{v} · {}", i.t(&format!("ap.prop.{}", f.b)))));
             }

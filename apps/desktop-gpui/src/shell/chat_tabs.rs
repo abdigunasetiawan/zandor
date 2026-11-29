@@ -4,8 +4,8 @@
 use super::ChatPanel;
 use crate::core::projects::{session_title, CHAT_KEY};
 use crate::i18n::I18n;
-use crate::theme::{rem, Theme};
-use crate::ui::{button, icon, icon_button, ButtonVariant, ControlSize, IconSize};
+use crate::theme::Theme;
+use crate::ui::{button, icon, icon_button, panel_header, ButtonVariant, ControlSize, IconSize};
 use gpui::{anchored, div, prelude::*, px, AnyElement, Anchor, Context, FontWeight};
 
 #[derive(Default)]
@@ -121,40 +121,29 @@ impl ChatPanel {
         });
         let app = self.app.clone();
 
-        div()
-            .flex()
+        let right = div()
             .flex_none()
+            .flex()
             .items_center()
             .gap(t.space(1))
-            .h(t.rem(rem::CONTROL_LG))
-            .border_b_1()
-            .border_color(t.colors.border)
-            .child(info)
             .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(t.space(1))
-                    .mr(t.space(2))
-                    .child(
-                        div().relative().child(
-                            icon_button("chat-customize", "customize", i.t("chatStyle.open")).size(ControlSize::Sm).on_click(cx.listener(|s, _, _, cx| {
-                                s.tabs_ui.customize = match s.tabs_ui.customize.take() {
-                                    Some(_) => None,
-                                    None => Some(cx.new(super::super::chat_style_section::ChatStyleSection::new)),
-                                };
-                                cx.notify();
-                            })),
-                        )
-                        .children(pop),
-                    )
-                    .child(
-                        icon_button("chat-close-panel", "close", i.t("panel.close.chat"))
-                            .size(ControlSize::Sm)
-                            .on_click(move |_, _, cx| app.update(cx, |a, cx| a.toggle(super::super::state::PanelId::Chat, cx))),
-                    ),
+                div().relative().child(
+                    icon_button("chat-customize", "customize", i.t("chatStyle.open")).size(ControlSize::Sm).on_click(cx.listener(|s, _, _, cx| {
+                        s.tabs_ui.customize = match s.tabs_ui.customize.take() {
+                            Some(_) => None,
+                            None => Some(cx.new(super::super::chat_style_section::ChatStyleSection::new)),
+                        };
+                        cx.notify();
+                    })),
+                )
+                .children(pop),
             )
-            .into_any_element()
+            .child(
+                icon_button("chat-close-panel", "close", i.t("panel.close.chat"))
+                    .size(ControlSize::Sm)
+                    .on_click(move |_, _, cx| app.update(cx, |a, cx| a.toggle(super::super::state::PanelId::Chat, cx))),
+            );
+
+        panel_header().left(info).right(right).into_any_element()
     }
 }

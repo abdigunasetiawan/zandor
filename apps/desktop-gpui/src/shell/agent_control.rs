@@ -103,7 +103,7 @@ pub fn safe_rel_path(path: &str) -> Option<String> {
 
 /// Rute halaman yang dikenal aplikasi.
 pub fn is_route(path: &str) -> bool {
-    matches!(path, "/" | "/settings" | "/appearance" | "/memory" | "/automation" | "/welcome" | "/design-system" | "/labs") || path.strip_prefix("/settings/").is_some_and(|s| !s.is_empty() && !s.contains('/'))
+    matches!(path, "/" | "/settings" | "/appearance" | "/memory" | "/automation" | "/welcome" | "/design-system" | "/screens" | "/labs") || path.strip_prefix("/settings/").is_some_and(|s| !s.is_empty() && !s.contains('/'))
 }
 
 pub(super) fn known_roots(cx: &App) -> Vec<String> {

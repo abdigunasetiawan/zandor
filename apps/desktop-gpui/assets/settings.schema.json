@@ -96,6 +96,17 @@
         }
       }
     },
+    "distinctChrome": {
+      "type": "boolean",
+      "title": "Bedakan warna Sidebar dan rel alat",
+      "description": "Gunakan warna latar lebih redup pada Sidebar dan rel alat dibanding kanvas utama. Saat mati, seluruh panel memakai warna latar yang sama.",
+      "default": false,
+      "x-zandor": {
+        "titleKey": "settings.distinctChrome",
+        "descriptionKey": "settings.distinctChromeBody",
+        "group": "appearance"
+      }
+    },
     "uiScale": {
       "type": "number",
       "title": "Skala UI",

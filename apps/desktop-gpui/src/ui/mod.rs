@@ -14,6 +14,7 @@ pub mod rich;
 pub mod molecules;
 pub mod select;
 pub mod spinner;
+pub mod surface;
 pub mod text_input;
 pub mod toast;
 pub mod tooltip;
@@ -26,6 +27,11 @@ pub use feedback::{avatar, badge, kbd, skeleton, working, BadgeTone, WorkingVari
 pub use text_input::{is_long_paste, Escape as InputEscape, InputBlur, InputChanged, InputLongPaste, InputPasteFiles, InputNav, InputSubmit, TextInput};
 pub use choice::{checkbox, switch, Slider, SliderChanged};
 pub use molecules::{dialog, field, menu_item, popup, separator, tabs, TabItem};
+pub use surface::{
+    banner, card, chip, divider, empty_state, list_row, panel_header, progress_bar, progress_bar_colored,
+    search_box, section_header, settings_group, settings_row, status_dot, surface, v_divider,
+    BannerTone, ChipTone, StatusKind, SurfaceKind,
+};
 pub use toast::{ToastAction, ToastInput, ToastTone, Toasts};
 pub use typo::TypeExt;
 pub use menu::{entry, menu_popup, MenuEntry};

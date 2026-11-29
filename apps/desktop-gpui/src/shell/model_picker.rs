@@ -163,7 +163,7 @@ impl ChatPanel {
                 .gap(t.space(2))
                 .px(t.space(2))
                 .py(t.space(1))
-                .rounded(t.rem(rem::RADIUS_MD))
+                .rounded(t.inner_radius(rem::RADIUS_LG, rem::SPACE[1]))
                 .cursor_pointer()
                 .hover(|s| s.bg(t.colors.hover))
                 .when(selected, |d| d.bg(t.colors.active))
@@ -334,7 +334,7 @@ impl ChatPanel {
                 let t = cx.global::<Theme>().clone();
                 let i = cx.global::<I18n>().clone();
                 match e {
-                    MpEntry::Empty => div().small(&t).text_color(t.colors.fg_muted).child(i.t("mp.none")).into_any_element(),
+                    MpEntry::Empty => crate::ui::empty_state("bot", "", i.t("mp.none")).compact(true).into_any_element(),
                     MpEntry::Sec(id, title, n) => this.section_head(&t, id, title, n, cx),
                     MpEntry::Group(id, name, n, o) => this.group_head(&t, &id, &name, n, o, cx),
                     MpEntry::Row(m, prov, scope, indent) => div().pb(t.space(1)).when(indent, |d| d.pl(t.space(4))).child(this.model_row(&t, &i, &m, prov, scope, cx)).into_any_element(),
@@ -349,16 +349,9 @@ impl ChatPanel {
             .gap(t.space(2))
             .size_full()
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(t.space(2))
-                    .h(t.rem(rem::CONTROL_MD))
-                    .px(t.space(3))
-                    .rounded(t.rem(rem::RADIUS_MD))
-                    .bg(t.colors.hover)
-                    .child(icon("search").size(IconSize::Sm).color(t.colors.fg_subtle))
-                    .child(div().flex_1().min_w_0().child(self.mp_search.clone())),
+                crate::ui::search_box(self.mp_search.clone())
+                    .radius_rem(rem::inner_radius_rem(rem::RADIUS_LG, rem::SPACE[1]))
+                    .bg(t.colors.surface),
             )
             .child(page)
             .into_any_element()
@@ -468,16 +461,9 @@ impl ChatPanel {
             .gap(t.space(2))
             .size_full()
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(t.space(2))
-                    .h(t.rem(rem::CONTROL_MD))
-                    .px(t.space(3))
-                    .rounded(t.rem(rem::RADIUS_MD))
-                    .bg(t.colors.hover)
-                    .child(icon("search").size(IconSize::Sm).color(t.colors.fg_subtle))
-                    .child(div().flex_1().min_w_0().child(self.mp_search.clone())),
+                crate::ui::search_box(self.mp_search.clone())
+                    .radius_rem(rem::inner_radius_rem(rem::RADIUS_LG, rem::SPACE[1]))
+                    .bg(t.colors.surface),
             )
             .child(bar)
             .child(div().small(t).text_color(t.colors.fg_muted).child(summary))
@@ -583,6 +569,32 @@ impl ChatPanel {
         // Virtual: provider bisa punya ratusan model (mis. 831); hanya baris yang terlihat yang dirender.
         let q = self.mp_search.read(cx).text().trim().to_lowercase();
         let rows: std::rc::Rc<Vec<ModelOption>> = std::rc::Rc::new(models.iter().filter(|m| matches(m, &q)).cloned().collect());
+        let pinned: Vec<ModelOption> = {
+            let keys = &self.chat.read(cx).pinned_models;
+            keys.iter().filter_map(|k| rows.iter().find(|m| model_key(m) == *k).cloned()).collect()
+        };
+        let pin_sec_id = format!("prov-pin-{id}");
+        let pin_open = !self.picker.folded.contains(&pin_sec_id);
+        let pinned_block = (!pinned.is_empty()).then(|| {
+            let mut box_el = div()
+                .flex()
+                .flex_col()
+                .gap(t.space(1))
+                .child(self.section_head(t, &pin_sec_id, i.t("mp.pinned"), pinned.len(), cx));
+            if pin_open {
+                box_el = box_el.child(
+                    div()
+                        .id(SharedString::from(format!("mph-pin-{id}")))
+                        .flex()
+                        .flex_col()
+                        .gap(t.space(1))
+                        .max_h(t.rem(11.))
+                        .overflow_y_scroll()
+                        .children(pinned.iter().map(|m| self.model_row(t, i, m, false, "prov-pin", cx))),
+                );
+            }
+            box_el.child(div().pt(t.space(1)).child(crate::ui::divider(t)))
+        });
         let none = rows.is_empty();
         let list = gpui::uniform_list(
             SharedString::from(format!("mph-list-{id}")),
@@ -630,25 +642,20 @@ impl ChatPanel {
                     ),
             )
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(t.space(2))
-                    .h(t.rem(rem::CONTROL_MD))
-                    .px(t.space(3))
-                    .rounded(t.rem(rem::RADIUS_MD))
-                    .bg(t.colors.hover)
-                    .child(icon("search").size(IconSize::Sm).color(t.colors.fg_subtle))
-                    .child(div().flex_1().min_w_0().child(self.mp_search.clone())),
+                crate::ui::search_box(self.mp_search.clone())
+                    .radius_rem(rem::inner_radius_rem(rem::RADIUS_LG, rem::SPACE[1]))
+                    .bg(t.colors.surface),
             )
+            .children(pinned_block)
             .child(list)
-            .when(none, |d| d.child(div().small(t).text_color(t.colors.fg_muted).child(i.t("mp.none"))))
+            .when(none, |d| d.child(crate::ui::empty_state("bot", "", i.t("mp.none")).compact(true)))
             .into_any_element()
     }
 
     /// Pemicu + popover pemilih model.
     /// `joined`: ada kontrol yang menyambung di kanan (pemilih varian) → sudut kanan tombol siku.
-    pub(super) fn model_picker(&mut self, t: &Theme, i: &I18n, joined: bool, compact: bool, viewport_h: gpui::Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn model_picker(&mut self, t: &Theme, i: &I18n, joined: bool, compact: bool, max_w_rem: f32, viewport_h: gpui::Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.models.is_empty() {
             return None;
         }
@@ -662,7 +669,7 @@ impl ChatPanel {
             .square_right(joined)
             .tooltip_text(i.tp("mp.open", &[("name", &cur_name)]))
             .child(model_logo(t, cx, current.as_ref().map(|m| m.provider_id.as_str()), current.as_ref().map(|m| m.model_id.as_str()), current.as_ref().map(|m| m.provider_name.as_str()).unwrap_or(""), false, "mp-trigger"))
-            .when(!compact, |b| b.child(div().max_w(t.rem(rem::SPACE[7] * 3.)).truncate().font_family(t.font_code.clone()).child(cur_name)))
+            .when(!compact, |b| b.child(div().max_w(t.rem(max_w_rem)).truncate().font_family(t.font_code.clone()).child(cur_name)))
             .on_click(cx.listener(|s, _, w, cx| {
                 if s.picker.open {
                     s.close_picker(cx);

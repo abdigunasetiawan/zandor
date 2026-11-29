@@ -8,7 +8,7 @@ use crate::core::services::{app_data_dir, EngineStatus};
 use crate::core::settings::SettingsStore;
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme, H1, H2, H4};
-use crate::ui::{badge, button, icon, icon_button, select, BadgeTone, ButtonVariant, ControlSize, IconSize, InputChanged, TextInput, Toasts, ToastInput, ToastTone, TypeExt};
+use crate::ui::{badge, button, card, icon, icon_button, kbd, select, BadgeTone, ButtonVariant, ControlSize, IconSize, InputChanged, SurfaceKind, TextInput, Toasts, ToastInput, ToastTone, TypeExt};
 use gpui::{div, prelude::*, AnyElement, App, ClipboardItem, Context, Entity, FontWeight, IntoElement, SharedString, Window};
 use std::collections::HashMap;
 
@@ -370,7 +370,8 @@ fn muted(t: &Theme, s: String) -> gpui::Div {
 /// Pilihan bersegmen ringkas (Segmented di onboarding-steps.tsx).
 fn segmented(t: &Theme, id: &str, legend: String, options: Vec<(String, String)>, value: &str, on: impl Fn(String, &mut Window, &mut App) + 'static) -> AnyElement {
     let on = std::rc::Rc::new(on);
-    let mut row = div().flex().flex_wrap().gap(t.space(1)).p(t.rem(0.125)).rounded(t.rem(rem::RADIUS_MD)).bg(t.colors.raised);
+    let item_r = t.inner_radius(rem::RADIUS_LG, rem::SPACE[1]);
+    let mut row = div().flex().self_start().flex_wrap().gap(t.space(1)).p(t.space(1)).rounded(t.rem(rem::RADIUS_LG)).bg(t.colors.segment);
     for (v, label) in options {
         let cur = v == value;
         let on = on.clone();
@@ -378,11 +379,14 @@ fn segmented(t: &Theme, id: &str, legend: String, options: Vec<(String, String)>
             div()
                 .id(SharedString::from(format!("{id}-{v}")))
                 .px(t.space(3))
-                .py(t.space(1))
-                .rounded(t.rem(rem::RADIUS_SM))
+                .h(t.rem(rem::CONTROL_MD))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(item_r)
                 .cursor_pointer()
                 .small(t)
-                .when(cur, |d| d.bg(t.colors.surface).font_weight(FontWeight::MEDIUM))
+                .when(cur, |d| d.bg(t.colors.segment_active).shadow(t.shadow_1()).font_weight(FontWeight::MEDIUM))
                 .text_color(if cur { t.colors.fg } else { t.colors.fg_muted })
                 .hover(|d| d.text_color(t.colors.fg))
                 .on_click(move |_, w, cx| on(v.clone(), w, cx))
@@ -426,6 +430,12 @@ fn option_row(t: &Theme, id: SharedString, checked: bool, radio: bool, title: St
 }
 
 impl OnboardingPage {
+    pub(super) fn set_step(&mut self, step: usize, cx: &mut Context<Self>) {
+        self.step = step.min(STEPS.len() - 1);
+        self.adding = false;
+        cx.notify();
+    }
+
     fn welcome(&mut self, t: &Theme, i: &I18n, cx: &mut Context<Self>) -> AnyElement {
         let st = SettingsStore::global(cx).read(cx);
         let (lang, theme) = (st.str("language"), st.str("theme"));
@@ -441,7 +451,7 @@ impl OnboardingPage {
             .flex_col()
             .items_start()
             .gap(t.space(4))
-            .child(div().size(t.rem(3.5)).rounded(t.rem(rem::RADIUS_LG)).bg(t.colors.accent).flex().items_center().justify_center().child(icon("app_logo").size(IconSize::Lg).color(t.colors.on_accent)))
+            .child(div().size(t.rem(3.5)).rounded(t.rem(rem::RADIUS_XL)).bg(t.colors.accent).flex().items_center().justify_center().child(icon("app_logo").size(IconSize::Lg).color(t.colors.on_accent)))
             .child(div().typo(t, H1).child(i.t("onb.title")))
             .child(div().text_color(t.colors.fg_muted).child(i.t("onb.welcome.body")))
             .child(div().text_color(t.colors.fg_muted).child(i.tp("onb.welcome.setup", &[("list", &list)])))
@@ -450,7 +460,7 @@ impl OnboardingPage {
                     .flex()
                     .gap(t.space(2))
                     .child(button("onb-start").variant(ButtonVariant::Solid).label(i.t("onb.welcome.start")).trailing_icon("arrow_right").on_click(cx.listener(|s, _, _, cx| s.go(1, cx))))
-                    .child(button("onb-skip").variant(ButtonVariant::Ghost).label(i.t("onb.skip")).on_click(cx.listener(|s, _, _, cx| s.finish(cx)))),
+                    .child(button("onb-skip").variant(ButtonVariant::Outline).label(i.t("onb.skip")).on_click(cx.listener(|s, _, _, cx| s.finish(cx)))),
             )
             .child(segmented(t, "onb-lang", i.t("settings.language"), vec![("id".into(), i.t("language.id")), ("en".into(), i.t("language.en"))], &lang, set("language")))
             .child(segmented(t, "onb-theme", i.t("theme.label"), ["system", "light", "dark"].iter().map(|v| (v.to_string(), i.t(&format!("theme.{v}")))).collect(), &theme, set("theme")))
@@ -519,14 +529,12 @@ impl OnboardingPage {
                     .tone(BadgeTone::Outline)
                     .into_any_element(),
                 };
-                let mut item = div()
+                let mut item = card(t, SurfaceKind::Chrome)
                     .flex()
                     .flex_col()
                     .gap(t.space(1))
                     .p(t.space(3))
-                    .rounded(t.rem(rem::RADIUS_MD))
-                    .border_1()
-                    .border_color(if r.status == Status::Missing { t.colors.danger } else { t.colors.border_soft })
+                    .when(r.status == Status::Missing, |d| d.border_color(t.colors.danger))
                     .child(div().flex().items_center().gap(t.space(2)).child(div().flex_1().font_weight(FontWeight::MEDIUM).child(i.t(&format!("onb.sys.{}", r.id)))).child(status))
                     .child(muted(t, i.t(&format!("onb.sys.{}.why", r.id))))
                     .children(r.note.clone().map(|n| div().small(t).text_color(t.colors.fg_subtle).child(n)));
@@ -540,7 +548,7 @@ impl OnboardingPage {
                         }));
                     }
                     btns = btns.child(button(SharedString::from(format!("onb-site-{}", r.id))).size(ControlSize::Sm).variant(ButtonVariant::Ghost).child(icon("external_link").size(IconSize::Sm)).label(i.t("onb.sys.site")).on_click(move |_, _, cx| cx.open_url(url)));
-                    item = item.child(div().flex().flex_col().gap(t.space(1)).children(cmd.map(|c| div().code(t).px(t.space(2)).py(t.space(1)).rounded(t.rem(rem::RADIUS_SM)).bg(t.colors.raised).child(c))).child(btns));
+                    item = item.child(div().flex().flex_col().gap(t.space(1)).children(cmd.map(|c| card(t, SurfaceKind::Inset).code(t).px(t.space(2)).py(t.space(1)).child(c))).child(btns));
                 }
                 sec = sec.child(item);
             }
@@ -556,14 +564,11 @@ impl OnboardingPage {
         let me = cx.entity().downgrade();
         let choice = |kind: &'static str, value: &'static str| {
             let me = me.clone();
-            div()
+            card(t, SurfaceKind::Chrome)
                 .flex()
                 .flex_col()
                 .gap(t.space(2))
                 .p(t.space(3))
-                .rounded(t.rem(rem::RADIUS_MD))
-                .border_1()
-                .border_color(t.colors.border_soft)
                 .child(segmented(t, &format!("onb-{kind}"), i.t(&format!("onb.{kind}.legend")), ["auto", "manual", "off"].iter().map(|m| (m.to_string(), i.t(&format!("onb.mode.{m}")))).collect(), value, move |v, _, cx| {
                     let m: &'static str = match v.as_str() {
                         "auto" => "auto",
@@ -594,7 +599,7 @@ impl OnboardingPage {
         let source_name = |id: &str| if id == "zandor" { existing_label.clone() } else { src_names.get(id).cloned().unwrap_or_else(|| id.to_string()) };
         let me = cx.entity().downgrade();
         let prompt = i.t("onb.import.prompt");
-        let pre = |s: String| div().p(t.space(3)).rounded(t.rem(rem::RADIUS_MD)).bg(t.colors.raised).code(t).child(s);
+        let pre = |s: String| card(t, SurfaceKind::Inset).p(t.space(3)).code(t).child(s);
 
         let mut col = div()
             .flex()
@@ -794,7 +799,7 @@ impl Render for OnboardingPage {
         let step = STEPS[self.step];
         // Isi di tengah layar (vertikal dan horizontal); bila lebih tinggi dari jendela, area ini menggulir dari atas.
         let frame = |inner: AnyElement| {
-            div().id("onb").size_full().overflow_y_scroll().bg(t.colors.frame).child(
+            div().id("onb").size_full().overflow_y_scroll().bg(t.colors.bg).child(
                 div()
                     .min_h_full()
                     .w_full()
@@ -819,9 +824,9 @@ impl Render for OnboardingPage {
                 .flex_col()
                 .items_start()
                 .gap(t.space(3))
-                .child(div().size(t.rem(3.5)).rounded(t.rem(rem::RADIUS_LG)).bg(t.colors.accent).flex().items_center().justify_center().child(icon("app_logo").size(IconSize::Lg).color(t.colors.on_accent)))
+                .child(div().size(t.rem(3.5)).rounded(t.rem(rem::RADIUS_XL)).bg(t.colors.accent).flex().items_center().justify_center().child(icon("app_logo").size(IconSize::Lg).color(t.colors.on_accent)))
                 .child(div().child(i.t("onb.thanks.text")))
-                .child(muted(&t, i.t("onb.thanks.tip")))
+                .child(div().flex().items_center().gap(t.space(2)).child(kbd("Ctrl+K")).child(muted(&t, i.t("onb.thanks.tip"))))
                 .into_any_element(),
         };
         // bilah progres hanya untuk langkah setup (tanpa sambutan)
@@ -838,7 +843,7 @@ impl Render for OnboardingPage {
                     .h(t.rem(0.375))
                     .rounded_full()
                     .cursor_pointer()
-                    .bg(if cur || done { t.colors.accent } else { t.colors.raised })
+                    .bg(if cur || done { t.colors.accent } else { t.colors.active })
                     .when(done, |d| d.opacity(0.6))
                     .tooltip(crate::ui::tooltip::text_tooltip(i.t(&format!("onb.{s}.title")).into()))
                     .on_click(cx.listener(move |me, _, _, cx| me.go(n + 1, cx))),
@@ -847,10 +852,10 @@ impl Render for OnboardingPage {
         let last = self.step + 1 == STEPS.len();
         let foot = div()
             .flex()
+            .flex_none()
             .items_center()
             .gap(t.space(2))
             .pt(t.space(4))
-            .mt(t.space(4))
             .border_t_1()
             .border_color(t.colors.border_soft)
             .child(button("onb-back").child(icon("arrow_left").size(IconSize::Sm)).label(i.t("tour.back")).on_click(cx.listener(|s, _, _, cx| {
@@ -870,24 +875,30 @@ impl Render for OnboardingPage {
                     s.go(n, cx)
                 }))
             });
-        frame(
+        div().id("onb-step").size_full().bg(t.colors.bg).flex().flex_col().child(
             div()
                 .flex()
                 .flex_col()
-                .gap(t.space(4))
-                .child(dots)
+                .w_full()
+                .h_full()
+                .max_w(t.rem(rem::SPACE[7] * 12.))
+                .mx_auto()
+                .px(t.space(4))
+                .py(t.space(6))
                 .child(
                     div()
                         .flex()
+                        .flex_none()
                         .flex_col()
                         .gap(t.space(2))
+                        .pb(t.space(3))
+                        .child(dots)
                         .child(muted(&t, step_label))
                         .child(div().typo(&t, H2).child(i.t(&format!("onb.{step}.title"))))
-                        .child(div().text_color(t.colors.fg_muted).child(i.t(&format!("onb.{step}.body"))))
-                        .child(div().pt(t.space(2)).child(body)),
+                        .child(div().text_color(t.colors.fg_muted).child(i.t(&format!("onb.{step}.body")))),
                 )
-                .child(foot)
-                .into_any_element(),
+                .child(div().id("onb-body").flex_1().min_h_0().overflow_y_scroll().py(t.space(2)).child(body))
+                .child(foot),
         )
     }
 }

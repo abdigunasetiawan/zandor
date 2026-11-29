@@ -7,7 +7,7 @@ use crate::core::projects::ProjectStore;
 use crate::core::types::{PartKind, Role, TodoStatus, ToolStatus};
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
-use crate::ui::{button, icon, icon_button, ButtonVariant, ControlSize, IconSize, TypeExt};
+use crate::ui::{button, card, icon, icon_button, ButtonVariant, ControlSize, IconSize, SurfaceKind, TypeExt};
 use gpui::{div, prelude::*, AnyElement, Context, Entity, FontWeight, IntoElement, SharedString, Window};
 
 pub struct ToolsHost {
@@ -140,7 +140,7 @@ fn note(t: &Theme, s: String) -> AnyElement {
 }
 
 pub(crate) fn diff_view(t: &Theme, patch: &str) -> AnyElement {
-    let mut col = div().flex().flex_col().code(t).p(t.space(2)).rounded(t.rem(rem::RADIUS_MD)).bg(t.colors.raised);
+    let mut col = card(t, SurfaceKind::Inset).flex().flex_col().code(t).p(t.space(2));
     for l in patch.lines().take(800) {
         let c = if l.starts_with('+') && !l.starts_with("+++") {
             t.colors.code_add
@@ -217,7 +217,7 @@ impl ToolsHost {
                         .gap(t.space(2))
                         .px(t.space(1))
                         .h(t.rem(rem::CONTROL_SM))
-                        .rounded(t.rem(rem::RADIUS_SM))
+                        .rounded(t.inner_radius(rem::RADIUS_LG, rem::SPACE[2]))
                         .cursor_pointer()
                         .hover(|s| s.bg(t.colors.hover))
                         .tooltip(crate::ui::tooltip::text_tooltip(d.file.clone().into()))
@@ -367,7 +367,7 @@ impl ToolsHost {
                 })
             }))
             .child(div().flex_1().small(t).text_color(t.colors.fg_muted).child(i.tp("act.count", &[("count", &shown.len().to_string())])))
-            .child(button("act-clear").label(i.t("act.clear")).size(ControlSize::Sm).disabled(all.is_empty()).on_click(move |_, _, cx| act2.update(cx, |a, cx| a.clear(cx))));
+            .child(button("act-clear").label(i.t("act.clear")).size(ControlSize::Sm).variant(ButtonVariant::Ghost).disabled(all.is_empty()).on_click(move |_, _, cx| act2.update(cx, |a, cx| a.clear(cx))));
         let mut list = div().flex().flex_col().px(t.space(2)).pb(t.space(2));
         if shown.is_empty() {
             list = list.child(super::widgets::tool_notice_inline(t, i.t("act.empty")));
@@ -378,16 +378,23 @@ impl ToolsHost {
                 "warn" => t.colors.warning,
                 _ => t.colors.fg,
             };
+            let prefix = format!("{}: ", e.source);
+            let msg = if e.message.len() >= prefix.len() && e.message[..prefix.len()].eq_ignore_ascii_case(&prefix) {
+                e.message[prefix.len()..].to_string()
+            } else {
+                e.message.clone()
+            };
             list = list.child(
                 div()
                     .flex()
+                    .items_baseline()
                     .gap(t.space(2))
                     .py(t.space(1))
                     .border_b_1()
                     .border_color(t.colors.border_soft)
-                    .child(div().flex_none().small(t).text_color(t.colors.fg_subtle).child(crate::core::automation::fmt_time(e.at)))
+                    .child(div().flex_none().small(t).font_family(t.font_code.clone()).text_color(t.colors.fg_subtle).child(crate::core::automation::fmt_time(e.at)))
                     .child(div().flex_none().small(t).text_color(t.colors.fg_muted).child(i.t(&format!("act.src.{}", e.source))))
-                    .child(div().flex_1().min_w_0().text_color(color).child(e.message.clone())),
+                    .child(div().flex_1().min_w_0().small(t).font_family(t.font_code.clone()).text_color(color).child(msg)),
             );
         }
         div().flex().flex_col().child(bar).child(list).into_any_element()

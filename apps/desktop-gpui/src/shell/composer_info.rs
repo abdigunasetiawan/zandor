@@ -107,7 +107,7 @@ impl ChatPanel {
                     "warn" => t.colors.warning,
                     _ => t.colors.accent,
                 };
-                body = body.child(div().h(t.space(1)).w_full().rounded_full().bg(t.colors.segment).child(div().h_full().w(gpui::relative((p / 100.) as f32)).rounded_full().bg(bar)));
+                body = body.child(crate::ui::progress_bar_colored(t, (p / 100.) as f32, bar));
             }
             if level != "ok" {
                 body = body.child(div().text_color(if level == "high" { t.colors.danger } else { t.colors.warning }).child(i.t(if level == "high" { "usage.warnHigh" } else { "usage.warnSoon" })));

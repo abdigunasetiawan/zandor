@@ -27,6 +27,8 @@ pub struct Colors {
     pub frame: Hsla,
     pub bg: Hsla,
     pub surface: Hsla,
+    /// Latar Sidebar & rel alat saat opsi `distinctChrome` aktif (lebih redup halus dari kanvas utama).
+    pub chrome: Hsla,
     pub raised: Hsla,
     pub hover: Hsla,
     pub active: Hsla,
@@ -87,31 +89,32 @@ pub fn mix(x: Hsla, p: f32, y: Hsla) -> Hsla {
 
 impl Colors {
     pub fn dark() -> Self {
-        let bg = c(0x151515);
-        let fg = c(0xececec);
+        let bg = c(0x111111);
+        let fg = c(0xededed);
         Self {
-            frame: mix(bg, 0.5, c(0)),
+            frame: mix(bg, 0.6, c(0)),
             bg,
-            surface: c(0x1a1a1a),
-            raised: c(0x212121),
-            hover: c(0x2a2a2a),
-            active: c(0x333333),
-            border: a(0xffffff, 0.11),
-            segment: c(0x202020),
-            segment_active: c(0x333333),
-            border_soft: a(0xffffff, 0.07),
-            composer: c(0x262626),
-            bubble: mix(fg, 0.08, bg),
-            scrollbar: a(0xffffff, 0.12),
-            scrollbar_hover: a(0xffffff, 0.22),
+            surface: c(0x161616),
+            chrome: c(0x0d0d0d),
+            raised: c(0x1d1d1d),
+            hover: c(0x252525),
+            active: c(0x2e2e2e),
+            border: a(0xffffff, 0.09),
+            segment: c(0x191919),
+            segment_active: c(0x2c2c2c),
+            border_soft: a(0xffffff, 0.06),
+            composer: c(0x1b1b1b),
+            bubble: mix(fg, 0.075, bg),
+            scrollbar: a(0xffffff, 0.14),
+            scrollbar_hover: a(0xffffff, 0.26),
             border_strong: c(0x666666),
             fg,
-            fg_muted: c(0xa3a3a3),
-            fg_subtle: c(0x8a8a8a),
-            accent: c(0xececec),
-            on_accent: c(0x151515),
+            fg_muted: c(0x9e9e9e),
+            fg_subtle: c(0x858585),
+            accent: c(0xededed),
+            on_accent: c(0x111111),
             focus: c(0xffffff),
-            backdrop: a(0, 0.5),
+            backdrop: a(0, 0.52),
             danger: c(0xff6b6b),
             success: c(0x5ccf8b),
             warning: c(0xe0b341),
@@ -132,35 +135,36 @@ impl Colors {
     }
 
     pub fn light() -> Self {
-        let bg = c(0xfdfdfd);
-        let fg = c(0x161616);
+        let bg = c(0xffffff);
+        let fg = c(0x141414);
         Self {
-            frame: mix(bg, 0.9, c(0)),
+            frame: mix(bg, 0.95, c(0)),
             bg,
-            surface: c(0xf6f6f6),
+            surface: c(0xf7f7f7),
+            chrome: c(0xfafafa),
             raised: c(0xffffff),
-            hover: c(0xededed),
-            active: c(0xe3e3e3),
+            hover: c(0xf0f0f0),
+            active: c(0xe8e8e8),
             border: a(0, 0.09),
-            segment: c(0xececec),
+            segment: c(0xf2f2f2),
             segment_active: c(0xffffff),
-            border_soft: a(0, 0.07),
+            border_soft: a(0, 0.06),
             composer: c(0xffffff),
-            bubble: mix(fg, 0.08, bg),
-            scrollbar: a(0, 0.16),
-            scrollbar_hover: a(0, 0.28),
+            bubble: mix(fg, 0.055, bg),
+            scrollbar: a(0, 0.14),
+            scrollbar_hover: a(0, 0.26),
             border_strong: c(0x8a8a8a),
             fg,
-            fg_muted: c(0x5c5c5c),
-            fg_subtle: c(0x6b6b6b),
-            accent: c(0x161616),
-            on_accent: c(0xfdfdfd),
+            fg_muted: c(0x575757),
+            fg_subtle: c(0x666666),
+            accent: c(0x141414),
+            on_accent: c(0xffffff),
             focus: c(0),
-            backdrop: a(0, 0.35),
+            backdrop: a(0, 0.28),
             danger: c(0xc62828),
             success: c(0x1b7a43),
             warning: c(0x8a6100),
-            shadow: a(0, 0.16),
+            shadow: a(0, 0.12),
             code_keyword: c(0x0b5cad),
             code_string: c(0x1a7f37),
             code_number: c(0xa35200),
@@ -184,6 +188,7 @@ impl Colors {
         self.frame = k(self.frame, 0.0);
         self.bg = k(self.bg, base);
         self.surface = k(self.surface, layer);
+        self.chrome = k(self.chrome, if clear { 0.14 } else { 0.24 });
         self.raised = k(self.raised, layer);
         self.segment = k(self.segment, layer);
         self.composer = k(self.composer, pop);
@@ -220,12 +225,14 @@ pub const CODE: TypeStyle = ts(9, 0.8125, 400., 1.5, 0.);
 pub const FONT_UI: &str = "Inter";
 pub const FONT_CODE: &str = "Fira Code";
 
-/// Nilai rem dari tokens.css.
+/// Nilai rem dari tokens.css + skala radius terkalibrasi untuk rumus nested border radius.
 pub mod rem {
     pub const SPACE: [f32; 8] = [0., 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0];
-    pub const RADIUS_SM: f32 = 0.25;
+    pub const RADIUS_XS: f32 = 0.25;
+    pub const RADIUS_SM: f32 = 0.375;
     pub const RADIUS_MD: f32 = 0.5;
     pub const RADIUS_LG: f32 = 0.75;
+    pub const RADIUS_XL: f32 = 1.0;
     pub const RADIUS_FULL: f32 = 62.;
     pub const CONTROL_SM: f32 = 1.5;
     pub const CONTROL_MD: f32 = 2.0;
@@ -233,12 +240,34 @@ pub mod rem {
     pub const ICON_SM: f32 = 0.875;
     pub const ICON_MD: f32 = 1.0;
     pub const ICON_LG: f32 = 1.25;
-    pub const TITLEBAR_HEIGHT: f32 = 2.5;
+    pub const TITLEBAR_HEIGHT: f32 = 2.375;
+    pub const PANEL_HEADER_HEIGHT: f32 = 2.375;
     pub const RAIL_WIDTH: f32 = 3.0;
     pub const SEPARATOR: f32 = 0.375;
     pub const CHAT_WIDTH: f32 = 46.;
     pub const CHAT_COMPOSER_RATIO: f32 = 1.2;
     pub const DOC_WIDTH: f32 = 48.;
+
+    /// Rumus nested border radius konsentris: `R_inner = max(RADIUS_XS, R_outer - padding)`.
+    /// Menjaga kelengkungan paralel antara wadah luar dan elemen anak di dalamnya.
+    pub fn inner_radius_rem(outer_rem: f32, pad_rem: f32) -> f32 {
+        if outer_rem <= 0.0 {
+            0.0
+        } else if outer_rem >= RADIUS_FULL {
+            RADIUS_FULL
+        } else {
+            (outer_rem - pad_rem).max(RADIUS_XS)
+        }
+    }
+
+    /// Rumus balik nested border radius: `R_outer = R_inner + padding`.
+    pub fn outer_radius_rem(inner_rem: f32, pad_rem: f32) -> f32 {
+        if inner_rem >= RADIUS_FULL {
+            RADIUS_FULL
+        } else {
+            inner_rem + pad_rem
+        }
+    }
 }
 pub const DURATION_FAST_MS: u64 = 90;
 pub const DURATION_BASE_MS: u64 = 150;
@@ -249,6 +278,8 @@ pub struct Theme {
     pub dark: bool,
     pub scale: f32,
     pub colors: Colors,
+    /// Pakai warna recessed terpisah (`colors.chrome`) pada Sidebar dan rel alat; false = seragam dengan `colors.bg`.
+    pub distinct_chrome: bool,
     /// Tipografi efektif (default + override Tampilan), urut TYPE_VARS.
     pub types: [TypeStyle; 10],
     pub font_ui: SharedString,
@@ -287,6 +318,7 @@ impl Theme {
             dark,
             scale,
             colors: if dark { Colors::dark() } else { Colors::light() },
+            distinct_chrome: false,
             types: [H1, H2, H3, H4, P, SMALL, LINK, BUTTON, LABEL, CODE],
             font_ui: FONT_UI.into(),
             font_code: FONT_CODE.into(),
@@ -298,12 +330,24 @@ impl Theme {
     pub fn ty(&self, s: TypeStyle) -> TypeStyle {
         self.types[s.id]
     }
+    /// Warna latar Sidebar dan rel alat: memakai `chrome` bila opsi aktif, atau seragam dengan `bg`.
+    pub fn side_panel_bg(&self) -> Hsla {
+        if self.distinct_chrome { self.colors.chrome } else { self.colors.bg }
+    }
     /// rem → piksel sesuai skala UI.
     pub fn rem(&self, r: f32) -> Pixels {
         px(r * 16. * self.scale)
     }
     pub fn space(&self, i: usize) -> Pixels {
         self.rem(rem::SPACE[i])
+    }
+    /// Radius anak konsentris di dalam wadah beradius `outer_rem` dengan jarak `pad_rem`.
+    pub fn inner_radius(&self, outer_rem: f32, pad_rem: f32) -> Pixels {
+        self.rem(rem::inner_radius_rem(outer_rem, pad_rem))
+    }
+    /// Radius luar konsentris di sekitar anak beradius `inner_rem` dengan jarak `pad_rem`.
+    pub fn outer_radius(&self, inner_rem: f32, pad_rem: f32) -> Pixels {
+        self.rem(rem::outer_radius_rem(inner_rem, pad_rem))
     }
     fn shadow(&self, y: f32, blur: f32) -> gpui::BoxShadow {
         gpui::BoxShadow {
@@ -341,6 +385,33 @@ mod tests {
         assert_eq!(step_scale(0.75, -1), 0.75);
         assert_eq!(step_scale(1.0, 1), 1.125);
         assert_eq!(step_scale(0.9, 1), 1.125);
+    }
+
+    #[test]
+    fn nested_radius_formula() {
+        assert!((rem::inner_radius_rem(rem::RADIUS_LG, rem::SPACE[1]) - rem::RADIUS_MD).abs() < 1e-6);
+        assert!((rem::inner_radius_rem(rem::RADIUS_XL, rem::SPACE[2]) - rem::RADIUS_MD).abs() < 1e-6);
+        assert!((rem::inner_radius_rem(0.5, 0.5) - rem::RADIUS_XS).abs() < 1e-6);
+        assert!((rem::outer_radius_rem(0.5, 0.25) - rem::RADIUS_LG).abs() < 1e-6);
+        assert!((rem::inner_radius_rem(rem::RADIUS_FULL, 0.5) - rem::RADIUS_FULL).abs() < 1e-6);
+    }
+
+    #[test]
+    fn side_panel_chrome_dan_opsi_seragam() {
+        let mut t_dark = Theme::new(ThemeMode::Dark, true, 1.0);
+        assert_eq!(t_dark.side_panel_bg(), t_dark.colors.bg);
+        assert!(t_dark.colors.chrome.l < t_dark.colors.bg.l);
+        t_dark.distinct_chrome = true;
+        assert_eq!(t_dark.side_panel_bg(), t_dark.colors.chrome);
+
+        let mut t_light = Theme::new(ThemeMode::Light, false, 1.0);
+        assert_eq!(t_light.side_panel_bg(), t_light.colors.bg);
+        assert!(t_light.colors.bg.l >= 0.99);
+        assert!(t_light.colors.surface.l >= 0.96);
+        assert!(t_light.colors.frame.l >= 0.94);
+        assert!(t_light.colors.chrome.l < t_light.colors.bg.l && t_light.colors.chrome.l > t_light.colors.surface.l);
+        t_light.distinct_chrome = true;
+        assert_eq!(t_light.side_panel_bg(), t_light.colors.chrome);
     }
 }
 

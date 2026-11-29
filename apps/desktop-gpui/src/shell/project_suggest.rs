@@ -11,7 +11,7 @@ use crate::core::project_intent::{self, Kind};
 use crate::core::projects::CHAT_KEY;
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
-use crate::ui::{button, icon, icon_button, ButtonVariant, ControlSize, IconSize, TypeExt};
+use crate::ui::{button, icon, icon_button, surface, ButtonVariant, ControlSize, IconSize, SurfaceKind, TypeExt};
 use gpui::{div, prelude::*, AnyElement, Context, FontWeight};
 use std::collections::HashSet;
 
@@ -131,17 +131,14 @@ impl ChatPanel {
             (None, Some(k)) => i.tp("projSuggest.body", &[("kind", &i.t(&format!("projSuggest.kind.{}", k.id()))), ("name", &p.name)]),
             (None, None) => String::new(),
         };
+        let act_r = t.inner_radius(rem::RADIUS_XL, rem::SPACE[3]);
         Some(
-            div()
+            surface(t, SurfaceKind::Composer)
                 .id("project-suggest")
                 .flex()
                 .flex_col()
                 .gap(t.space(2))
                 .p(t.space(3))
-                .rounded(t.rem(rem::RADIUS_LG))
-                .border_1()
-                .border_color(t.colors.border_soft)
-                .bg(t.colors.raised)
                 .child(
                     div()
                         .flex()
@@ -166,8 +163,8 @@ impl ChatPanel {
                         .flex()
                         .flex_wrap()
                         .gap(t.space(2))
-                        .child(button("ps-create").label(i.t("projSuggest.create")).size(ControlSize::Sm).variant(ButtonVariant::Solid).on_click(cx.listener(|me, _, _, cx| me.suggest_create(cx))))
-                        .child(button("ps-stay").label(i.t("projSuggest.stay")).size(ControlSize::Sm).on_click(cx.listener(|me, _, _, cx| me.suggest_stay(cx)))),
+                        .child(button("ps-create").label(i.t("projSuggest.create")).size(ControlSize::Sm).radius(act_r).variant(ButtonVariant::Solid).on_click(cx.listener(|me, _, _, cx| me.suggest_create(cx))))
+                        .child(button("ps-stay").label(i.t("projSuggest.stay")).size(ControlSize::Sm).radius(act_r).on_click(cx.listener(|me, _, _, cx| me.suggest_stay(cx)))),
                 )
                 .into_any_element(),
         )

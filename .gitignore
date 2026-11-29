@@ -37,3 +37,5 @@ rilis-beta/
 /apps/desktop-gpui/target/
 # Penanda versi build lokal saat development (tidak ikut di-commit/rilis)
 apps/desktop-gpui/dev-build.txt
+# Tangkapan layar lokal untuk Dev Tools > Screens (tidak ikut di-commit agar repo tetap ringan)
+apps/desktop-gpui/screens/

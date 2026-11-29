@@ -7,7 +7,10 @@ use crate::core::types::*;
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
 use crate::ui::feedback::{WorkingSize, WorkingVariant};
-use crate::ui::{button, icon, working, ButtonVariant, ControlSize, IconSize, InputChanged, TextInput, TypeExt};
+use crate::ui::{
+    button, icon, progress_bar, surface, working, ButtonVariant, ControlSize, IconSize, InputChanged, SurfaceKind,
+    TextInput, TypeExt,
+};
 use gpui::{div, prelude::*, px, AnyElement, Context, Entity, FontWeight, SharedString};
 use std::collections::HashMap;
 
@@ -56,15 +59,11 @@ fn answers(req: &QuestionRequest, qs: &QState, text_of: impl Fn(usize) -> String
 }
 
 fn dock_card(t: &Theme) -> gpui::Div {
-    div()
+    surface(t, SurfaceKind::Composer)
         .flex()
         .flex_col()
         .gap(t.space(3))
         .p(t.space(3))
-        .border_1()
-        .border_color(t.colors.border_soft)
-        .rounded(t.rem(rem::RADIUS_LG * 1.5))
-        .bg(t.colors.composer)
 }
 
 impl ChatPanel {
@@ -168,6 +167,7 @@ impl ChatPanel {
                     .size(t.rem(rem::ICON_MD))
                     .text_color(t.colors.fg)
                     .when(checked, |d| d.child(icon("check").size(IconSize::Md).color(t.colors.fg)));
+                let inner_r = t.inner_radius(rem::RADIUS_XL, rem::SPACE[2]);
                 opts = opts.child(
                     div()
                         .id(SharedString::from(format!("qo-{rid}-{qi}-{oi}")))
@@ -177,8 +177,8 @@ impl ChatPanel {
                         .gap(t.space(3))
                         .px(t.space(3))
                         .py(t.space(2))
-                        .rounded(t.rem(rem::RADIUS_MD))
-                        .bg(if checked { t.colors.fg.opacity(0.16) } else { t.colors.fg.opacity(0.09) })
+                        .rounded(inner_r)
+                        .bg(if checked { t.colors.fg.opacity(0.16) } else { t.colors.fg.opacity(0.08) })
                         .hover(|s| s.bg(t.colors.fg.opacity(0.16)))
                         .cursor_pointer()
                         .on_click(cx.listener(move |s, _, _, cx| {
@@ -313,7 +313,7 @@ impl ChatPanel {
                     .overflow_y_scroll()
                     .px(t.space(3))
                     .py(t.space(2))
-                    .rounded(t.rem(rem::RADIUS_MD))
+                    .rounded(t.inner_radius(rem::RADIUS_XL, rem::SPACE[2]))
                     .bg(t.colors.hover)
                     .code(t)
                     .child(p.patterns.join("\n")),
@@ -365,18 +365,16 @@ impl ChatPanel {
             .child(div().flex_1().min_w_0().truncate().small(t).text_color(t.colors.fg_muted).when(open, |d| d.invisible()).child(current))
             .child(div().flex_none().text_color(t.colors.fg_muted).child(icon(if open { "chevron_up" } else { "chevron_down" }).size(IconSize::Sm)));
         let frac = if todos.is_empty() { 0. } else { done as f32 / todos.len() as f32 };
-        let bar = div().mx(t.space(3)).mb(t.space(1)).h(t.space(1) / 2.).rounded_full().overflow_hidden().bg(t.colors.hover).child(div().h_full().w(gpui::relative(frac)).rounded_full().bg(t.colors.fg_muted));
-        let mut card = div()
+        let bar = div().mx(t.space(3)).mb(t.space(1)).child(progress_bar(t, frac));
+        let mut card = surface(t, SurfaceKind::Composer)
             .flex()
             .flex_col()
             .overflow_hidden()
-            .border_1()
-            .border_color(t.colors.border_soft)
             .rounded(t.rem(rem::RADIUS_LG))
-            .bg(t.colors.composer)
             .child(head)
             .child(bar);
         if open {
+            let item_r = t.inner_radius(rem::RADIUS_LG, rem::SPACE[1]);
             let mut list = div().id("todos-list").flex().flex_col().max_h(t.rem(14.)).overflow_y_scroll().p(t.space(1));
             for (n, x) in todos.iter().enumerate() {
                 let st = x.status;
@@ -411,7 +409,7 @@ impl ChatPanel {
                         .gap(t.space(2))
                         .px(t.space(2))
                         .py(t.space(1))
-                        .rounded(t.rem(rem::RADIUS_MD))
+                        .rounded(item_r)
                         .when(ip, |d| d.bg(t.colors.fg.opacity(0.09)))
                         .text_size(t.rem(t.ty(crate::theme::SMALL).size))
                         .text_color(if ip { t.colors.fg } else { t.colors.fg_muted })

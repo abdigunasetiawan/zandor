@@ -4,7 +4,7 @@
 use super::ChatPanel;
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
-use crate::ui::{button, icon, icon_button, ButtonVariant, ControlSize, IconSize, InputSubmit, TextInput, TypeExt};
+use crate::ui::{button, icon, icon_button, surface, ButtonVariant, ControlSize, IconSize, InputSubmit, SurfaceKind, TextInput, TypeExt};
 use gpui::{div, prelude::*, px, AnyElement, Context, Entity, Focusable, FontWeight, SharedString, Window};
 
 /// Nilai yang diseret: id item antrean.
@@ -158,6 +158,7 @@ impl ChatPanel {
                         .into_any_element()
                 }
             };
+            let item_r = t.inner_radius(rem::RADIUS_XL, rem::SPACE[2]);
             let s7 = sid_s.clone();
             list = list.child(
                 div()
@@ -167,7 +168,7 @@ impl ChatPanel {
                     .gap(t.space(2))
                     .px(t.space(2))
                     .py(t.space(1))
-                    .rounded(t.rem(rem::RADIUS_MD))
+                    .rounded(item_r)
                     .bg(t.colors.surface)
                     .drag_over::<DragQueued>(move |s, _, _, cx| s.border_t_2().border_color(cx.global::<Theme>().colors.focus))
                     .on_drop(cx.listener(move |me, d: &DragQueued, _, cx| {
@@ -181,15 +182,11 @@ impl ChatPanel {
             );
         }
         Some(
-            div()
+            surface(&t, SurfaceKind::Composer)
                 .flex()
                 .flex_col()
                 .gap(t.space(2))
                 .p(t.space(3))
-                .rounded(t.rem(rem::RADIUS_LG))
-                .border_1()
-                .border_color(t.colors.border_soft)
-                .bg(t.colors.raised)
                 .child(head)
                 .child(list)
                 .into_any_element(),

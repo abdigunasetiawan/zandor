@@ -172,14 +172,25 @@ impl ProjectStyleDialog {
         let v = input.read(cx).text().trim().to_string();
         let swatch = parse_color(&v);
         let open = self.picker.as_deref() == Some(key);
-        let k = key.to_string();
+        let (k, k_sw) = (key.to_string(), key.to_string());
         let i = cx.global::<I18n>().clone();
         let mut col = div().flex().flex_col().gap(t.space(2)).child(
             div()
                 .flex()
                 .items_center()
                 .gap(t.space(2))
-                .child(div().flex_none().size(t.rem(rem::CONTROL_SM)).rounded(t.rem(rem::RADIUS_SM)).border_1().border_color(t.colors.border).when_some(swatch, |d, c| d.bg(c)))
+                .child(
+                    div()
+                        .id(SharedString::from(format!("pst-sw-{key}")))
+                        .flex_none()
+                        .size(t.rem(rem::CONTROL_SM))
+                        .rounded(t.rem(rem::RADIUS_SM))
+                        .border_1()
+                        .border_color(if open { t.colors.focus } else { t.colors.border })
+                        .cursor_pointer()
+                        .when_some(swatch, |d, c| d.bg(c))
+                        .on_click(cx.listener(move |s, _, _, cx| s.toggle_picker(&k_sw, cx))),
+                )
                 .child(div().flex_1().child(input.clone()))
                 .child(
                     icon_button(SharedString::from(format!("pst-wheel-{key}")), "palette", i.t("pstyle.wheel"))
@@ -189,7 +200,7 @@ impl ProjectStyleDialog {
                 ),
         );
         if open {
-            col = col.child(div().flex().justify_center().child(self.wheel.clone()));
+            col = col.child(div().w_full().child(self.wheel.clone()));
         }
         col.into_any_element()
     }
@@ -349,7 +360,7 @@ impl Render for ProjectStyleDialog {
             .when_some(pborder, |d, c| d.border_1().border_color(c))
             .when_some(pfg, |d, c| d.text_color(c))
             .child(match logo_img {
-                Some(img) => gpui::img(img).flex_none().size(t.rem(rem::ICON_MD)).rounded(t.rem(rem::RADIUS_SM)).object_fit(gpui::ObjectFit::Cover).into_any_element(),
+                Some(img) => gpui::img(img).flex_none().size(t.rem(rem::ICON_MD)).rounded(t.inner_radius(rem::RADIUS_MD, rem::SPACE[1])).object_fit(gpui::ObjectFit::Cover).into_any_element(),
                 None => div().flex_none().w(t.rem(rem::ICON_MD)).flex().justify_center().child(if logo_txt.is_empty() { "📁".to_string() } else { logo_txt }).into_any_element(),
             })
             .child(div().flex_1().min_w_0().truncate().child(self.name.clone()))
@@ -458,7 +469,10 @@ impl Render for ProjectStyleDialog {
         let me = cx.entity().downgrade();
         let bg_tabs = tabs(
             "pst-bg",
-            ["none", "color", "gradient", "image"].iter().map(|v| TabItem { value: (*v).into(), label: i.t(&format!("pstyle.bg.{v}")).into(), icon: None, disabled: false }).collect(),
+            [("none", "close"), ("color", "palette"), ("gradient", "sparkles"), ("image", "image")]
+                .iter()
+                .map(|(v, ic)| TabItem { value: (*v).into(), label: i.t(&format!("pstyle.bg.{v}")).into(), icon: Some(*ic), disabled: false })
+                .collect(),
             self.mode.clone(),
         )
         .on_change({

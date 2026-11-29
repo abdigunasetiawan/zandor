@@ -245,7 +245,7 @@ impl Render for CommandCenter {
             self.selected = rows.len().saturating_sub(1);
         }
         // mengisi sisa tinggi popup lalu menggulir (popup dibatasi tinggi jendela, lihat `max_h` di bawah)
-        let mut list = div().id("palette-list").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().p(t.space(1));
+        let mut list = div().id("palette-list").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().p(t.space(2));
         let mut prev_section = "";
         for (n, r) in rows.iter().enumerate() {
             if !r.section.is_empty() && r.section != prev_section {
@@ -283,9 +283,9 @@ impl Render for CommandCenter {
                     .gap(t.space(3))
                     .min_h(t.rem(rem::CONTROL_MD))
                     .px(t.space(3))
-                    .rounded(t.rem(rem::RADIUS_MD))
+                    .rounded(t.inner_radius(rem::RADIUS_XL, rem::SPACE[2]))
                     .text_size(t.rem(t.ty(crate::theme::BUTTON).size))
-                    .when(sel && !disabled, |d| d.bg(t.colors.hover))
+                    .when(sel && !disabled, |d| d.bg(t.colors.active))
                     .when(disabled, |d| d.opacity(0.5).cursor_not_allowed())
                     .when(!disabled, |d| {
                         d.cursor_pointer()
@@ -312,7 +312,7 @@ impl Render for CommandCenter {
             );
         }
         if rows.is_empty() {
-            list = list.child(div().p(t.space(4)).small(&t).text_color(t.colors.fg_muted).text_center().child(cx.global::<I18n>().t("ui.noResults")));
+            list = list.child(crate::ui::empty_state("search", "", cx.global::<I18n>().t("ui.noResults")).compact(true));
         }
         crate::ui::overlay_deferred(
             div()
@@ -345,19 +345,48 @@ impl Render for CommandCenter {
                         .h_auto()
                         .max_h(vp_h - t.rem(4.) - t.rem(2.)) // jarak atas (pt) + margin bawah
                         .p_0()
+                        .rounded(t.rem(rem::RADIUS_XL))
+                        .shadow(t.shadow_3())
+                        .overflow_hidden()
                         .child(
                             div()
                                 .flex()
                                 .items_center()
                                 .gap(t.space(2))
-                                .px(t.space(3))
+                                .px(t.space(4))
                                 .h(t.rem(rem::CONTROL_LG))
                                 .border_b_1()
-                                .border_color(t.colors.border)
+                                .border_color(t.colors.border_soft)
                                 .child(icon("search").size(IconSize::Sm).color(t.colors.fg_subtle))
                                 .child(div().flex_1().min_w_0().child(self.input.clone())),
                         )
-                        .child(list),
+                        .child(list)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .px(t.space(4))
+                                .py(t.space(2))
+                                .border_t_1()
+                                .border_color(t.colors.border_soft)
+                                .bg(t.colors.surface)
+                                .small(&t)
+                                .text_color(t.colors.fg_subtle)
+                                .child({
+                                    let i = cx.global::<I18n>();
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(t.space(3))
+                                        .child(div().flex().items_center().gap(t.space(1)).child(kbd("↑↓")).child(i.t("palette.hintNav")))
+                                        .child(div().flex().items_center().gap(t.space(1)).child(kbd("↵")).child(i.t("palette.hintRun")))
+                                })
+                                .child({
+                                    let i = cx.global::<I18n>();
+                                    div().flex().items_center().gap(t.space(1)).child(kbd("Esc")).child(i.t("palette.hintClose"))
+                                }),
+                        ),
                 ),
         )
         .with_priority(80)

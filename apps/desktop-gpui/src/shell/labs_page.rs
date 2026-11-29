@@ -4,11 +4,15 @@
 use super::state::AppState;
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme, FONT_CODE, H2, H3, LABEL};
-use crate::ui::{button, ButtonVariant, ControlSize, TextInput, TypeExt};
+use crate::ui::{button, list_row, ButtonVariant, ControlSize, TextInput, TypeExt};
 use gpui::{div, prelude::*, AnyElement, Context, Entity, FontStyle, FontWeight, Hsla, IntoElement, SharedString, StyledText, UnderlineStyle, Window};
 
 /// Halaman lab yang tersedia: (id, kunci i18n judul).
-const PAGES: [(&str, &str); 2] = [("inline-code", "labs.page.inlineCode"), ("notification", "labs.page.notification")];
+const PAGES: [(&str, &str); 3] = [
+    ("inline-code", "labs.page.inlineCode"),
+    ("notification", "labs.page.notification"),
+    ("components", "labs.page.components"),
+];
 
 const DEFAULT_SAMPLE: &str = "Proyek aktif: `fpk-be`: Backend, `fpk-public`: Publik, `fpk-admin`: Admin. Atribut: `alt=\"Abdi\"` dan `loading=\"lazy\"`.";
 
@@ -150,6 +154,11 @@ pub struct LabsPage {
 }
 
 impl LabsPage {
+    pub(super) fn set_page(&mut self, page: &'static str, cx: &mut Context<Self>) {
+        self.page = page;
+        cx.notify();
+    }
+
     pub fn new(app: Entity<AppState>, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| TextInput::new(cx, "Teks contoh"));
         input.update(cx, |i, cx| i.set_text(DEFAULT_SAMPLE, cx));
@@ -192,40 +201,48 @@ impl Render for LabsPage {
         let header = div()
             .flex()
             .items_center()
-            .gap(t.space(3))
-            .px(t.space(5))
-            .py(t.space(3))
+            .gap(t.space(2))
+            .h(t.rem(rem::PANEL_HEADER_HEIGHT))
+            .px(t.space(4))
+            .bg(t.colors.surface)
             .border_b_1()
-            .border_color(t.colors.border)
-            .child(div().typo(&t, H2).flex_1().child(i.t("labs.title")))
-            .child(button("labs-back").size(ControlSize::Sm).variant(ButtonVariant::Ghost).label(i.t("labs.back")).on_click(move |_, _, cx| app.update(cx, |a, cx| a.push("/", cx))));
-        let nav = div().flex_none().w(t.rem(11.)).p(t.space(3)).flex().flex_col().gap(t.space(1)).border_r_1().border_color(t.colors.border_soft).children(PAGES.iter().map(|(id, key)| {
-            let on = *id == self.page;
-            div()
-                .id(SharedString::from(format!("labs-nav-{id}")))
-                .px(t.space(2))
-                .py(t.space(1))
-                .rounded(t.rem(rem::RADIUS_SM))
-                .cursor_pointer()
-                .when(on, |d| d.bg(t.colors.active))
-                .hover(|s| s.bg(t.colors.hover))
-                .child(i.t(key))
-                .on_click(cx.listener({
-                    let id = *id;
-                    move |s, _, _, cx| {
-                        s.page = id;
-                        cx.notify();
-                    }
-                }))
-        }));
+            .border_color(t.colors.border_soft)
+            .child(button("labs-back").size(ControlSize::Sm).variant(ButtonVariant::Ghost).leading_icon("arrow_left").label(i.t("labs.back")).on_click(move |_, _, cx| app.update(cx, |a, cx| a.push("/", cx))))
+            .child(div().typo(&t, H2).child(i.t("labs.title")));
+        let nav = div()
+            .flex_none()
+            .w(t.rem(12.))
+            .p(t.space(2))
+            .flex()
+            .flex_col()
+            .gap(t.rem(0.125))
+            .bg(t.colors.surface)
+            .border_r_1()
+            .border_color(t.colors.border_soft)
+            .children(PAGES.iter().map(|(id, key)| {
+                let on = *id == self.page;
+                list_row(SharedString::from(format!("labs-nav-{id}")))
+                    .active(on)
+                    .compact(true)
+                    .title(i.t(key))
+                    .on_click(cx.listener({
+                        let id = *id;
+                        move |s, _, _, cx| {
+                            s.page = id;
+                            cx.notify();
+                        }
+                    }))
+            }));
         let body = match self.page {
             "notification" => super::labs_notif::view(&t, &i),
+            "components" => super::labs_components::view(&t),
             _ => self.inline_code(&t, &i, cx),
         };
         div()
             .flex()
             .flex_col()
             .size_full()
+            .bg(t.colors.bg)
             .child(header)
             .child(div().flex().flex_1().min_h_0().child(nav).child(div().id("labs-content").flex_1().min_w_0().overflow_y_scroll().p(t.space(5)).child(body)))
     }

@@ -4,23 +4,19 @@ use super::ChatPanel;
 use crate::core::next_steps::NextSteps;
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
-use crate::ui::{button, icon_button, ButtonVariant, ControlSize};
+use crate::ui::{button, icon_button, surface, ButtonVariant, ControlSize, SurfaceKind};
 use gpui::{div, prelude::*, AnyElement, Context, FontWeight, SharedString};
 
 impl ChatPanel {
     pub(super) fn render_next_steps(&mut self, t: &Theme, i: &I18n, sid: &str, ns: &NextSteps, active: bool, cx: &mut Context<Self>) -> AnyElement {
         let (sid_close, msg_close) = (sid.to_string(), ns.for_msg.clone());
-        let mut card = div()
+        let mut card = surface(t, SurfaceKind::Composer)
             .id("next-steps")
             .flex()
             .flex_col()
             .gap(t.space(2))
             .mt(t.space(3))
             .p(t.space(3))
-            .rounded(t.rem(rem::RADIUS_LG))
-            .border_1()
-            .border_color(t.colors.border_soft)
-            .bg(t.colors.raised)
             .child(
                 div()
                     .flex()
@@ -48,12 +44,14 @@ impl ChatPanel {
         }
         if active && !ns.actions.is_empty() {
             let mut row = div().flex().flex_wrap().gap(t.space(2));
+            let act_r = t.inner_radius(rem::RADIUS_XL, rem::SPACE[3]);
             for (n, a) in ns.actions.iter().enumerate() {
                 let (sid, for_msg) = (sid.to_string(), ns.for_msg.clone());
                 row = row.child(
                     button(SharedString::from(format!("ns-act-{n}")))
                         .label(a.label.clone())
                         .size(ControlSize::Sm)
+                        .radius(act_r)
                         .variant(if n == 0 { ButtonVariant::Solid } else { ButtonVariant::Outline })
                         .on_click(cx.listener(move |me, _, _, cx| {
                             let (sid, for_msg) = (sid.clone(), for_msg.clone());

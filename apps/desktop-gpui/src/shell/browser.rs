@@ -166,6 +166,7 @@ pub struct BrowserPanel {
     zoom: String,
     dev_w: Entity<TextInput>,
     dev_h: Entity<TextInput>,
+    show_device_bar: bool,
     /// Per tab: kunci perangkat yang UA/sentuhannya sudah diterapkan, dan zoom WebView2 terakhir.
     ua_applied: Rc<RefCell<HashMap<String, String>>>,
     zoomed: Rc<RefCell<HashMap<String, f64>>>,
@@ -291,7 +292,7 @@ impl BrowserPanel {
             })
             .detach();
         }
-        Self { tabs: vec![Tab { id: "b1".into(), url: HOME_URL.into(), agent: false }], active: "b1".into(), address, views, low: Default::default(), loading: HashMap::new(), error: None, system_fallback: false, shown: false, snap: Default::default(), trash: Default::default(), snap_raw: Default::default(), snap_busy: Default::default(), visible_now: Default::default(), hidden_at: None, dev: dev::RESPONSIVE.into(), vw: 0, vh: 0, zoom: "fit".into(), dev_w, dev_h, ua_applied: Default::default(), zoomed: Default::default(), rgn: Default::default(), geo: Default::default(), create_tx, creating, parent }
+        Self { tabs: vec![Tab { id: "b1".into(), url: HOME_URL.into(), agent: false }], active: "b1".into(), address, views, low: Default::default(), loading: HashMap::new(), error: None, system_fallback: false, shown: false, snap: Default::default(), trash: Default::default(), snap_raw: Default::default(), snap_busy: Default::default(), visible_now: Default::default(), hidden_at: None, dev: dev::RESPONSIVE.into(), vw: 0, vh: 0, zoom: "fit".into(), dev_w, dev_h, show_device_bar: false, ua_applied: Default::default(), zoomed: Default::default(), rgn: Default::default(), geo: Default::default(), create_tx, creating, parent }
     }
 
     /// Ukuran viewport simulasi (None = responsif).
@@ -746,6 +747,7 @@ impl Render for BrowserPanel {
                 .disabled(self.tabs.len() >= MAX_BROWSER_TABS)
                 .on_click(cx.listener(|s, _, _, cx| s.add(cx))),
         );
+        let emu = self.emulated();
         let cur_url = self.tabs.iter().find(|x| x.id == self.active).map(|x| x.url.clone()).unwrap_or_default();
         let ext = cur_url.clone();
         let bar = div()
@@ -761,13 +763,21 @@ impl Render for BrowserPanel {
             .child(icon_button("br-reload", "refresh", i.t("br.reload")).size(ControlSize::Sm).on_click(cx.listener(|s, _, _, _| s.script("location.reload()"))))
             .child(div().flex_1().child(self.address.clone()))
             .child(
+                icon_button("br-dev-toggle", "smartphone", i.t("br.deviceResponsive"))
+                    .size(ControlSize::Sm)
+                    .pressed(self.show_device_bar || emu.is_some())
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.show_device_bar = !s.show_device_bar;
+                        cx.notify();
+                    })),
+            )
+            .child(
                 icon_button("br-ext", "external_link", i.t("br.external"))
                     .size(ControlSize::Sm)
                     .variant(ButtonVariant::Ghost)
                     .disabled(cur_url.is_empty())
                     .on_click(move |_, _, cx| cx.open_url(&ext)),
             );
-        let emu = self.emulated();
         let dev_items: Vec<(SharedString, SharedString)> = std::iter::once((dev::RESPONSIVE.into(), SharedString::from(i.t("br.deviceResponsive"))))
             .chain(dev::DEVICES.iter().map(|d| (d.id.into(), SharedString::from(format!("{} · {}", i.t(&format!("br.grp.{}", d.group)), d.name)))))
             .chain(std::iter::once((dev::CUSTOM.into(), SharedString::from(i.t("br.deviceCustom")))))
@@ -964,7 +974,7 @@ impl Render for BrowserPanel {
             .flex_col()
             .child(tabs)
             .child(bar)
-            .child(dev_bar)
+            .when(self.show_device_bar || emu.is_some(), |d| d.child(dev_bar))
             .children(agent_row)
             .child(progress)
             .children(self.error.clone().map(|e| div().px(t.space(2)).small(&t).text_color(t.colors.danger).child(e)))
@@ -982,12 +992,14 @@ impl Render for BrowserPanel {
                     .child(host)
                     .when(self.tabs.is_empty(), |d| {
                         d.child(
-                            div().absolute().inset_0().flex().items_center().justify_center().child(
-                                crate::ui::button("br-empty-new")
-                                    .variant(ButtonVariant::Solid)
-                                    .leading_icon("plus")
-                                    .label(i.t("br.newTab"))
-                                    .on_click(cx.listener(|s, _, _, cx| s.add(cx))),
+                            div().absolute().inset_0().flex().child(
+                                crate::ui::empty_state("globe", "", i.t("br.address")).action(
+                                    crate::ui::button("br-empty-new")
+                                        .variant(ButtonVariant::Solid)
+                                        .leading_icon("plus")
+                                        .label(i.t("br.newTab"))
+                                        .on_click(cx.listener(|s, _, _, cx| s.add(cx))),
+                                ),
                             ),
                         )
                     }),

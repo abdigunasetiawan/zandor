@@ -169,14 +169,20 @@ impl AppState {
         cx.emit(AppEvent::PanelsChanged);
         cx.notify();
     }
+    pub(super) fn set_collapsed(&mut self, collapsed: HashSet<PanelId>, cx: &mut Context<Self>) {
+        self.collapsed = collapsed;
+        cx.emit(AppEvent::PanelsChanged);
+        cx.notify();
+    }
 }
 
 /// "Ctrl+Alt+0" → "Ctrl+Alt+0" (Windows/Linux) atau simbol ⌘⌥ di macOS — port formatCombo.
 pub fn format_combo(combo: &str) -> String {
+    let s = combo.replace("ArrowLeft", "←").replace("ArrowRight", "→").replace("ArrowUp", "↑").replace("ArrowDown", "↓");
     if cfg!(target_os = "macos") {
-        combo.replace("Ctrl+", "⌘").replace("Alt+", "⌥").replace("Shift+", "⇧")
+        s.replace("Ctrl+", "⌘").replace("Alt+", "⌥").replace("Shift+", "⇧")
     } else {
-        combo.to_string()
+        s
     }
 }
 

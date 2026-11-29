@@ -5,7 +5,10 @@ use crate::core::engine::FileNode;
 use crate::core::projects::ProjectStore;
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
-use crate::ui::{button, entry, icon, icon_button, menu_popup, ButtonVariant, ControlSize, IconSize, InputBlur, InputChanged, InputSubmit, MenuEntry, TextInput, Toasts, ToastInput, ToastTone, TypeExt};
+use crate::ui::{
+    button, card, empty_state, entry, icon, icon_button, menu_popup, search_box, ButtonVariant, ControlSize, IconSize,
+    InputBlur, InputChanged, InputSubmit, MenuEntry, SurfaceKind, TextInput, Toasts, ToastInput, ToastTone, TypeExt,
+};
 use crate::core::fs_ops;
 use gpui::{anchored, div, prelude::*, AnyElement, Anchor, ClipboardEntry, ClipboardItem, Context, Entity, ExternalPaths, FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Window};
 use std::collections::{HashMap, HashSet};
@@ -95,7 +98,11 @@ pub struct FilesTree {
 impl FilesTree {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let i = cx.global::<I18n>().clone();
-        let query = cx.new(|cx| TextInput::new(cx, i.t("files.search")));
+        let query = cx.new(|cx| {
+            let mut ti = TextInput::new(cx, i.t("files.search"));
+            ti.bare = true;
+            ti
+        });
         let name = cx.new(|cx| TextInput::new(cx, i.t("files.nameFile")));
         cx.subscribe(&query, |s, _, e: &InputChanged, cx| {
             let q = e.0.trim().to_string();
@@ -505,6 +512,7 @@ impl FilesTree {
         }
         out.extend(self.create_row(t, path, depth));
         let active_bg = t.colors.active;
+        let row_r = t.inner_radius(rem::RADIUS_MD, rem::SPACE[1]);
         for n in nodes {
             let open = self.open.contains(&n.path);
             let p = n.path.clone();
@@ -524,7 +532,7 @@ impl FilesTree {
                 .h(t.rem(rem::CONTROL_SM))
                 .pl(t.rem(0.25))
                 .pr(t.space(1))
-                .rounded(t.rem(rem::RADIUS_SM))
+                .rounded(row_r)
                 .cursor_pointer()
                 .when(n.ignored || is_cut, |d| d.opacity(if is_cut { 0.5 } else { 0.6 }))
                 .when(selected, |d| d.bg(t.colors.active))
@@ -690,9 +698,16 @@ impl Render for FilesTree {
 
         let mut col = div().flex().flex_col().gap(t.space(1)).size_full().min_h_0().child(head);
         if !has {
-            return col.child(Self::note(&t, i.t("files.noProject"), 0.75)).into_any_element();
+            return col.child(empty_state("folder", "", i.t("files.noProject")).compact(true)).into_any_element();
         }
-        col = col.child(div().px(t.space(3)).pb(t.space(1)).child(self.query.clone()));
+        col = col.child(
+            div().px(t.space(3)).pb(t.space(1)).child(
+                search_box(self.query.clone())
+                    .compact(true)
+                    .radius_rem(rem::inner_radius_rem(rem::RADIUS_LG, rem::SPACE[1]))
+                    .bg(if t.distinct_chrome { t.colors.bg } else { t.colors.surface }),
+            ),
+        );
 
         let q = self.query.read(cx).text().trim().to_lowercase();
         let mut rows: Vec<AnyElement> = vec![];
@@ -745,9 +760,11 @@ impl Render for FilesTree {
         } else {
             self.dir_rows(&t, &i, "", 0, &mut rows, cx);
         }
-        // kotak pohon: border lembut + sudut besar, mengisi sisa tinggi dan menggulir sendiri (.ftree__tree)
+        let root_empty = q.is_empty()
+            && !matches!(&self.creating, Some((p, _)) if p.is_empty())
+            && matches!(self.listings.get(""), Some(Listing::Loading(v) | Listing::Ready(v)) if v.is_empty());
         let focus_c = t.colors.focus;
-        col = col.child(div()
+        let tree_box = card(&t, if t.distinct_chrome { SurfaceKind::Panel } else { SurfaceKind::Inset })
             .group("ftree-box")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, _, cx| {
@@ -775,7 +792,10 @@ impl Render for FilesTree {
                 let mode = if w.modifiers().control { Mode::Copy } else { Mode::Move };
                 s.transfer(vec![d.abs.clone()], String::new(), mode, cx);
             }))
-            .flex().flex_col().flex_1().min_h_0().mx(t.space(3)).mb(t.space(3)).border_1().border_color(t.colors.border_soft).rounded(t.rem(rem::RADIUS_LG)).child(div().id("ftree-tree").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().p(t.space(1)).children(rows)));
+            .flex().flex_col().flex_1().min_h_0().mx(t.space(3)).mb(t.space(3))
+            .when(root_empty, |d| d.child(div().flex_1().flex().items_center().justify_center().p(t.space(4)).child(empty_state("folder", "", i.t("files.empty")).compact(true))))
+            .when(!root_empty, |d| d.child(div().id("ftree-tree").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().p(t.space(1)).children(rows)));
+        col = col.child(tree_box);
         if self.capped {
             col = col.child(Self::note(&t, i.tp("files.partial", &[("max", &MAX_EXPAND.to_string())]), 0.75));
         }

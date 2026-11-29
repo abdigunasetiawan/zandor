@@ -11,15 +11,18 @@ use std::rc::Rc;
 pub struct Root {
     app: Entity<AppState>,
     titlebar: Entity<TitleBar>,
+    sidebar: Entity<super::sidebar::Sidebar>,
     layout: Entity<ShellLayout>,
     toasts: Entity<Toasts>,
     settings_page: Entity<super::settings_page::SettingsPage>,
     design_page: Entity<super::design_system_page::DesignSystemPage>,
+    screens_page: Entity<super::screens_page::ScreensPage>,
     labs_page: Entity<super::labs_page::LabsPage>,
     onboarding_page: Entity<super::onboarding_page::OnboardingPage>,
     palette: Option<Entity<super::command_center::CommandCenter>>,
     gsearch: Option<Entity<super::global_search::GlobalSearch>>,
     imagegen: Option<Entity<super::image_dialog::ImageDialog>>,
+    capturing_screens: bool,
     /// Dialog konfirmasi Dev Tools → hapus semua sesi Chat.
     confirm_chats: bool,
 }
@@ -28,8 +31,9 @@ impl Root {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let app = AppState::global(cx);
         let toasts = Toasts::init(cx);
+        let sidebar = cx.new(|cx| super::sidebar::Sidebar::new(app.clone(), cx));
         let layout = cx.new(|cx| {
-            ShellLayout::new(app.clone(), PanelContent { sidebar: Some(cx.new(|cx| super::sidebar::Sidebar::new(app.clone(), cx)).into()), chat: Some(cx.new(|cx| super::chat_panel::ChatPanel::new(app.clone(), cx)).into()), docs: {
+            ShellLayout::new(app.clone(), PanelContent { sidebar: Some(sidebar.clone().into()), chat: Some(cx.new(|cx| super::chat_panel::ChatPanel::new(app.clone(), cx)).into()), docs: {
                 super::docs_panel::DocsState::init(cx);
                 Some(cx.new(|cx| super::docs_panel::DocsPanel::new(cx)).into())
             }, tool: {
@@ -84,9 +88,22 @@ impl Root {
             p
         });
         let design_page = cx.new(|cx| super::design_system_page::DesignSystemPage::new(app.clone(), cx));
+        let screens_page = cx.new(|cx| super::screens_page::ScreensPage::new(app.clone(), cx));
         let labs_page = cx.new(|cx| super::labs_page::LabsPage::new(app.clone(), cx));
         let onboarding_page = cx.new(|cx| super::onboarding_page::OnboardingPage::new(app.clone(), cx));
-        if crate::core::settings::SettingsStore::global(cx).read(cx).bool("onboarding") {
+        let me_cap = cx.entity().downgrade();
+        screens_page.update(cx, |p, _| {
+            p.on_capture = Some(Rc::new(move |w, cx| {
+                me_cap.update(cx, |r, cx| r.start_screen_capture(w, false, cx)).ok();
+            }));
+        });
+        if std::env::var("ZANDOR_CAPTURE_SCREENS").as_deref() == Ok("1") {
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(1200)).await;
+                let _ = this.update_in(cx, |r, w, cx| r.start_screen_capture(w, true, cx));
+            })
+            .detach();
+        } else if crate::core::settings::SettingsStore::global(cx).read(cx).bool("onboarding") {
             app.update(cx, |a, cx| a.push("/welcome", cx));
         }
         { let t = cx.global::<crate::theme::Theme>().clone(); crate::ui::mermaid::selftest(&t); }
@@ -173,7 +190,7 @@ impl Root {
             }
         })
         .detach();
-        Self { app, titlebar, layout, toasts, palette: None, gsearch: None, imagegen: None, confirm_chats: false, settings_page, design_page, labs_page, onboarding_page }
+        Self { app, titlebar, sidebar, layout, toasts, palette: None, gsearch: None, imagegen: None, capturing_screens: false, confirm_chats: false, settings_page, design_page, screens_page, labs_page, onboarding_page }
     }
 
     /// Perintah yang dipicu pengguna (menu, palet, pintasan): dicatat ke "Terakhir digunakan" lalu dijalankan.
@@ -261,6 +278,7 @@ impl Root {
             "app.goHome" => app.update(cx, |a, cx| a.push("/", cx)),
             "help.tour" => app.update(cx, |a, cx| a.push("/welcome", cx)),
             "dev.designSystem" => app.update(cx, |a, cx| a.push("/design-system", cx)),
+            "dev.screens" => app.update(cx, |a, cx| a.push("/screens", cx)),
             "dev.labs" => app.update(cx, |a, cx| a.push("/labs", cx)),
             "dev.deleteChats" => {
                 if crate::core::projects::ProjectStore::global(cx).read(cx).chat_count() == 0 {
@@ -335,6 +353,242 @@ impl Root {
             )
             .into_any_element()
     }
+
+    fn apply_screen_state(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        use super::layout::ToolId;
+        self.palette = None;
+        self.gsearch = None;
+        self.imagegen = None;
+        self.confirm_chats = false;
+        self.titlebar.update(cx, |tb, cx| tb.set_open_menu(None, cx));
+        let docs_state = super::docs_panel::DocsState::global(cx);
+        let sample_doc = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/design.md");
+        let sample_doc = std::fs::canonicalize(&sample_doc).unwrap_or(sample_doc).to_string_lossy().into_owned();
+        let set_panels = |cols: &[PanelId], cx: &mut Context<Self>| {
+            let set: std::collections::HashSet<PanelId> = cols.iter().copied().collect();
+            self.app.update(cx, |a, cx| a.set_collapsed(set, cx));
+        };
+        let open_tool = |tid: ToolId, cx: &mut Context<Self>| {
+            self.app.update(cx, |a, cx| {
+                a.push("/", cx);
+                a.set_collapsed(std::collections::HashSet::from([PanelId::Docs]), cx);
+            });
+            cx.set_global(super::layout::OpenToolRequest(Some(tid)));
+        };
+
+        match id {
+            "01-onboarding-welcome" | "02-onboarding-profile" | "03-onboarding-provider" | "04-onboarding-system" | "05-onboarding-memory" | "06-onboarding-import" | "07-onboarding-thanks" => {
+                let step = match id {
+                    "01-onboarding-welcome" => 0,
+                    "02-onboarding-profile" => 1,
+                    "03-onboarding-provider" => 2,
+                    "04-onboarding-system" => 3,
+                    "05-onboarding-memory" => 4,
+                    "06-onboarding-import" => 5,
+                    _ => 6,
+                };
+                self.app.update(cx, |a, cx| a.push("/welcome", cx));
+                self.onboarding_page.update(cx, |o, cx| o.set_step(step, cx));
+            }
+            "08-workspace-default" => {
+                docs_state.update(cx, |d, cx| d.replace_all(vec![], None, cx));
+                self.app.update(cx, |a, cx| a.push("/", cx));
+                set_panels(&[PanelId::Tools], cx);
+                self.sidebar.update(cx, |s, cx| s.set_capture_state("sessions", false, cx));
+            }
+            "09-workspace-sidebar-search" => {
+                docs_state.update(cx, |d, cx| d.replace_all(vec![], None, cx));
+                self.app.update(cx, |a, cx| a.push("/", cx));
+                set_panels(&[PanelId::Tools], cx);
+                self.sidebar.update(cx, |s, cx| s.set_capture_state("sessions", true, cx));
+            }
+            "10-workspace-sidebar-files" => {
+                docs_state.update(cx, |d, cx| d.replace_all(vec![], None, cx));
+                self.app.update(cx, |a, cx| a.push("/", cx));
+                set_panels(&[PanelId::Tools], cx);
+                self.sidebar.update(cx, |s, cx| s.set_capture_state("files", false, cx));
+            }
+            "11-workspace-chat-only" => {
+                self.app.update(cx, |a, cx| a.push("/", cx));
+                set_panels(&[PanelId::Sidebar, PanelId::Docs, PanelId::Tools, PanelId::Rail], cx);
+            }
+            "12-workspace-docs-empty" => {
+                docs_state.update(cx, |d, cx| d.replace_all(vec![], None, cx));
+                self.app.update(cx, |a, cx| a.push("/", cx));
+                set_panels(&[PanelId::Tools], cx);
+            }
+            "13-workspace-docs-markdown" => {
+                self.app.update(cx, |a, cx| a.push("/", cx));
+                set_panels(&[PanelId::Tools], cx);
+                docs_state.update(cx, |d, cx| d.open_file(sample_doc, cx));
+            }
+            "14-workspace-all-panels" => {
+                self.app.update(cx, |a, cx| a.push("/", cx));
+                set_panels(&[], cx);
+                self.sidebar.update(cx, |s, cx| s.set_capture_state("sessions", false, cx));
+                docs_state.update(cx, |d, cx| d.open_file(sample_doc, cx));
+                cx.set_global(super::layout::OpenToolRequest(Some(ToolId::Info)));
+            }
+            "15-tool-terminal" => open_tool(ToolId::Terminal, cx),
+            "16-tool-jobs" => open_tool(ToolId::Jobs, cx),
+            "17-tool-git" => open_tool(ToolId::Git, cx),
+            "18-tool-changes" => open_tool(ToolId::Changes, cx),
+            "19-tool-files" => open_tool(ToolId::Files, cx),
+            "20-tool-browser" => open_tool(ToolId::Browser, cx),
+            "21-tool-overview" => open_tool(ToolId::Info, cx),
+            "22-tool-activity" => open_tool(ToolId::Session, cx),
+            "23-tool-trajectory" => open_tool(ToolId::Trajectory, cx),
+            "24-tool-log" => open_tool(ToolId::Log, cx),
+            "25-overlay-command-palette" => {
+                docs_state.update(cx, |d, cx| d.replace_all(vec![], None, cx));
+                self.app.update(cx, |a, cx| a.push("/", cx));
+                set_panels(&[PanelId::Tools], cx);
+                self.run_command("app.palette", window, cx);
+            }
+            "26-overlay-global-search" => {
+                self.app.update(cx, |a, cx| a.push("/", cx));
+                set_panels(&[PanelId::Tools], cx);
+                self.run_command("app.searchSessions", window, cx);
+            }
+            "27-overlay-image-generate" => {
+                self.app.update(cx, |a, cx| a.push("/", cx));
+                set_panels(&[PanelId::Tools], cx);
+                self.run_command("image.generate", window, cx);
+            }
+            "28-overlay-confirm-delete" => {
+                self.app.update(cx, |a, cx| a.push("/", cx));
+                set_panels(&[PanelId::Tools], cx);
+                self.confirm_chats = true;
+            }
+            "29-overlay-titlebar-menu" => {
+                self.app.update(cx, |a, cx| a.push("/", cx));
+                set_panels(&[PanelId::Tools], cx);
+                self.titlebar.update(cx, |tb, cx| tb.set_open_menu(Some(3), cx));
+            }
+            "30-settings-profile" | "31-settings-general" | "32-settings-appearance-themes" | "33-settings-appearance-type"
+            | "34-settings-appearance-chat" | "35-settings-appearance-projects" | "36-settings-appearance-editor"
+            | "37-settings-appearance-keys" | "38-settings-chat" | "39-settings-notifications" | "40-settings-tools"
+            | "41-settings-layout" | "42-settings-documents" | "43-settings-models" | "44-settings-engines"
+            | "45-settings-memory-settings" | "46-settings-memory-notes" | "47-settings-memory-queue"
+            | "48-settings-memory-skills" | "49-settings-automation" | "50-settings-data" => {
+                self.app.update(cx, |a, cx| a.push("/settings", cx));
+                let (sec, ap, mem): (&'static str, Option<&'static str>, Option<&'static str>) = match id {
+                    "30-settings-profile" => ("profile", None, None),
+                    "31-settings-general" => ("general", None, None),
+                    "32-settings-appearance-themes" => ("appearance", Some("themes"), None),
+                    "33-settings-appearance-type" => ("appearance", Some("type"), None),
+                    "34-settings-appearance-chat" => ("appearance", Some("chat"), None),
+                    "35-settings-appearance-projects" => ("appearance", Some("projects"), None),
+                    "36-settings-appearance-editor" => ("appearance", Some("editor"), None),
+                    "37-settings-appearance-keys" => ("appearance", Some("keys"), None),
+                    "38-settings-chat" => ("chat", None, None),
+                    "39-settings-notifications" => ("notifications", None, None),
+                    "40-settings-tools" => ("tools", None, None),
+                    "41-settings-layout" => ("layout", None, None),
+                    "42-settings-documents" => ("documents", None, None),
+                    "43-settings-models" => ("models", None, None),
+                    "44-settings-engines" => ("engines", None, None),
+                    "45-settings-memory-settings" => ("memory", None, Some("settings")),
+                    "46-settings-memory-notes" => ("memory", None, Some("notes")),
+                    "47-settings-memory-queue" => ("memory", None, Some("queue")),
+                    "48-settings-memory-skills" => ("memory", None, Some("skills")),
+                    "49-settings-automation" => ("automation", None, None),
+                    _ => ("data", None, None),
+                };
+                self.settings_page.update(cx, |s, cx| s.set_view(sec, ap, mem, cx));
+            }
+            "51-devtools-design-system-tokens" => {
+                self.app.update(cx, |a, cx| a.push("/design-system", cx));
+                self.design_page.update(cx, |d, cx| d.jump_section(0, cx));
+            }
+            "52-devtools-design-system-organisms" => {
+                self.app.update(cx, |a, cx| a.push("/design-system", cx));
+                self.design_page.update(cx, |d, cx| d.jump_section(3, cx));
+            }
+            "53-devtools-labs-inline-code" => {
+                self.app.update(cx, |a, cx| a.push("/labs", cx));
+                self.labs_page.update(cx, |l, cx| l.set_page("inline-code", cx));
+            }
+            _ => {
+                self.app.update(cx, |a, cx| a.push("/labs", cx));
+                self.labs_page.update(cx, |l, cx| l.set_page("notification", cx));
+            }
+        }
+        window.refresh();
+        cx.notify();
+    }
+
+    pub fn start_screen_capture(&mut self, window: &mut Window, quit_after: bool, cx: &mut Context<Self>) {
+        if self.capturing_screens {
+            return;
+        }
+        self.capturing_screens = true;
+        let orig_theme = crate::core::settings::SettingsStore::global(cx).read(cx).str("theme");
+        let orig_route = self.app.read(cx).current().to_string();
+        let orig_collapsed = self.app.read(cx).collapsed.clone();
+        let (orig_docs_open, orig_docs_active) = {
+            let d = super::docs_panel::DocsState::global(cx).read(cx);
+            (d.open.clone(), d.active.clone())
+        };
+        let specs = super::screens_page::ALL_SCREENS;
+        let total = specs.len() * 2;
+        super::screens_page::set_window_topmost(window, true);
+        cx.spawn_in(window, async move |this, cx| {
+            let mut done = 0usize;
+            for (theme_name, dark) in [("light", false), ("dark", true)] {
+                let _ = this.update_in(cx, |_, w, cx| {
+                    set_setting("theme", serde_json::json!(theme_name), cx);
+                    apply_settings(w, cx);
+                });
+                cx.background_executor().timer(std::time::Duration::from_millis(320)).await;
+                for spec in specs {
+                    let _ = this.update_in(cx, |r, w, cx| {
+                        r.screens_page.update(cx, |p, cx| p.set_progress(Some((done, total, format!("{} ({theme_name})", spec.id))), cx));
+                        r.apply_screen_state(spec.id, w, cx);
+                    });
+                    let wait_ms = if spec.id.starts_with("13-") || spec.id.starts_with("14-") || spec.id.starts_with("20-") {
+                        420
+                    } else {
+                        260
+                    };
+                    cx.background_executor().timer(std::time::Duration::from_millis(wait_ms)).await;
+                    let _ = this.update_in(cx, |_, w, _| {
+                        let path = super::screens_page::shot_path(spec.id, dark);
+                        if let Err(e) = super::screens_page::capture_window_png(w, &path) {
+                            eprintln!("[screens] gagal {} ({theme_name}): {e}", spec.id);
+                        }
+                    });
+                    done += 1;
+                }
+            }
+            let _ = this.update_in(cx, |r, w, cx| {
+                r.palette = None;
+                r.gsearch = None;
+                r.imagegen = None;
+                r.confirm_chats = false;
+                r.titlebar.update(cx, |tb, cx| tb.set_open_menu(None, cx));
+                super::docs_panel::DocsState::global(cx).update(cx, |d, cx| d.replace_all(orig_docs_open, orig_docs_active, cx));
+                r.app.update(cx, |a, cx| {
+                    a.set_collapsed(orig_collapsed, cx);
+                    a.push(orig_route, cx);
+                });
+                set_setting("theme", serde_json::json!(orig_theme), cx);
+                apply_settings(w, cx);
+                super::screens_page::set_window_topmost(w, false);
+                r.screens_page.update(cx, |p, cx| {
+                    p.set_progress(None, cx);
+                    p.reload_images(cx);
+                });
+                r.capturing_screens = false;
+                if quit_after {
+                    cx.quit();
+                } else {
+                    Toasts::show(crate::ui::ToastInput { tone: crate::ui::ToastTone::Success, ..crate::ui::ToastInput::new(format!("{total} screenshot berhasil ditangkap")) }, cx);
+                }
+            });
+        })
+        .detach();
+    }
 }
 
 impl Render for Root {
@@ -350,6 +604,8 @@ impl Render for Root {
             self.settings_page.clone().into_any_element()
         } else if route == "/design-system" {
             self.design_page.clone().into_any_element()
+        } else if route == "/screens" {
+            self.screens_page.clone().into_any_element()
         } else if route == "/labs" {
             self.labs_page.clone().into_any_element()
         } else if route == "/welcome" {
@@ -433,6 +689,7 @@ pub fn apply_settings(window: &mut Window, cx: &mut App) {
     let locale = if st.str("language") == "en" { Locale::En } else { Locale::Id };
     let system_dark = matches!(window.appearance(), gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark);
     let mut theme = Theme::new(mode, system_dark, if scale > 0. { scale } else { 1.0 });
+    theme.distinct_chrome = st.bool("distinctChrome");
     {
         let ap = crate::core::appearance::AppearanceStore::global(cx).read(cx);
         ap.apply(&mut theme.colors, theme.dark);

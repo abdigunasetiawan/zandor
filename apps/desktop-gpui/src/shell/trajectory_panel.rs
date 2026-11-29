@@ -7,7 +7,7 @@ use crate::core::projects::ProjectStore;
 use crate::core::trajectory::{self as tj, Kind, Lane, Record, Turn};
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
-use crate::ui::{button, icon, icon_button, tabs, ButtonVariant, ControlSize, IconSize, InputChanged, TabItem, TextInput, ToastInput, ToastTone, Toasts, TypeExt};
+use crate::ui::{button, card, chip, icon, icon_button, search_box, tabs, ButtonVariant, ControlSize, IconSize, InputChanged, SurfaceKind, TabItem, TextInput, ToastInput, ToastTone, Toasts, TypeExt};
 use gpui::{div, prelude::*, px, relative, AnyElement, ClipboardItem, Context, Entity, FontWeight, Hsla, IntoElement, SharedString, Window};
 use std::collections::HashSet;
 
@@ -48,6 +48,7 @@ impl TrajectoryPanel {
         let query = cx.new(|cx| {
             let mut ti = TextInput::new(cx, ph);
             ti.size = ControlSize::Sm;
+            ti.bare = true;
             ti
         });
         cx.subscribe(&query, |_, _, _: &InputChanged, cx| cx.notify()).detach();
@@ -110,7 +111,7 @@ impl TrajectoryPanel {
         facts.push((i.t("traj.f.id"), r.id.clone()));
         let pre = |s: Option<String>| -> AnyElement {
             match s.filter(|s| !s.is_empty()) {
-                Some(s) => div().p(t.space(2)).rounded(t.rem(rem::RADIUS_MD)).bg(t.colors.surface).font_family(t.font_code.clone()).code(t).child(s).into_any_element(),
+                Some(s) => card(t, SurfaceKind::Inset).p(t.space(2)).font_family(t.font_code.clone()).code(t).child(s).into_any_element(),
                 None => div().small(t).text_color(t.colors.fg_muted).child(i.t("traj.none")).into_any_element(),
             }
         };
@@ -211,10 +212,8 @@ impl Render for TrajectoryPanel {
         for h in HIDEABLE {
             let on = !self.hidden.contains(h);
             bar = bar.child(
-                button(SharedString::from(format!("traj-h-{h}")))
-                    .size(ControlSize::Sm)
-                    .variant(if on { ButtonVariant::Outline } else { ButtonVariant::Ghost })
-                    .label(i.t(&format!("traj.show.{h}")))
+                chip(SharedString::from(format!("traj-h-{h}")), i.t(&format!("traj.show.{h}")))
+                    .active(on)
                     .on_click(cx.listener(move |s, _, _, cx| {
                         if !s.hidden.remove(h) {
                             s.hidden.insert(h);
@@ -238,7 +237,7 @@ impl Render for TrajectoryPanel {
                     })),
             )
             .child(icon_button("traj-copy", "copy", i.t("traj.copyAll")).size(ControlSize::Sm).on_click(cx.listener(move |s, _, _, cx| s.copy_all(&sid, &turns_copy, cx))))
-            .child(div().flex_1().min_w(t.rem(8.)).child(self.query.clone()));
+            .child(div().flex_1().min_w(t.rem(8.)).child(search_box(self.query.clone()).compact(true)));
 
         // ---- statistik ----
         let mut stats = i.tp(
@@ -255,17 +254,21 @@ impl Render for TrajectoryPanel {
             stats.push_str(&format!(" · ${:.4}", sum.cost));
         }
         let stats_el = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(t.space(2))
             .px(t.space(2))
             .small(&t)
             .text_color(t.colors.fg_muted)
             .child(stats)
-            .when(sum.errors > 0, |d| d.child(div().text_color(t.colors.danger).child(format!(" · {}", i.tp("traj.errors", &[("count", &sum.errors.to_string())])))));
+            .when(sum.errors > 0, |d| d.child(div().text_color(t.colors.danger).child(i.tp("traj.errors", &[("count", &sum.errors.to_string())]))));
 
         // ---- ikhtisar ----
         let overview = tl.map(|tl| {
             let mut sec = div().flex().flex_col().gap(px(2.)).px(t.space(2));
             for lane in [Lane::Input, Lane::Model, Lane::Tools] {
-                let mut track = div().relative().flex_1().h(t.rem(0.75)).rounded(t.rem(rem::RADIUS_SM)).bg(t.colors.surface).overflow_hidden();
+                let mut track = div().relative().flex_1().h(t.rem(0.75)).rounded(t.rem(rem::RADIUS_XS)).bg(t.colors.surface).overflow_hidden();
                 for (_, left) in &tl.boundaries {
                     track = track.child(div().absolute().top_0().bottom_0().left(relative(*left / 100.)).w(px(1.)).bg(t.colors.border));
                 }
@@ -363,16 +366,24 @@ impl Render for TrajectoryPanel {
                         .when(!active, |d| d.hover(|s| s.bg(t.colors.hover)))
                         .on_click(cx.listener(move |s, _, _, cx| s.select(&rr, cx)))
                         .child(div().flex_none().w(t.rem(5.)).small(&t).text_color(if r.status == Some("error") { t.colors.danger } else { kind_color(&t, r.kind) }).child(i.t(&format!("traj.kind.{}", r.kind.key()))))
-                        .child(
+                        .child({
+                            let dup_name = r.name.as_deref() == Some(r.summary.as_str());
+                            let summary = if dup_name || (r.summary.is_empty() && r.preview.is_some()) {
+                                None
+                            } else if r.summary.is_empty() {
+                                Some("—".to_string())
+                            } else {
+                                Some(r.summary.clone())
+                            };
                             div()
                                 .flex_1()
                                 .min_w_0()
                                 .flex()
                                 .gap(t.space(1))
                                 .children(r.name.clone().map(|n| div().flex_none().font_family(t.font_code.clone()).code(&t).child(n)))
-                                .child(div().min_w_0().truncate().child(if r.summary.is_empty() { "—".to_string() } else { r.summary.clone() })),
-                        )
-                        .children(r.preview.clone().map(|p| div().max_w(t.rem(12.)).truncate().small(&t).text_color(t.colors.fg_muted).child(format!("→ {p}"))))
+                                .children(summary.map(|s| div().min_w_0().truncate().child(s)))
+                        })
+                        .children(r.preview.clone().map(|p| div().max_w(t.rem(14.)).truncate().small(&t).text_color(t.colors.fg_muted).child(format!("→ {p}"))))
                         .child(div().flex_none().small(&t).text_color(t.colors.fg_subtle).child(dur)),
                 );
             }

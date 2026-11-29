@@ -7,8 +7,8 @@ use crate::core::settings::{group_of, keys, properties, SettingsStore, GROUPS};
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme, H4};
 use crate::ui::{
-    button, icon, icon_button, select, switch, tabs, ButtonVariant, ControlSize, IconSize, InputChanged, TabItem, TextInput,
-    ToastInput, ToastTone, Toasts, TypeExt,
+    button, card, icon, icon_button, list_row, search_box, select, settings_group, settings_row, switch, tabs, ButtonVariant,
+    ControlSize, IconSize, InputChanged, SurfaceKind, TabItem, TextInput, ToastInput, ToastTone, Toasts, TypeExt,
 };
 use gpui::{div, prelude::*, AnyElement, App, ClipboardItem, Context, Entity, FontWeight, IntoElement, ScrollHandle, SharedString, Window};
 use serde_json::Value;
@@ -54,6 +54,7 @@ pub struct SettingsPage {
     docs_style: Entity<super::doc_style_section::DocStyleControls>,
     memory: Entity<super::memory_page::MemoryPage>,
     automation: Entity<super::automation_page::AutomationPage>,
+    show_json: bool,
     pub on_reset_layout: Option<std::rc::Rc<dyn Fn(&mut Window, &mut App)>>,
 }
 
@@ -61,7 +62,12 @@ impl SettingsPage {
     pub fn new(app: Entity<AppState>, cx: &mut Context<Self>) -> Self {
         let settings = SettingsStore::global(cx);
         let ph = cx.global::<I18n>().t("settings.search");
-        let search = cx.new(|cx| TextInput::new(cx, ph));
+        let search = cx.new(|cx| {
+            let mut ti = TextInput::new(cx, ph);
+            ti.size = ControlSize::Sm;
+            ti.bare = true;
+            ti
+        });
         cx.observe(&settings, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&search, |_, _, _: &InputChanged, cx| cx.notify()).detach();
         cx.observe(&app, |s, a, cx| {
@@ -114,7 +120,7 @@ impl SettingsPage {
                 a
             }
         });
-        let mut me = Self { memory, automation, app, settings, search, active: "general", ap_tab: "themes", scroll: ScrollHandle::new(), models: None, on_reset_layout: None, providers, agents, update, models_sec, notif, profile, voice, themes, typography, chat_style, keys, pstyles, editor, remote, docs_style };
+        let mut me = Self { memory, automation, app, settings, search, active: "general", ap_tab: "themes", scroll: ScrollHandle::new(), models: None, show_json: false, on_reset_layout: None, providers, agents, update, models_sec, notif, profile, voice, themes, typography, chat_style, keys, pstyles, editor, remote, docs_style };
         me.load_models(cx);
         me
     }
@@ -133,6 +139,19 @@ impl SettingsPage {
         .detach();
     }
 
+    pub(super) fn set_view(&mut self, sec: &'static str, ap_tab: Option<&'static str>, mem_tab: Option<&'static str>, cx: &mut Context<Self>) {
+        self.active = sec;
+        if let Some(tab) = ap_tab {
+            self.ap_tab = subs_id(tab);
+        }
+        if let Some(mt) = mem_tab {
+            self.memory.update(cx, |m, cx| m.set_tab(mt, cx));
+        }
+        self.search.update(cx, |i, cx| i.set_text("", cx));
+        self.scroll.set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
+        cx.notify();
+    }
+
     fn set(&self, key: &str, v: Value, cx: &mut App) {
         if let Err(e) = self.settings.update(cx, |s, cx| s.set(key, v, cx)) {
             Toasts::show(ToastInput { title: e.into(), description: None, tone: ToastTone::Danger, timeout_ms: None, action: None }, cx);
@@ -141,36 +160,11 @@ impl SettingsPage {
 }
 
 fn row(t: &Theme, label: String, desc: Option<String>, control: impl IntoElement, extra: Option<AnyElement>) -> gpui::Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(t.space(4))
-        .py(t.space(3))
-        .child(
-            div()
-                .flex()
-                .flex_1()
-                .flex_col()
-                .gap(t.space(1))
-                .min_w_0()
-                .child(div().font_weight(FontWeight::MEDIUM).child(label))
-                .children(desc.map(|d| div().small(t).text_color(t.colors.fg_muted).child(d))),
-        )
-        .child(div().flex().flex_none().justify_end().min_w(t.rem(rem::SPACE[7] * 4.)).child(control))
-        .children(extra)
+    div().child(settings_row(t, label, desc.map(Into::into), control, extra))
 }
 
 fn group(t: &Theme, title: String, rows: Vec<AnyElement>) -> AnyElement {
-    let mut g = div()
-        .flex()
-        .flex_col()
-        .mb(t.space(3))
-        .py(t.space(3))
-        .child(div().typo(t, H4).mb(t.space(2)).child(title));
-    for (n, r) in rows.into_iter().enumerate() {
-        g = g.child(div().when(n > 0, |d| d.border_t_1().border_color(t.colors.border_soft)).child(r));
-    }
-    g.into_any_element()
+    settings_group(t, title, None, rows)
 }
 
 fn subs_id(v: &str) -> &'static str {
@@ -194,26 +188,16 @@ impl Render for SettingsPage {
         for (id, key, ic) in SECTIONS {
             let cur = q.is_empty() && self.active == id;
             nav = nav.child(
-                div()
-                    .id(SharedString::from(format!("sn-{id}")))
-                    .flex()
-                    .items_center()
-                    .gap(t.space(2))
-                    .px(t.space(3))
-                    .py(t.space(2))
-                    .rounded(t.rem(rem::RADIUS_MD))
-                    .cursor_pointer()
-                    .text_color(if cur { t.colors.fg } else { t.colors.fg_muted })
-                    .when(cur, |d| d.bg(t.colors.active))
-                    .hover(|s| s.bg(t.colors.hover).text_color(t.colors.fg))
+                list_row(SharedString::from(format!("sn-{id}")))
+                    .active(cur)
+                    .icon(ic)
+                    .title(i.t(key))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         s.active = id;
                         s.search.update(cx, |i, cx| i.set_text("", cx));
                         s.scroll.set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
                         cx.notify();
-                    }))
-                    .child(icon(ic).size(IconSize::Sm))
-                    .child(i.t(key)),
+                    })),
             );
         }
         let side = div()
@@ -222,7 +206,7 @@ impl Render for SettingsPage {
             .flex_col()
             .gap(t.space(3))
             .w(t.rem(rem::SPACE[7] * 6.))
-            .bg(t.colors.bg)
+            .bg(t.colors.surface)
             .border_r_1()
             .border_color(t.colors.border_soft)
             .child(
@@ -238,7 +222,7 @@ impl Render for SettingsPage {
                     )
                     .child(div().typo(&t, H4).child(i.t("settings.title"))),
             )
-            .child(div().mx(t.space(3)).child(self.search.clone()))
+            .child(div().mx(t.space(3)).child(search_box(self.search.clone()).compact(true).bg(t.colors.bg)))
             .child(div().id("set-nav").flex_1().overflow_y_scroll().child(nav));
 
         // ---- isi ----
@@ -246,11 +230,13 @@ impl Render for SettingsPage {
             .flex()
             .flex_col()
             .w_full()
-            .px(t.space(4))
-            .py(t.space(3));
+            .max_w(t.rem(44.))
+            .mx_auto()
+            .px(t.space(6))
+            .py(t.space(5));
 
         if show("profile") && matches_q(&q, &[&i.t("settings.profile"), &i.t("profile.name")]) {
-            content = content.child(group(&t, i.t("settings.profile"), vec![div().py(t.space(2)).child(self.profile.clone()).into_any_element()]));
+            content = content.child(group(&t, i.t("settings.profile"), vec![div().px(t.space(4)).py(t.space(3)).child(self.profile.clone()).into_any_element()]));
         }
 
         for g in GROUPS {
@@ -314,19 +300,21 @@ impl Render for SettingsPage {
                         .into_any_element()
                 };
                 let explicit = st.is_explicit(k);
-                let reset = button(SharedString::from(format!("rs-{k}")))
-                    .label(i.t("settings.reset"))
-                    .size(ControlSize::Sm)
-                    .variant(ButtonVariant::Ghost)
-                    .disabled(!explicit)
-                    .on_click(cx.listener(move |s, _, _, cx| s.settings.update(cx, |st, cx| st.reset(key, cx))));
-                rows.push(row(&t, title, desc, control, Some(reset.into_any_element())).into_any_element());
+                let ctl = if explicit {
+                    let reset = icon_button(SharedString::from(format!("rs-{k}")), "undo", i.t("settings.reset"))
+                        .size(ControlSize::Sm)
+                        .on_click(cx.listener(move |s, _, _, cx| s.settings.update(cx, |st, cx| st.reset(key, cx))));
+                    div().flex().items_center().gap(t.space(1)).child(reset).child(control).into_any_element()
+                } else {
+                    control
+                };
+                rows.push(row(&t, title, desc, ctl, None).into_any_element());
             }
             if g == "chat" && matches_q(&q, &[&i.t("voice.vocabulary"), &i.t("voice.corrections"), &i.t("settings.voiceLanguage")]) {
-                rows.push(self.voice.clone().into_any_element());
+                rows.push(div().px(t.space(4)).child(self.voice.clone()).into_any_element());
             }
             if g == "general" && matches_q(&q, &[&i.t("update.title"), &i.t("update.keywords")]) {
-                rows.push(self.update.clone().into_any_element());
+                rows.push(div().px(t.space(4)).child(self.update.clone()).into_any_element());
             }
             if g == "layout" && matches_q(&q, &[&i.t("settings.layout.reset"), &i.t("settings.layout.resetBody")]) {
                 rows.push(
@@ -364,14 +352,23 @@ impl Render for SettingsPage {
                         .collect();
                     rows.push(
                         div()
-                            .py(t.space(2))
-                            .child(tabs("ap-tabs", items, self.ap_tab).on_change(move |v, _, cx| {
-                                me.update(cx, |s, cx| {
-                                    s.ap_tab = subs_id(&v);
-                                    cx.notify();
-                                })
-                                .ok();
-                            }))
+                            .px(t.space(4))
+                            .py(t.space(3))
+                            .child(
+                                div()
+                                    .id("ap-tabs-scroll")
+                                    .w_full()
+                                    .overflow_x_scroll()
+                                    .flex()
+                                    .items_start()
+                                    .child(tabs("ap-tabs", items, self.ap_tab).on_change(move |v, _, cx| {
+                                        me.update(cx, |s, cx| {
+                                            s.ap_tab = subs_id(&v);
+                                            cx.notify();
+                                        })
+                                        .ok();
+                                    })),
+                            )
                             .into_any_element(),
                     );
                 }
@@ -387,7 +384,7 @@ impl Render for SettingsPage {
                         "editor" => self.editor.clone().into_any_element(),
                         _ => self.keys.clone().into_any_element(),
                     };
-                    let mut d = div().py(t.space(2));
+                    let mut d = div().px(t.space(4)).py(t.space(3));
                     if searching {
                         d = d.child(div().typo(&t, crate::theme::H4).mb(t.space(2)).child(i.t(k)));
                     }
@@ -395,7 +392,7 @@ impl Render for SettingsPage {
                 }
             }
             if g == "notifications" && matches_q(&q, &[&i.t("notif.permission.title"), &i.t("notif.testAll.title"), &i.t("notif.custom.title")]) {
-                rows.push(div().child(self.notif.clone()).into_any_element());
+                rows.push(div().px(t.space(4)).py(t.space(3)).child(self.notif.clone()).into_any_element());
             }
             if !rows.is_empty() {
                 content = content.child(group(&t, i.t(&format!("settings.{g}")), rows));
@@ -406,20 +403,20 @@ impl Render for SettingsPage {
             content = content.child(group(
                 &t,
                 i.t("docStyle.section"),
-                vec![div().flex().flex_col().gap(t.space(3)).py(t.space(2)).child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("docStyle.body"))).child(self.docs_style.clone()).into_any_element()],
+                vec![div().flex().flex_col().gap(t.space(3)).px(t.space(4)).py(t.space(3)).child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("docStyle.body"))).child(self.docs_style.clone()).into_any_element()],
             ));
         }
         if show("models") && matches_q(&q, &[&i.t("settings.models"), &i.t("ms.defaults"), &i.t("ms.providers"), &i.t("acp.title"), &i.t("acp.keywords")]) {
             let rows = vec![
-                div().py(t.space(2)).child(self.models_sec.clone()).into_any_element(),
-                div().py(t.space(2)).child(self.agents.clone()).into_any_element(),
-                div().py(t.space(2)).child(self.providers.clone()).into_any_element(),
+                div().px(t.space(4)).py(t.space(3)).child(self.models_sec.clone()).into_any_element(),
+                div().px(t.space(4)).py(t.space(3)).child(self.agents.clone()).into_any_element(),
+                div().px(t.space(4)).py(t.space(3)).child(self.providers.clone()).into_any_element(),
             ];
             content = content.child(group(&t, i.t("settings.models"), rows));
         }
 
         if show("engines") && matches_q(&q, &[&i.t("settings.engines"), &i.t("remote.intro"), &i.t("remote.add")]) {
-            content = content.child(group(&t, i.t("settings.engines"), vec![div().py(t.space(2)).child(self.remote.clone()).into_any_element()]));
+            content = content.child(group(&t, i.t("settings.engines"), vec![div().px(t.space(4)).py(t.space(3)).child(self.remote.clone()).into_any_element()]));
         }
 
         for (sec, key, body, el) in [
@@ -427,7 +424,7 @@ impl Render for SettingsPage {
             ("automation", "settings.more.automation", "settings.more.automationBody", self.automation.clone().into_any_element()),
         ] {
             if show(sec) && matches_q(&q, &[&i.t(key), &i.t(body), &i.t(if sec == "memory" { "mem.title" } else { "auto.title" })]) {
-                content = content.child(group(&t, i.t(key), vec![div().py(t.space(2)).child(el).into_any_element()]));
+                content = content.child(group(&t, i.t(key), vec![div().px(t.space(4)).py(t.space(3)).child(el).into_any_element()]));
             }
         }
 
@@ -492,18 +489,34 @@ impl Render for SettingsPage {
                     .flex()
                     .flex_col()
                     .gap(t.space(2))
+                    .px(t.space(4))
                     .py(t.space(3))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(i.t("settings.current")))
+                            .gap(t.space(2))
+                            .child(
+                                div()
+                                    .id("set-toggle-json")
+                                    .flex()
+                                    .flex_1()
+                                    .items_center()
+                                    .gap(t.space(2))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|s, _, _, cx| {
+                                        s.show_json = !s.show_json;
+                                        cx.notify();
+                                    }))
+                                    .child(icon(if self.show_json { "chevron_down" } else { "chevron_right" }).size(IconSize::Sm).color(t.colors.fg_muted))
+                                    .child(div().font_weight(FontWeight::MEDIUM).child(i.t("settings.current"))),
+                            )
                             .child(icon_button("set-copyjson", "copy", i.t("chat.copy")).size(ControlSize::Sm).variant(ButtonVariant::Ghost).on_click({
                                 let j = json.clone();
                                 move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(j.clone()))
                             })),
                     )
-                    .child(div().p(t.space(3)).rounded(t.rem(rem::RADIUS_MD)).bg(t.colors.raised).code(&t).child(json))
+                    .when(self.show_json, |d| d.child(card(&t, SurfaceKind::Inset).p(t.space(3)).code(&t).child(json)))
                     .into_any_element(),
             ];
             content = content.child(group(&t, i.t("settings.data"), rows));
@@ -512,18 +525,18 @@ impl Render for SettingsPage {
         div()
             .flex()
             .size_full()
+            .bg(t.colors.bg)
             .child(side)
             .child(
-                div().flex_1().min_w_0().h_full().bg(t.colors.frame).p(t.space(4)).child(
-                    div()
-                        .id("set-scroll")
-                        .size_full()
-                        .rounded(t.rem(rem::RADIUS_LG))
-                        .bg(t.colors.surface)
-                        .overflow_y_scroll()
-                        .track_scroll(&self.scroll)
-                        .child(content),
-                ),
+                div()
+                    .id("set-scroll")
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .bg(t.colors.bg)
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(content),
             )
     }
 }

@@ -7,8 +7,8 @@ use crate::core::session_search::{rank_results, search_session, SessionResult};
 use crate::core::types::ChatMessage;
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
-use crate::ui::{InputChanged, InputSubmit, TextInput, TypeExt};
-use gpui::{div, prelude::*, Context, Entity, EventEmitter, FontWeight, IntoElement, SharedString, Window};
+use crate::ui::{badge, empty_state, icon_button, kbd, list_row, search_box, BadgeTone, ControlSize, InputChanged, InputSubmit, TextInput, TypeExt};
+use gpui::{div, prelude::*, Context, Entity, EventEmitter, IntoElement, SharedString, Window};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -29,7 +29,11 @@ pub struct GlobalSearch {
 impl GlobalSearch {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let ph = cx.global::<I18n>().t("gsearch.placeholder");
-        let input = cx.new(|cx| TextInput::new(cx, ph));
+        let input = cx.new(|cx| {
+            let mut ti = TextInput::new(cx, ph);
+            ti.bare = true;
+            ti
+        });
         cx.subscribe(&input, |s, _, _: &InputChanged, cx| s.schedule(cx)).detach();
         cx.subscribe(&input, |s, _, _: &InputSubmit, cx| {
             if let Some(r) = s.results.first().cloned() {
@@ -186,31 +190,28 @@ impl Render for GlobalSearch {
                 status.push_str(&format!(" · {}", i.tp("gsearch.failed", &[("n", &f.to_string())])));
             }
         }
+        let row_r = rem::inner_radius_rem(rem::RADIUS_XL, rem::SPACE[3]);
+        let hit_r = rem::inner_radius_rem(row_r, rem::SPACE[1]);
         let mut list = div().flex().flex_col().gap(t.space(1));
+        if !q.is_empty() && !self.running && self.results.is_empty() {
+            list = list.child(empty_state("search", "", i.t("ui.noResults")).compact(true));
+        }
         for (ri, r) in self.results.clone().into_iter().enumerate() {
             let title = session_title(&r.session).map(str::to_string).unwrap_or_else(|| i.t("sb.untitled"));
             let proj = if r.key == CHAT_KEY { i.t("chat.noProject") } else { names.get(&r.key).cloned().unwrap_or_else(|| r.key.clone()) };
             let date = chrono::DateTime::from_timestamp_millis(r.session.updated as i64).map(|d| d.with_timezone(&chrono::Local).format("%-d/%-m/%Y").to_string()).unwrap_or_default();
-            let mut meta = format!("{proj} · {date}");
-            if r.total > 0 {
-                meta.push_str(&format!(" · {}", i.tp("gsearch.matches", &[("n", &r.total.to_string())])));
-            }
+            let meta = format!("{proj} · {date}");
             let r1 = r.clone();
             let first = r.hits.first().map(|h| h.message_id.clone());
-            let mut item = div().flex().flex_col().child(
-                div()
-                    .id(SharedString::from(format!("gs-{ri}")))
-                    .flex()
-                    .flex_col()
-                    .px(t.space(2))
-                    .py(t.space(1))
-                    .rounded(t.rem(rem::RADIUS_MD))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(t.colors.hover))
-                    .on_click(cx.listener(move |s, _, _, cx| s.go(&r1, first.clone(), cx)))
-                    .child(div().font_weight(FontWeight::MEDIUM).truncate().child(title))
-                    .child(div().small(&t).text_color(t.colors.fg_muted).child(meta)),
-            );
+            let mut row = list_row(SharedString::from(format!("gs-{ri}")))
+                .radius_rem(row_r)
+                .title(title)
+                .subtitle(meta)
+                .on_click(cx.listener(move |s, _, _, cx| s.go(&r1, first.clone(), cx)));
+            if r.total > 0 {
+                row = row.trailing(badge(i.tp("gsearch.matches", &[("n", &r.total.to_string())])).tone(BadgeTone::Neutral));
+            }
+            let mut item = div().flex().flex_col().child(row);
             for (hi, h) in r.hits.iter().enumerate() {
                 let chars: Vec<char> = h.snippet.chars().collect();
                 let (a, b) = (h.mat.0.min(chars.len()), h.mat.1.min(chars.len()));
@@ -225,13 +226,13 @@ impl Render for GlobalSearch {
                         .pl(t.space(4))
                         .pr(t.space(2))
                         .py(t.space(1))
-                        .rounded(t.rem(rem::RADIUS_MD))
+                        .rounded(t.rem(hit_r))
                         .cursor_pointer()
                         .hover(|s| s.bg(t.colors.hover))
                         .small(&t)
                         .on_click(cx.listener(move |s, _, _, cx| s.go(&r2, Some(mid.clone()), cx)))
                         .child(div().flex_none().text_color(t.colors.fg_subtle).child(i.t(if h.user { "gsearch.you" } else { "gsearch.assistant" })))
-                        .child(div().flex().flex_wrap().min_w_0().child(pre).child(div().bg(t.colors.warning.opacity(0.35)).rounded(t.rem(rem::RADIUS_SM)).child(hit)).child(post)),
+                        .child(div().flex().flex_wrap().min_w_0().child(pre).child(div().bg(t.colors.warning.opacity(0.28)).rounded(t.rem(rem::RADIUS_XS)).px(gpui::px(2.)).child(hit)).child(post)),
                 );
             }
             list = list.child(item);
@@ -242,9 +243,22 @@ impl Render for GlobalSearch {
                 s.seq += 1;
                 cx.emit(SearchEvent::Close);
             }))
-            .child(self.input.clone())
-            .child(div().flex().items_center().gap(t.space(1)).small(&t).text_color(t.colors.fg_muted).when(self.running, |d| d.child(crate::ui::spinner(crate::ui::IconSize::Sm))).child(status))
-            .child(div().when(q.is_empty(), |d| d.small(&t).text_color(t.colors.fg_subtle).child(i.tp("gsearch.hint", &[("n", &n_sessions.to_string())]))))
-            .child(list)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(t.space(2))
+                    .child(div().flex_1().min_w_0().child(search_box(self.input.clone()).bg(t.colors.surface)))
+                    .child(kbd("Esc"))
+                    .child(icon_button("gs-close", "close", i.t("ui.close")).size(ControlSize::Sm).on_click(cx.listener(|s, _, _, cx| {
+                        s.seq += 1;
+                        cx.emit(SearchEvent::Close);
+                    }))),
+            )
+            .when(!status.is_empty(), |d| {
+                d.child(div().flex().items_center().gap(t.space(1)).small(&t).text_color(t.colors.fg_muted).when(self.running, |d| d.child(crate::ui::spinner(crate::ui::IconSize::Sm))).child(status))
+            })
+            .when(q.is_empty(), |d| d.child(div().small(&t).text_color(t.colors.fg_subtle).child(i.tp("gsearch.hint", &[("n", &n_sessions.to_string())]))))
+            .when(!q.is_empty(), |d| d.child(list))
     }
 }

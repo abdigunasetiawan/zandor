@@ -1,6 +1,6 @@
 //! Tab "Tema" di Tampilan — port ThemesTab + ThemeEditor (AppearancePage.tsx): kartu preset/kustom dengan swatch,
 //! pakai, ekspor, impor (JSON), buat/ubah tema (warna per token gelap/terang, kontras WCAG), hapus.
-use crate::core::appearance::{contrast_ratio, is_color, parse_color, AppearanceStore, ThemeDef, COLOR_KEYS, SWATCH_KEYS};
+use crate::core::appearance::{contrast_ratio, is_color, parse_color, resolved_colors, AppearanceStore, ThemeDef, COLOR_KEYS};
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
 use crate::ui::{badge, button, select, BadgeTone, ButtonVariant, ControlSize, TextInput, ToastInput, ToastTone, Toasts, TypeExt};
@@ -13,6 +13,8 @@ struct Editor {
     dark: Vec<Entity<TextInput>>,
     light: Vec<Entity<TextInput>>,
     errors: Vec<String>,
+    picker: Entity<crate::ui::color_picker::ColorPicker>,
+    picker_target: Option<(bool, usize)>,
 }
 
 pub struct ThemesSection {
@@ -81,7 +83,40 @@ impl ThemesSection {
                 .collect()
         };
         let (dark, light) = (col(cx, true), col(cx, false));
-        self.editor = Some(Editor { existing: existing.map(|t| t.id), name, from: String::new(), dark, light, errors: vec![] });
+        let picker = cx.new(|cx| crate::ui::color_picker::ColorPicker::new("#111111", cx));
+        cx.subscribe(&picker, |this, _, ev: &crate::ui::color_picker::ColorPicked, cx| {
+            let Some(ed) = this.editor.as_ref() else { return };
+            let Some((is_dark, idx)) = ed.picker_target else { return };
+            let list = if is_dark { &ed.dark } else { &ed.light };
+            if let Some(ent) = list.get(idx) {
+                let hex = ev.0.clone();
+                ent.update(cx, |ti, cx| {
+                    ti.invalid = false;
+                    ti.set_text(hex, cx);
+                });
+                cx.notify();
+            }
+        })
+        .detach();
+        self.editor = Some(Editor { existing: existing.map(|t| t.id), name, from: String::new(), dark, light, errors: vec![], picker, picker_target: None });
+        cx.notify();
+    }
+
+    fn toggle_token_picker(&mut self, is_dark: bool, idx: usize, cur: &str, cx: &mut Context<Self>) {
+        let Some(ed) = self.editor.as_mut() else { return };
+        if ed.picker_target == Some((is_dark, idx)) {
+            ed.picker_target = None;
+        } else {
+            let seed = if parse_color(cur.trim()).is_some() {
+                cur.trim()
+            } else if is_dark {
+                "#111111"
+            } else {
+                "#ffffff"
+            };
+            ed.picker.update(cx, |p, cx| p.set_hex(seed, cx));
+            ed.picker_target = Some((is_dark, idx));
+        }
         cx.notify();
     }
 
@@ -216,32 +251,98 @@ impl Render for ThemesSection {
         });
 
         let mut grid = div().flex().flex_wrap().gap(t.space(3));
+        let card_pad = rem::SPACE[2];
+        let preview_r = t.inner_radius(rem::RADIUS_LG, card_pad);
+        let pane_r = t.inner_radius(rem::inner_radius_rem(rem::RADIUS_LG, card_pad), 0.25);
         for th in &themes {
             let on = th.id == active;
-            let mut sw = div().flex().h(t.rem(1.5)).rounded(t.rem(rem::RADIUS_MD)).overflow_hidden().border_1().border_color(t.colors.border);
-            for k in SWATCH_KEYS {
-                let col = th.get(dark, k).and_then(parse_color).unwrap_or(match k {
-                    "bg" => t.colors.bg,
-                    "raised" => t.colors.raised,
-                    "fg" => t.colors.fg,
-                    "accent" => t.colors.accent,
-                    _ => t.colors.border_strong,
-                });
-                sw = sw.child(div().flex_1().h_full().bg(col));
-            }
+            let tc = resolved_colors(th, dark);
+            let id_card = th.id.clone();
+            let preview = div()
+                .id(SharedString::from(format!("ap-card-{}", th.id)))
+                .flex()
+                .gap(t.rem(0.25))
+                .h(t.rem(4.75))
+                .p(t.rem(0.25))
+                .rounded(preview_r)
+                .border_1()
+                .border_color(tc.border_soft)
+                .bg(tc.frame)
+                .cursor_pointer()
+                .on_click(cx.listener(move |s, _, _, cx| s.store.update(cx, |st, cx| st.set_preset(&id_card, cx))))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.))
+                        .w(t.rem(3.25))
+                        .h_full()
+                        .p(t.rem(0.25))
+                        .rounded(pane_r)
+                        .border_1()
+                        .border_color(tc.border_soft)
+                        .bg(tc.surface)
+                        .child(div().h(px(4.)).w(t.rem(1.6)).rounded_full().bg(tc.fg_muted).opacity(0.65))
+                        .child(div().h(px(6.)).w_full().rounded(px(2.)).bg(tc.active))
+                        .child(div().h(px(4.)).w(t.rem(2.0)).rounded_full().bg(tc.fg_subtle).opacity(0.5)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .justify_between()
+                        .flex_1()
+                        .h_full()
+                        .p(t.rem(0.25))
+                        .rounded(pane_r)
+                        .border_1()
+                        .border_color(tc.border_soft)
+                        .bg(tc.bg)
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(3.))
+                                .child(
+                                    div()
+                                        .self_end()
+                                        .h(px(7.))
+                                        .w(t.rem(3.5))
+                                        .rounded(px(3.))
+                                        .bg(tc.bubble),
+                                )
+                                .child(div().h(px(4.)).w(t.rem(5.0)).rounded_full().bg(tc.fg).opacity(0.8))
+                                .child(div().h(px(4.)).w(t.rem(3.6)).rounded_full().bg(tc.fg_muted).opacity(0.5)),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .h(t.rem(1.0))
+                                .px(px(4.))
+                                .rounded(t.rem(rem::RADIUS_XS))
+                                .border_1()
+                                .border_color(tc.border)
+                                .bg(tc.composer)
+                                .child(div().h(px(3.)).w(t.rem(3.2)).rounded_full().bg(tc.fg_subtle).opacity(0.6))
+                                .child(div().size(px(7.)).rounded_full().bg(tc.accent)),
+                        ),
+                );
             let (id1, id2, id3, id4) = (th.id.clone(), th.id.clone(), th.clone(), th.id.clone());
             let mut btns = div()
                 .flex()
                 .flex_wrap()
                 .gap(t.space(1))
-                .child(
-                    button(SharedString::from(format!("ap-use-{}", th.id)))
-                        .label(i.t("ap.use"))
-                        .size(ControlSize::Sm)
-                        .variant(ButtonVariant::Solid)
-                        .disabled(on)
-                        .on_click(cx.listener(move |s, _, _, cx| s.store.update(cx, |st, cx| st.set_preset(&id1, cx)))),
-                )
+                .when(!on, |d| {
+                    d.child(
+                        button(SharedString::from(format!("ap-use-{}", th.id)))
+                            .label(i.t("ap.use"))
+                            .size(ControlSize::Sm)
+                            .variant(ButtonVariant::Solid)
+                            .on_click(cx.listener(move |s, _, _, cx| s.store.update(cx, |st, cx| st.set_preset(&id1, cx)))),
+                    )
+                })
                 .child(
                     button(SharedString::from(format!("ap-exp-{}", th.id)))
                         .label(i.t("ap.export"))
@@ -271,23 +372,24 @@ impl Render for ThemesSection {
                     .flex()
                     .flex_col()
                     .gap(t.space(2))
-                    .w(t.rem(15.))
-                    .p(t.space(3))
+                    .w(t.rem(16.))
+                    .p(t.space(2))
                     .rounded(t.rem(rem::RADIUS_LG))
                     .border_1()
                     .border_color(if on { t.colors.focus } else { t.colors.border_soft })
                     .bg(t.colors.raised)
-                    .child(sw)
+                    .child(preview)
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap(t.space(1))
+                            .px(t.space(1))
                             .child(div().flex_1().truncate().font_weight(FontWeight::MEDIUM).child(th.name.clone()))
                             .when(on, |d| d.child(badge(i.t("ap.active")).tone(BadgeTone::Success)))
                             .when(!th.builtin, |d| d.child(badge(i.t("ap.custom")).tone(BadgeTone::Outline))),
                     )
-                    .child(btns),
+                    .child(div().px(t.space(1)).child(btns)),
             );
         }
 
@@ -296,21 +398,39 @@ impl Render for ThemesSection {
         };
 
         let editor = self.editor.as_ref().map(|ed| {
-            let column = |title: String, inputs: &Vec<Entity<TextInput>>, cx: &Context<Self>| {
+            let column = |title: String, is_dark: bool, inputs: &Vec<Entity<TextInput>>, cx: &Context<Self>| {
                 let vals: Vec<String> = inputs.iter().map(|e| e.read(cx).text().trim().to_string()).collect();
                 let mut col = div().flex().flex_col().gap(t.space(1)).flex_1().min_w(t.rem(16.)).child(div().font_weight(FontWeight::SEMIBOLD).child(title));
                 for (n, k) in COLOR_KEYS.iter().enumerate() {
                     let v = &vals[n];
                     let swc = parse_color(v).unwrap_or(gpui::transparent_black());
-                    col = col.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(t.space(2))
-                            .child(div().w(t.rem(7.)).flex_none().small(&t).code(&t).child(k.to_string()))
-                            .child(div().size(t.rem(1.)).flex_none().rounded(px(3.)).border_1().border_color(t.colors.border).bg(swc))
-                            .child(div().flex_1().child(inputs[n].clone())),
-                    );
+                    let is_open = ed.picker_target == Some((is_dark, n));
+                    let cur_v = v.clone();
+                    let me = cx.entity().downgrade();
+                    col = col
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(t.space(2))
+                                .child(div().w(t.rem(7.)).flex_none().small(&t).code(&t).child(k.to_string()))
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!("th-sw-{}-{n}", if is_dark { "d" } else { "l" })))
+                                        .size(t.rem(1.25))
+                                        .flex_none()
+                                        .rounded(px(4.))
+                                        .border_1()
+                                        .border_color(if is_open { t.colors.focus } else { t.colors.border })
+                                        .bg(swc)
+                                        .cursor_pointer()
+                                        .on_click(move |_, _, cx| {
+                                            me.update(cx, |s, cx| s.toggle_token_picker(is_dark, n, &cur_v, cx)).ok();
+                                        }),
+                                )
+                                .child(div().flex_1().child(inputs[n].clone())),
+                        )
+                        .when(is_open, |d| d.child(div().py(t.space(1)).child(ed.picker.clone())));
                 }
                 let get = |k: &str| COLOR_KEYS.iter().position(|x| *x == k).map(|p| vals[p].clone()).unwrap_or_default();
                 if let Some(r) = contrast_ratio(&get("fg"), &get("bg")) {
@@ -348,7 +468,7 @@ impl Render for ThemesSection {
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(i.t("ap.editor.title")))
                 .child(div().flex().flex_col().gap(t.space(1)).child(div().font_weight(FontWeight::MEDIUM).child(i.t("ap.editor.name"))).child(ed.name.clone()))
                 .children(from_sel)
-                .child(div().flex().flex_wrap().gap(t.space(4)).child(column(i.t("ap.editor.dark"), &ed.dark, cx)).child(column(i.t("ap.editor.light"), &ed.light, cx)))
+                .child(div().flex().flex_wrap().gap(t.space(4)).child(column(i.t("ap.editor.dark"), true, &ed.dark, cx)).child(column(i.t("ap.editor.light"), false, &ed.light, cx)))
                 .when(!ed.errors.is_empty(), |d| d.child(errors(&ed.errors)))
                 .child(
                     div()

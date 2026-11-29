@@ -7,11 +7,12 @@ use crate::core::services::EngineStatus;
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme, H4};
 use crate::ui::{
-    badge, button, dialog, entry, icon, icon_button, menu_popup, tabs, BadgeTone, ButtonVariant, ControlSize,
-    IconSize, MenuEntry, TabItem, TextInput, ToastInput, ToastTone, Toasts, TypeExt,
+    badge, button, dialog, entry, icon, icon_button, kbd, menu_popup, search_box, section_header, status_dot, tabs,
+    BadgeTone, ButtonVariant, ControlSize, IconSize, MenuEntry, StatusKind, TabItem, TextInput, ToastInput, ToastTone,
+    Toasts, TypeExt,
 };
 use gpui::{
-    div, prelude::*, px, Focusable, Anchor, AnyElement, App, ClipboardItem, Context, Entity, IntoElement, PathPromptOptions,
+    div, prelude::*, Focusable, Anchor, AnyElement, App, ClipboardItem, Context, Entity, IntoElement, PathPromptOptions,
     SharedString, WeakEntity, Window,
 };
 use std::collections::HashSet;
@@ -53,7 +54,11 @@ impl Sidebar {
         let engine = EngineStatus::global(cx);
         let i = cx.global::<I18n>();
         let (ph, ph2) = (i.t("sb.search"), i.t("sb.name"));
-        let search = cx.new(|cx| TextInput::new(cx, ph));
+        let search = cx.new(|cx| {
+            let mut ti = TextInput::new(cx, ph);
+            ti.bare = true;
+            ti
+        });
         let rename = cx.new(|cx| TextInput::new(cx, ph2));
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
         cx.observe(&crate::core::profile::Profile::global(cx), |_, _, cx| cx.notify()).detach();
@@ -301,6 +306,20 @@ mod pin_tests {
         move_to(&mut v, "x", "b");
         assert_eq!(v, ids(&["d", "b", "c", "a"]));
     }
+
+    #[test]
+    fn hover_sheen_adaptif_untuk_teks_terang_dan_gelap() {
+        let putih = crate::core::appearance::parse_color("#ffffff").unwrap();
+        let gelap = crate::core::appearance::parse_color("#141414").unwrap();
+        let h_putih = super::custom_row_hover_overlay(putih, false);
+        let a_putih = super::custom_row_hover_overlay(putih, true);
+        let h_gelap = super::custom_row_hover_overlay(gelap, false);
+        let a_gelap = super::custom_row_hover_overlay(gelap, true);
+        assert!(h_putih.l >= 0.99 && (h_putih.a - 0.12).abs() < 1e-3);
+        assert!(a_putih.l >= 0.99 && (a_putih.a - 0.16).abs() < 1e-3);
+        assert!(h_gelap.l < 0.2 && (h_gelap.a - 0.08).abs() < 1e-3);
+        assert!(a_gelap.l < 0.2 && (a_gelap.a - 0.11).abs() < 1e-3);
+    }
 }
 
 /// Lapisan latar baris project: gambar (posisi/zoom) > gradien, lalu overlay. Port rowStyle + CSS overlay (Sidebar.tsx).
@@ -428,9 +447,28 @@ fn gradient_layer(stops: Vec<(f32, [f32; 4])>, radial: bool, angle: f32, radius:
     .into_any_element()
 }
 
+fn custom_row_hover_overlay(fg: gpui::Hsla, active: bool) -> gpui::Hsla {
+    if fg.l >= 0.5 {
+        fg.opacity(if active { 0.16 } else { 0.12 })
+    } else {
+        fg.opacity(if active { 0.11 } else { 0.08 })
+    }
+}
+
 fn row_base(t: &Theme, id: impl Into<SharedString>, active: bool) -> gpui::Stateful<gpui::Div> {
+    row_base_styled(t, id, active, false, None)
+}
+
+fn row_base_styled(
+    t: &Theme,
+    id: impl Into<SharedString>,
+    active: bool,
+    custom_bg: bool,
+    custom_fg: Option<gpui::Hsla>,
+) -> gpui::Stateful<gpui::Div> {
     let c = &t.colors;
-    div()
+    let (active_bg, hover_bg, fg_hover) = (c.active, c.hover, c.fg);
+    let mut d = div()
         .id(gpui::ElementId::Name(id.into()))
         .group("row")
         .flex()
@@ -438,34 +476,39 @@ fn row_base(t: &Theme, id: impl Into<SharedString>, active: bool) -> gpui::State
         .gap(t.space(2))
         .h(t.rem(rem::CONTROL_MD))
         .px(t.space(2))
-        .rounded(t.rem(rem::RADIUS_MD))
+        .rounded(t.inner_radius(rem::RADIUS_LG, rem::SPACE[1]))
         .cursor_pointer()
-        .text_color(if active { c.fg } else { c.fg_muted })
-        .when(active, |d| d.bg(c.active))
-        .when(!active, |d| d.hover(|s| s.bg(c.hover).text_color(c.fg)))
-}
-
-/// Kotak persegi selebar tombol ikon kecil: ikon lepas (pin, chevron) berbagi satu kolom tengah
-/// dengan `IconButton` sm (+, ⋯) di sisi kanan sidebar.
-fn trailing_slot(t: &Theme, color: gpui::Hsla, content: AnyElement) -> AnyElement {
-    div()
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(t.rem(rem::CONTROL_SM))
-        .text_color(color)
-        .child(content)
-        .into_any_element()
+        .text_color(custom_fg.unwrap_or(if active { c.fg } else { c.fg_muted }));
+    if !custom_bg {
+        d = d
+            .when(active, |d| d.bg(active_bg))
+            .when(!active, |d| {
+                d.hover(move |s| {
+                    let s = s.bg(hover_bg);
+                    if custom_fg.is_some() { s } else { s.text_color(fg_hover) }
+                })
+            });
+    } else if custom_fg.is_none() && !active {
+        d = d.hover(move |s| s.text_color(fg_hover));
+    }
+    d
 }
 
 /// Tombol ⋯ baris. Bila `pinned`, ikon pin menempati kotak yang sama (kolom kanan) dan digantikan ⋯ saat hover/menu terbuka,
 /// sehingga tidak ada ruang kosong dan ikon kanan tetap satu kolom.
-fn menu_trigger(cx: &Ctx, key: String, entries: Vec<MenuEntry>, pinned: bool, label: String) -> AnyElement {
+fn menu_trigger(
+    cx: &Ctx,
+    key: String,
+    entries: Vec<MenuEntry>,
+    pinned: bool,
+    label: String,
+    on_surface: Option<gpui::Hsla>,
+) -> AnyElement {
     let open = cx.open_menu.as_deref() == Some(key.as_str());
     let me = cx.me.clone();
     let me2 = cx.me.clone();
     let k2 = key.clone();
+    let pin_color = on_surface.map(|c| c.opacity(0.75)).unwrap_or(cx.t.colors.fg_subtle);
     // Pin = saudara (bukan anak) tombol: `invisible` pada tombol ikut menyembunyikan anak-anaknya.
     let pin_overlay = (pinned && !open).then(|| {
         div()
@@ -474,9 +517,9 @@ fn menu_trigger(cx: &Ctx, key: String, entries: Vec<MenuEntry>, pinned: bool, la
             .flex()
             .items_center()
             .justify_center()
-            .text_color(cx.t.colors.fg_subtle)
+            .text_color(pin_color)
             .group_hover("row", |s| s.invisible())
-            .child(icon("pin").size(IconSize::Sm))
+            .child(icon("pin").size(IconSize::Sm).color(pin_color))
     });
     let trigger = div()
         .relative()
@@ -486,6 +529,7 @@ fn menu_trigger(cx: &Ctx, key: String, entries: Vec<MenuEntry>, pinned: bool, la
             icon_button(SharedString::from(format!("mt-{key}")), "more", label)
                 .variant(ButtonVariant::Ghost)
                 .size(ControlSize::Sm)
+                .on_surface(on_surface)
                 .pressed(open)
                 .on_click(move |_, _, cx| {
                     let k = k2.clone();
@@ -508,44 +552,27 @@ fn menu_trigger(cx: &Ctx, key: String, entries: Vec<MenuEntry>, pinned: bool, la
     div().relative().flex_none().children(pin_overlay).child(trigger).into_any_element()
 }
 
-/// Titik status sesi (port SessionDot): idle redup, bekerja = indikator grid, butuh aksi = titik peringatan berdenyut,
+/// Titik status sesi (port SessionDot): idle redup, bekerja = indikator grid, butuh aksi = titik berdenyut,
 /// selesai belum dilihat = hijau, gagal = bahaya, batas = bahaya dengan cincin.
 pub fn session_dot(t: &Theme, i: &I18n, st: crate::core::attention::Indicator, id: &str) -> AnyElement {
     use crate::core::attention::Indicator;
-    use gpui::AnimationExt;
     let label: SharedString = i.t(&format!("sdot.{}", st.key())).into();
-    let wrap = div().id(SharedString::from(format!("sdot-{id}"))).flex_none().size(t.space(3)).flex().items_center().justify_center().tooltip(crate::ui::tooltip::text_tooltip(label.clone()));
+    let wrap = div().id(SharedString::from(format!("sdot-{id}"))).flex_none().size(t.space(3)).flex().items_center().justify_center().tooltip(crate::ui::tooltip::text_tooltip(label));
     if st == Indicator::Busy {
         return wrap.child(crate::ui::working(format!("sdotw-{id}")).variant(crate::ui::feedback::WorkingVariant::Grid).size(crate::ui::feedback::WorkingSize::Dot)).into_any_element();
     }
-    let (big, color) = match st {
-        Indicator::Done => (true, t.colors.success),
-        Indicator::Action => (true, t.colors.warning),
-        Indicator::Failed | Indicator::Limit => (true, t.colors.danger),
-        _ => (false, t.colors.fg_subtle),
+    let kind = match st {
+        Indicator::Done => StatusKind::Success,
+        Indicator::Action => StatusKind::Attention,
+        Indicator::Failed | Indicator::Limit => StatusKind::Danger,
+        Indicator::Idle | Indicator::Busy => StatusKind::Idle,
     };
-    let sz = if big { t.space(1) * 1.5 } else { t.space(1) };
-    let dot = div().size(sz).rounded_full().bg(color);
-    let wrap = if st == Indicator::Limit { wrap.border_1().border_dashed().border_color(t.colors.danger).rounded_full() } else { wrap };
-    if st == Indicator::Action {
-        // sdot-ping: cincin peringatan yang mengembang dan memudar (1800 ms, berulang)
-        if crate::theme::reduced_motion() {
-            return wrap.child(dot).into_any_element();
-        }
-        let ring = div().absolute().size(sz).rounded_full().border_1().border_color(color).with_animation(
-            SharedString::from(format!("sdotp-{id}")),
-            gpui::Animation::new(std::time::Duration::from_millis(1800)).repeat(),
-            move |el, d| {
-                let k = (d / 0.7).min(1.);
-                el.size(sz + t_px(k * 8.)).opacity(0.55 * (1. - k))
-            },
-        );
-        return wrap.relative().child(ring).child(dot).into_any_element();
-    }
-    wrap.child(dot).into_any_element()
-}
-fn t_px(v: f32) -> gpui::Pixels {
-    gpui::px(v)
+    let wrap = if st == Indicator::Limit {
+        wrap.border_1().border_dashed().border_color(t.colors.danger).rounded_full()
+    } else {
+        wrap
+    };
+    wrap.child(status_dot(t, kind, id.to_string())).into_any_element()
 }
 
 fn session_row(cx: &Ctx, key: &str, s: &SessionInfo) -> AnyElement {
@@ -605,7 +632,7 @@ fn session_row(cx: &Ctx, key: &str, s: &SessionInfo) -> AnyElement {
         })
         .child(session_dot(t, cx.i, cx.ind.get(&s.id).copied().unwrap_or(crate::core::attention::Indicator::Idle), &s.id))
         .child(div().flex_1().min_w_0().truncate().child(title.clone()))
-        .child(menu_trigger(cx, format!("s:{key}:{}", s.id), entries, is_pinned, cx.i.tp("sb.menuFor", &[("name", &title)])))
+        .child(menu_trigger(cx, format!("s:{key}:{}", s.id), entries, is_pinned, cx.i.tp("sb.menuFor", &[("name", &title)]), None))
         .into_any_element()
 }
 
@@ -639,26 +666,19 @@ fn sessions_list(cx: &Ctx, key: &str, st: Option<&SessionsState>, engine_ready: 
 
 fn section_head(t: &Theme, (label, n): (String, usize), extra: Vec<AnyElement>) -> AnyElement {
     div()
-        .flex()
-        .items_center()
-        .gap(t.space(1))
-        .h(t.rem(rem::CONTROL_MD))
-        // judul sejajar dengan "Workspace" (tepi kiri list = px 3, jadi tanpa padding kiri tambahan)
-        .pl(t.space(0))
-        .pr(t.space(2))
+        .pr(t.space(1))
         .mt(t.space(2))
-        .text_color(t.colors.fg_muted)
-        .child(
-            div()
-                .flex_1()
-                .flex()
-                .gap(t.space(1))
-                .typo(t, crate::theme::LABEL)
-                .child(label)
-                .child(div().text_color(t.colors.fg_subtle).font_weight(gpui::FontWeight::NORMAL).child(format!("({n})"))),
-        )
-        .children(extra)
+        .mb(t.space(1))
+        .child(section_header(t, label, Some(n), extra))
         .into_any_element()
+}
+
+impl Sidebar {
+    pub(super) fn set_capture_state(&mut self, tab: &'static str, show_search: bool, cx: &mut Context<Self>) {
+        self.tab = tab.into();
+        self.show_search = show_search;
+        cx.notify();
+    }
 }
 
 impl Render for Sidebar {
@@ -695,7 +715,7 @@ impl Render for Sidebar {
                 div()
                     .flex_none()
                     .size(t.rem(rem::CONTROL_MD))
-                    .rounded(t.rem(rem::RADIUS_MD))
+                    .rounded(t.inner_radius(rem::RADIUS_LG, rem::SPACE[1]))
                     .bg(c.accent)
                     .flex()
                     .items_center()
@@ -720,7 +740,14 @@ impl Render for Sidebar {
                     })),
             );
 
-        let search = self.show_search.then(|| div().px(t.space(3)).pb(t.space(2)).child(self.search.clone()));
+        let search = self.show_search.then(|| {
+            div().px(t.space(3)).pb(t.space(2)).child(
+                search_box(self.search.clone())
+                    .compact(true)
+                    .radius_rem(rem::inner_radius_rem(rem::RADIUS_LG, rem::SPACE[1]))
+                    .bg(if t.distinct_chrome { c.bg } else { c.surface }),
+            )
+        });
 
         let tab_bar = div().mx(t.space(3)).child(
             tabs(
@@ -745,26 +772,7 @@ impl Render for Sidebar {
         );
 
         // ---- aksi ----
-        let action = |id: &'static str, ic: &'static str, label: String, tail: Option<AnyElement>| {
-            div()
-                .id(id)
-                .flex()
-                .items_center()
-                .gap(t.space(2))
-                .w_full()
-                .h(t.rem(rem::CONTROL_MD))
-                .px(t.space(3))
-                .border_1()
-                .border_color(c.border)
-                .rounded(t.rem(rem::RADIUS_MD))
-                .bg(c.bg)
-                .cursor_pointer()
-                .text_color(c.fg)
-                .hover(|s| s.bg(c.hover))
-                .child(icon(ic).size(IconSize::Md))
-                .child(div().flex_1().truncate().child(label))
-                .children(tail)
-        };
+        let act_r = t.inner_radius(rem::RADIUS_LG, rem::SPACE[1]);
         let actions = div()
             .flex()
             .flex_col()
@@ -772,14 +780,27 @@ impl Render for Sidebar {
             .mx(t.space(3))
             .mt(t.space(2))
             .child(
-                action("sb-newchat", "plus", i.t("sb.newChat"), Some(div().small(&t).code(&t).text_color(c.fg_muted).child("Ctrl N").into_any_element()))
+                button("sb-newchat")
+                    .full_width(true)
+                    .align_start(true)
+                    .variant(ButtonVariant::Outline)
+                    .leading_icon("plus")
+                    .radius(act_r)
+                    .child(div().flex_1().truncate().child(i.t("sb.newChat")))
+                    .child(kbd("Ctrl+N"))
                     .on_click(cx.listener(|s, _, _, cx| {
                         s.store.update(cx, |st, cx| st.select(Some(CHAT_KEY.into()), None, cx));
                         s.app.update(cx, |a, cx| a.push("/", cx));
                     })),
             )
             .child(
-                action("sb-auto", "clock", i.t("auto.manage"), None)
+                button("sb-auto")
+                    .full_width(true)
+                    .align_start(true)
+                    .variant(ButtonVariant::Ghost)
+                    .leading_icon("clock")
+                    .radius(act_r)
+                    .label(i.t("auto.manage"))
                     .on_click(cx.listener(|s, _, _, cx| s.app.update(cx, |a, cx| a.push("/automation", cx)))),
             );
 
@@ -880,7 +901,20 @@ impl Render for Sidebar {
                     };
                     let drag = DragSb { group: "projects".into(), id: p.id.clone(), label: p.name.clone().into() };
                     let (dme, did) = (me.clone(), p.id.clone());
-                    let row = row_base(&t, format!("p-{}", p.id), active && ctx.sel.1.is_none())
+                    let row_active = active && ctx.sel.1.is_none();
+                    let has_custom_bg = pbg.is_some() || !layers.is_empty();
+                    let sheen = has_custom_bg.then(|| {
+                        let eff_fg = pfg.unwrap_or(t.colors.fg);
+                        let hover_sheen = custom_row_hover_overlay(eff_fg, false);
+                        let active_sheen = custom_row_hover_overlay(eff_fg, true);
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded(t.rem(rem::RADIUS_MD))
+                            .when(row_active, |d| d.bg(active_sheen))
+                            .when(!row_active, |d| d.group_hover("row", move |s| s.bg(hover_sheen)))
+                    });
+                    let row = row_base_styled(&t, format!("p-{}", p.id), row_active, has_custom_bg, pfg)
                         .on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone()))
                         .drag_over::<DragSb>(drop_marker("projects".into()))
                         .on_drop(move |d: &DragSb, _, cx| {
@@ -888,10 +922,11 @@ impl Render for Sidebar {
                                 dme.update(cx, |sb, cx| sb.reorder("projects", &d.id, &did, cx)).ok();
                             }
                         })
-                        .when(!layers.is_empty(), |d| d.relative().overflow_hidden().children(layers))
+                        .when(has_custom_bg, |d| d.relative().overflow_hidden())
                         .when_some(pbg, |d, c| d.bg(c))
+                        .children(layers)
+                        .children(sheen)
                         .when_some(pborder, |d, c| d.border_1().border_color(c))
-                        .when_some(pfg, |d, c| d.text_color(c))
                         .on_click(cx.listener(move |s, _, _, cx| {
                             if !s.collapsed.remove(&pid) {
                                 s.collapsed.insert(pid.clone());
@@ -927,10 +962,11 @@ impl Render for Sidebar {
                                 icon_button(SharedString::from(format!("pn-{}", p.id)), "plus", i.tp("sb.newSessionIn", &[("name", &p.name)]))
                                     .variant(ButtonVariant::Ghost)
                                     .size(ControlSize::Sm)
+                                    .on_surface(pfg)
                                     .on_click(cx.listener(move |s, _, _, cx| s.new_session(pid2.clone(), cx))),
                             ),
                         )
-                        .child(menu_trigger(&ctx, format!("p:{}", p.id), entries, p_pinned, i.tp("sb.menuFor", &[("name", &p.name)])));
+                        .child(menu_trigger(&ctx, format!("p:{}", p.id), entries, p_pinned, i.tp("sb.menuFor", &[("name", &p.name)]), pfg));
                     inner = inner.child(row.mt(t.space(if first_project { 0 } else { 1 })));
                     first_project = false;
                     if open {
@@ -952,11 +988,12 @@ impl Render for Sidebar {
         }
 
         // ---- kaki ----
-        let (dot, failed) = match est.status.as_str() {
-            "ready" => (c.success, false),
-            "error" | "stopped" => (c.danger, true),
-            _ => (c.warning, false),
+        let est_kind = match est.status.as_str() {
+            "ready" => StatusKind::Success,
+            "error" | "stopped" => StatusKind::Danger,
+            _ => StatusKind::Warning,
         };
+        let failed = matches!(est.status.as_str(), "error" | "stopped");
         let name = crate::core::profile::Profile::global(cx).read(cx).display_name();
         let menu_open = self.open_menu.as_deref() == Some("user");
         let nav = |route: &'static str| {
@@ -979,7 +1016,7 @@ impl Render for Sidebar {
             .px(t.space(3))
             .py(t.space(2))
             .border_t_1()
-            .border_color(c.border)
+            .border_color(c.border_soft)
             .child(
                 div()
                     .relative()
@@ -1006,17 +1043,19 @@ impl Render for Sidebar {
                                         .child(format!("v{} · {}", env!("ZANDOR_VERSION"), env!("ZANDOR_DEV_BUILD"))),
                                 )
                             })
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(t.space(1))
-                                    .small(&t)
-                                    .text_color(c.fg_subtle)
-                                    .when(est.status != "ready", |d| d.child(div().size(px(6.)).rounded_full().bg(dot)).child(i.t(&format!("engine.{}", est.status)))),
-                            ),
-                    )
-,
+                            .when(est.status != "ready", |d| {
+                                d.child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(t.space(1))
+                                        .small(&t)
+                                        .text_color(c.fg_subtle)
+                                        .child(status_dot(&t, est_kind, "sb-eng"))
+                                        .child(i.t(&format!("engine.{}", est.status))),
+                                )
+                            }),
+                    ),
             )
             .when(failed, |d| {
                 d.child(
@@ -1121,7 +1160,7 @@ impl Render for Sidebar {
             .flex()
             .flex_col()
             .size_full()
-            .bg(c.bg)
+            .bg(t.side_panel_bg())
             .child(head)
             .children(search)
             .child(tab_bar)

@@ -9,7 +9,7 @@ use crate::core::services::app_data_dir;
 use crate::i18n::I18n;
 use crate::memory::SkillInfo;
 use crate::theme::{rem, Theme, H3, H4};
-use crate::ui::{badge, button, icon_button, select, switch, tabs, BadgeTone, ButtonVariant, ControlSize, InputChanged, TabItem, TextInput, Toasts, ToastInput, ToastTone, TypeExt};
+use crate::ui::{badge, button, icon_button, select, switch, tabs, BadgeTone, ButtonVariant, ControlSize, InputChanged, SurfaceKind, TabItem, TextInput, Toasts, ToastInput, ToastTone, TypeExt};
 use gpui::{div, prelude::*, AnyElement, App, Context, Entity, FontWeight, IntoElement, SharedString, Window};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -401,7 +401,7 @@ fn field(t: &Theme, label: String, el: impl IntoElement) -> gpui::Div {
     div().flex().flex_col().gap(t.space(1)).child(div().small(t).font_weight(FontWeight::MEDIUM).child(label)).child(el)
 }
 fn card(t: &Theme) -> gpui::Div {
-    div().flex().flex_col().gap(t.space(2)).p(t.space(3)).rounded(t.rem(rem::RADIUS_MD)).bg(t.colors.raised)
+    crate::ui::card(t, SurfaceKind::Chrome).flex().flex_col().gap(t.space(2)).p(t.space(3))
 }
 /// Judul bagian + keterangan singkat (dipakai di semua tab agar ritmenya sama).
 fn heading(t: &Theme, title: String, hint: Option<String>) -> gpui::Div {
@@ -427,12 +427,17 @@ fn untri(v: &str) -> Option<bool> {
 }
 
 impl MemoryPage {
+    pub(super) fn set_tab(&mut self, tab: &'static str, cx: &mut Context<Self>) {
+        self.tab = tab.into();
+        self.refresh(cx);
+    }
+
     fn settings_tab(&mut self, t: &Theme, i: &I18n, refs: &[ProjectRef], cx: &mut Context<Self>) -> AnyElement {
         let s = self.settings.clone();
         let me = cx.entity().downgrade();
-        let sw = |id: &'static str, label: String, on: bool, which: u8| {
+        let sw = |id: &'static str, on: bool, which: u8| {
             let me = me.clone();
-            switch(id, label, on).on_change(move |v, _, cx| {
+            switch(id, "", on).on_change(move |v, _, cx| {
                 me.update(cx, |s, cx| {
                     s.patch_settings(
                         |x| {
@@ -448,14 +453,19 @@ impl MemoryPage {
                 .ok();
             })
         };
+        let toggles = crate::ui::surface(t, SurfaceKind::Chrome)
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .child(crate::ui::settings_row(t, i.t("mem.settings.default"), Some(i.t("mem.settings.defaultHint").into()), sw("mem-def", s.default_enabled, 0), None))
+            .child(div().border_t_1().border_color(t.colors.border_soft).child(crate::ui::settings_row(t, i.t("mem.settings.skillCreator"), Some(i.t("mem.settings.skillCreatorHint").into()), sw("mem-sc", s.skill_creator, 1), None)))
+            .child(div().border_t_1().border_color(t.colors.border_soft).child(crate::ui::settings_row(t, i.t("mem.settings.autoInstall"), Some(i.t("mem.settings.autoInstallHint").into()), sw("mem-auto", s.skill_auto_install, 2), None)));
         let col = div()
             .flex()
             .flex_col()
             .gap(t.space(3))
             .child(muted(t, i.t("mem.settings.intro")))
-            .child(card(t).child(sw("mem-def", i.t("mem.settings.default"), s.default_enabled, 0)).child(muted(t, i.t("mem.settings.defaultHint"))))
-            .child(card(t).child(sw("mem-sc", i.t("mem.settings.skillCreator"), s.skill_creator, 1)).child(muted(t, i.t("mem.settings.skillCreatorHint"))))
-            .child(card(t).child(sw("mem-auto", i.t("mem.settings.autoInstall"), s.skill_auto_install, 2)).child(muted(t, i.t("mem.settings.autoInstallHint"))));
+            .child(toggles);
         let mut proj = card(t).gap(t.space(3)).child(heading(t, i.t("mem.settings.projects"), Some(i.t("mem.settings.projectsHint"))));
         if refs.is_empty() {
             proj = proj.child(muted(t, i.t("mem.settings.projectsEmpty")));
@@ -675,7 +685,7 @@ impl MemoryPage {
             let mut scope_items: Vec<(SharedString, SharedString)> = vec![("global".into(), i.t("mem.queue.scopeGlobal").into())];
             scope_items.extend(refs.iter().map(|r| (format!("project:{}", r.path).into(), i.tp("mem.notes.project", &[("name", &r.name)]).into())));
             let (me, id2) = (cx.entity().downgrade(), id.clone());
-            let boxed = |el: Entity<TextInput>, tall: bool| div().p(t.space(1)).rounded(t.rem(rem::RADIUS_MD)).bg(t.colors.surface).when(tall, |d| d.min_h(t.rem(10.)).code(t)).child(el);
+            let boxed = |el: Entity<TextInput>, tall: bool| crate::ui::card(t, SurfaceKind::Inset).p(t.space(1)).when(tall, |d| d.min_h(t.rem(10.)).code(t)).child(el);
             c = c
                 .child(field(t, i.t("mem.queue.name"), boxed(d.name.clone(), false)))
                 .child(field(t, i.t("mem.queue.description"), boxed(d.desc.clone(), false)))
@@ -759,7 +769,7 @@ impl MemoryPage {
                 if let Some(ed) = self.skill_edits.get(&k) {
                     let (k1, k2, sc, pj, nm) = (k.clone(), k.clone(), scope.clone(), project.clone(), s.name.clone());
                     c = c
-                        .child(div().id(SharedString::from(format!("sk-tx-{k}"))).min_h(t.rem(14.)).max_h(t.rem(32.)).overflow_y_scroll().p(t.space(2)).rounded(t.rem(rem::RADIUS_MD)).bg(t.colors.surface).code(t).child(ed.editor.clone()))
+                        .child(crate::ui::card(t, SurfaceKind::Inset).id(SharedString::from(format!("sk-tx-{k}"))).min_h(t.rem(14.)).max_h(t.rem(32.)).overflow_y_scroll().p(t.space(2)).code(t).child(ed.editor.clone()))
                         .children(ed.error.clone().map(|e| err_note(t, e)))
                         .child(
                             div()
@@ -864,11 +874,11 @@ impl Render for MemoryPage {
                             }
                         }),
                     )
-                    .child(div().p(t.space(4)).rounded(t.rem(rem::RADIUS_LG)).bg(t.colors.surface).child(body));
+                    .child(div().flex().flex_col().gap(t.space(3)).child(body));
         if embedded {
             return div().w_full().child(col).children(confirm).into_any_element();
         }
-        div().id("mem-page").flex().flex_col().size_full().overflow_y_scroll().bg(t.colors.frame).child(col).children(confirm).into_any_element()
+        div().id("mem-page").flex().flex_col().size_full().overflow_y_scroll().bg(t.colors.bg).child(col).children(confirm).into_any_element()
     }
 }
 

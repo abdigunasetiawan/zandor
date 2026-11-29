@@ -8,8 +8,8 @@ use crate::core::types::*;
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
 use crate::ui::{
-    badge, icon, icon_button, markdown, working, BadgeTone, ButtonVariant, ControlSize, IconSize, InputSubmit, TextInput,
-    TypeExt,
+    badge, card, icon, icon_button, markdown, surface, working, BadgeTone, ButtonVariant, ControlSize, IconSize,
+    InputSubmit, SurfaceKind, TextInput, TypeExt,
 };
 use gpui::{
     div, prelude::*, AnyElement, App, ClipboardItem, Context, Entity, FontWeight, IntoElement, ScrollHandle, SharedString,
@@ -338,6 +338,7 @@ impl ChatPanel {
                 icon_button(if skill { "mt-skill" } else { "mt-mem" }, if skill { "bookmark" } else { "brain" }, label)
                     .size(ControlSize::Sm)
                     .variant(ButtonVariant::Ghost)
+                    .soft(true)
                     .success_on(on)
                     .tooltip_text(tip)
                     .on_click(cx.listener(move |me, _, _, cx| {
@@ -1005,7 +1006,12 @@ impl Render for ChatPanel {
                     s.submit(text, cx);
                 }))
         };
-        let variant_sel = {
+        let hide_variant = self.composer_compact;
+        let model_icon_only = self.composer_w > 0. && self.composer_w < 390.;
+        let hide_secondary = self.composer_w > 0. && self.composer_w < 430.;
+        let hide_info = self.composer_w > 0. && self.composer_w < 360.;
+        let model_max_w = if self.composer_compact { 8.0 } else { rem::SPACE[7] * 3. };
+        let variant_sel = (!hide_variant).then(|| {
             let c = self.chat.read(cx);
             let cur_m = c.model.clone();
             let vars = cur_m
@@ -1019,7 +1025,7 @@ impl Render for ChatPanel {
                 crate::ui::select("chat-variant", items, c.variant.clone().unwrap_or_default()).pill(true).flat_left(true)
                     .on_change(move |v, _, cx| chat.update(cx, |c, cx| c.set_variant((!v.is_empty()).then(|| v.to_string()), cx)))
             })
-        };
+        }).flatten();
         let can_queue = busy && !self.input.read(cx).text().trim().is_empty();
         let add_btn = can_queue.then(|| {
             icon_button("chat-queue", "arrow_up", i.t("queue.add")).variant(ButtonVariant::Solid).round(true).on_click(cx.listener(|s, _, _, cx| {
@@ -1027,9 +1033,9 @@ impl Render for ChatPanel {
                 s.submit(text, cx);
             }))
         });
-        let model_sel = self.model_picker(&t, i, variant_sel.is_some(), self.composer_compact, window.viewport_size().height, cx);
+        let model_sel = self.model_picker(&t, i, variant_sel.is_some(), model_icon_only, model_max_w, window.viewport_size().height, cx);
         let info_sid = cur.as_ref().map(|c| c.1.clone()).unwrap_or_default();
-        let info_el = self.composer_info(&t, i, &info_sid, cx);
+        let info_el = if hide_info { None } else { self.composer_info(&t, i, &info_sid, cx) };
         let cw = chat_width(&t, cx);
         let ratio = t.chat.composer_ratio.unwrap_or(rem::CHAT_COMPOSER_RATIO);
         let sug = self.suggest(cx);
@@ -1043,22 +1049,21 @@ impl Render for ChatPanel {
             let thumb_side = rem::SPACE[6];
             let card_h = thumb_side + rem::SPACE[2];
             let gap = rem::SPACE[1];
+            let card_r = t.inner_radius(rem::RADIUS_XL, rem::SPACE[2]);
+            let thumb_r = t.inner_radius(rem::RADIUS_MD, rem::SPACE[1]);
             let mut row = div().id("chips-grid").grid().grid_cols(3).flex_1().min_w_0().gap(t.rem(gap)).max_h(t.rem(card_h * 2. + gap)).overflow_y_scroll();
             for (n, f) in self.assist.files.iter().enumerate() {
                 let name = f.filename.clone().unwrap_or_else(|| f.url.clone());
                 let ext = if f.mime == crate::core::attachments::DIRECTORY_MIME { i.t("chat.attachFolderKind") } else { name.rsplit_once('.').map(|(_, e)| e.to_uppercase()).unwrap_or_default() };
                 row = row.child(
-                    div()
+                    card(&t, SurfaceKind::Inset)
                         .flex()
                         .items_center()
                         .gap(t.space(2))
                         .min_w_0()
                         .h(t.rem(card_h))
                         .px(t.space(1))
-                        .rounded(t.rem(rem::RADIUS_MD))
-                        .border_1()
-                        .border_color(t.colors.border_soft)
-                        .bg(t.colors.surface)
+                        .rounded(card_r)
                         .small(&t)
                         .child({
                             let fc = f.clone();
@@ -1072,7 +1077,7 @@ impl Render for ChatPanel {
                                     crate::core::attachments::path_from_file_url(&f.url).map(|p| gpui::img(std::path::PathBuf::from(p)))
                                 };
                                 match img {
-                                    Some(im) => im.size_full().rounded(t.rem(rem::RADIUS_SM)).object_fit(gpui::ObjectFit::Cover).into_any_element(),
+                                    Some(im) => im.size_full().rounded(thumb_r).object_fit(gpui::ObjectFit::Cover).into_any_element(),
                                     None => super::file_icons::file_type_icon(&t, &name, false, false, rem::ICON_LG),
                                 }
                             } else {
@@ -1085,7 +1090,7 @@ impl Render for ChatPanel {
                                 .items_center()
                                 .justify_center()
                                 .size(side)
-                                .rounded(t.rem(rem::RADIUS_SM))
+                                .rounded(thumb_r)
                                 .overflow_hidden()
                                 .bg(t.colors.hover)
                                 .cursor_pointer()
@@ -1165,7 +1170,15 @@ impl Render for ChatPanel {
                 .iter()
                 .map(|m| (SharedString::from(*m), SharedString::from(i.t(&format!("chat.mode.{m}")))))
                 .collect();
-            crate::ui::select("chat-mode", items, self.chat.read(cx).permission_mode.clone()).pill(true).lead_icon("shield").icon_only(self.composer_compact).up(true).descriptions({
+            let perm_mode = self.chat.read(cx).permission_mode.clone();
+            let full_access = perm_mode == "auto-all";
+            crate::ui::select("chat-mode", items, perm_mode)
+                .pill(true)
+                .lead_icon(if full_access { "triangle_alert" } else { "shield" })
+                .lead_color(full_access.then_some(t.colors.warning))
+                .icon_only(self.composer_compact)
+                .up(true)
+                .descriptions({
                 let d: std::collections::HashMap<String, String> = crate::core::composer::PERMISSION_MODES.iter().map(|m| (m.to_string(), i.t(&format!("chat.modeDesc.{m}")))).collect();
                 move |v| d.get(v).map(|s| SharedString::from(s.clone()))
             })
@@ -1184,16 +1197,12 @@ impl Render for ChatPanel {
         };
         let psuggest = self.render_project_suggest(&t, i, cx);
         let composer = div().w_full().when(!welcome_layout, |d| d.px(t.space(3)).pb(t.space(3))).flex().flex_col().gap(t.space(2)).children(psuggest).children(qdock).children(sug_el).children(chips).child(
-            div()
+            surface(&t, SurfaceKind::Composer)
                 .relative()
                 .flex()
                 .flex_col()
                 .gap(t.space(2))
                 .p(t.space(3))
-                .border_1()
-                .border_color(t.colors.border_soft)
-                .rounded(t.rem(rem::RADIUS_LG * 1.5))
-                .bg(t.colors.composer)
                 .shadow(t.shadow_1())
                 .drag_over::<gpui::ExternalPaths>({
                     let hover = t.colors.hover;
@@ -1227,7 +1236,44 @@ impl Render for ChatPanel {
                     .size_full()
                 })
                 .child(self.input.clone())
-                .child(div().flex().flex_wrap().items_center().gap(t.space(2)).child(attach_btn).child(mode_sel).child(mem_toggles).child(div().flex_1().min_w_0()).children(info_el).child(div().flex().flex_none().items_center().border_1().border_color(t.colors.border_soft).rounded_full().children(model_sel).children(variant_sel.map(|v| div().border_l_1().border_color(t.colors.border_soft).child(v)))).children(voice_level).child(div().flex().flex_none().items_center().border_1().border_color(t.colors.border_soft).rounded_full().child(voice_btn).child(div().h(t.rem(rem::CONTROL_SM)).border_l_1().border_color(t.colors.border_soft).child(voice_dev))).children(add_btn).child(send_btn)),
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .min_w_0()
+                        .gap(if self.composer_compact { t.space(1) } else { t.space(2) })
+                        .child(attach_btn)
+                        .child(mode_sel)
+                        .when(!hide_secondary, |d| d.child(mem_toggles))
+                        .child(div().flex_1().min_w_0())
+                        .children(info_el)
+                        .child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .min_w_0()
+                                .items_center()
+                                .border_1()
+                                .border_color(t.colors.border_soft)
+                                .rounded_full()
+                                .children(model_sel)
+                                .children(variant_sel.map(|v| div().border_l_1().border_color(t.colors.border_soft).child(v))),
+                        )
+                        .children(voice_level)
+                        .child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .border_1()
+                                .border_color(t.colors.border_soft)
+                                .rounded_full()
+                                .child(voice_btn)
+                                .when(!hide_secondary, |d| d.child(div().h(t.rem(rem::CONTROL_SM)).border_l_1().border_color(t.colors.border_soft).child(voice_dev))),
+                        )
+                        .children(add_btn)
+                        .child(div().flex_none().child(send_btn)),
+                ),
         );
 
         let welcome = match (&state, &cur) {

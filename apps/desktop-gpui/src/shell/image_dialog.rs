@@ -4,7 +4,7 @@ use crate::core::model_prefs::ModelPrefsStore;
 use crate::core::projects::ProjectStore;
 use crate::i18n::I18n;
 use crate::theme::Theme;
-use crate::ui::{button, select, ButtonVariant, InputChanged, TextInput, TypeExt};
+use crate::ui::{banner, button, select, BannerTone, ButtonVariant, InputChanged, TextInput, TypeExt};
 use gpui::{div, prelude::*, Context, Entity, EventEmitter, IntoElement, Window};
 use std::path::PathBuf;
 
@@ -94,6 +94,7 @@ impl ImageDialog {
             let mut t = TextInput::new(cx, "");
             t.multiline = true;
             t.wrap = true;
+            t.min_height_rem = Some(5.0);
             t
         });
         cx.subscribe(&prompt, |_, _, _: &InputChanged, cx| cx.notify()).detach();
@@ -172,7 +173,8 @@ impl Render for ImageDialog {
                     .gap(t.space(2))
                     .children(model.map(|m| div().small(&t).text_color(t.colors.fg_muted).child(i.tp("img.model", &[("model", &format!("{}/{}", m.provider_id, m.model_id))]))))
                     .child(div().small(&t).font_weight(gpui::FontWeight::MEDIUM).child(i.t("img.prompt")))
-                    .child(div().min_h(t.rem(5.)).child(self.prompt.clone()))
+                    .child(self.prompt.clone())
+                    .child(div().small(&t).font_weight(gpui::FontWeight::MEDIUM).child(i.t("img.size")))
                     .child(select("img-size", items, self.size.to_string()).disabled(busy).on_change(move |v, _, cx| {
                         let v = SIZES.iter().find(|(s, _)| *s == v.as_ref()).map(|(s, _)| *s).unwrap_or("1024x1024");
                         me.update(cx, |s, cx| {
@@ -181,8 +183,8 @@ impl Render for ImageDialog {
                         })
                         .ok();
                     }))
-                    .children(blocker.map(|b| div().small(&t).text_color(t.colors.fg_muted).child(b)))
-                    .children(self.error.clone().map(|e| div().small(&t).text_color(t.colors.danger).child(e))),
+                    .children(blocker.map(|b| banner(BannerTone::Warning, b)))
+                    .children(self.error.clone().map(|e| banner(BannerTone::Danger, e))),
             )
             .footer(footer)
     }

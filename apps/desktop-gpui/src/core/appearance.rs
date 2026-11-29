@@ -302,8 +302,12 @@ pub fn contrast_ratio(a: &str, b: &str) -> Option<f32> {
     Some((hi + 0.05) / (lo + 0.05))
 }
 
-/// Terapkan token warna ke palet, lalu hitung ulang token turunan (frame, bubble) seperti tokens.css.
+/// Terapkan token warna ke palet, lalu hitung ulang semua token turunan (`frame`, `bubble`, `composer`, `segment`,
+/// `segment_active`, `border_soft`, `scrollbar`) secara harmonis sehingga setiap preset & tema kustom tetap konsisten.
 pub fn apply_colors(c: &mut Colors, map: &[(String, String)], dark: bool) {
+    if map.is_empty() {
+        return;
+    }
     for (k, v) in map {
         let Some(col) = parse_color(v) else { continue };
         let slot = match k.as_str() {
@@ -329,8 +333,26 @@ pub fn apply_colors(c: &mut Colors, map: &[(String, String)], dark: bool) {
         };
         *slot = col;
     }
-    c.frame = mix(c.bg, if dark { 0.5 } else { 0.9 }, gpui::black());
-    c.bubble = mix(c.fg, 0.08, c.bg);
+    c.frame = mix(c.bg, if dark { 0.6 } else { 0.95 }, gpui::black());
+    c.chrome = if dark { mix(c.bg, 0.76, gpui::black()) } else { mix(c.bg, 0.375, c.surface) };
+    c.bubble = mix(c.fg, if dark { 0.075 } else { 0.055 }, c.bg);
+    c.composer = if dark { mix(c.raised, 0.72, c.surface) } else { c.raised };
+    c.segment = mix(c.surface, 0.65, c.hover);
+    c.segment_active = if dark { c.active } else { c.raised };
+    c.border_soft = if c.border.a < 0.99 {
+        Hsla { a: (c.border.a * 0.65).clamp(0.04, 0.14), ..c.border }
+    } else {
+        mix(c.border, 0.55, c.bg)
+    };
+    c.scrollbar = Hsla { a: 0.14, ..c.fg };
+    c.scrollbar_hover = Hsla { a: 0.26, ..c.fg };
+}
+
+/// Hitung palet warna final untuk satu `ThemeDef` (preset maupun kustom) tanpa terpengaruh tema yang sedang aktif.
+pub fn resolved_colors(theme: &ThemeDef, dark: bool) -> Colors {
+    let mut c = if dark { Colors::dark() } else { Colors::light() };
+    apply_colors(&mut c, theme.colors(dark), dark);
+    c
 }
 
 /// Validasi tema mentah (impor). Nilai salah ditolak, tidak diperbaiki diam-diam.
@@ -837,6 +859,19 @@ mod tests {
         let mut c = Colors::dark();
         apply_colors(&mut c, &[("bg".into(), "#ff0000".into())], true);
         assert!((c.bg.to_rgb().r - 1.).abs() < 1e-3);
+    }
+
+    #[test]
+    fn resolved_preset_derives_surfaces() {
+        let p = presets();
+        let zandor = p.iter().find(|t| t.id == "zandor").unwrap();
+        let claude = p.iter().find(|t| t.id == "claude").unwrap();
+        let zc = resolved_colors(zandor, true);
+        let cc = resolved_colors(claude, true);
+        assert_ne!(zc.composer, cc.composer);
+        assert_ne!(zc.segment, cc.segment);
+        assert_ne!(zc.border_soft, cc.border_soft);
+        assert_ne!(zc.accent, cc.accent);
     }
 }
 

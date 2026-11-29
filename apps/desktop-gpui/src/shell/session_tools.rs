@@ -11,7 +11,7 @@ use crate::core::types::{Role, SessionRunStatus, TodoStatus};
 use crate::core::usage::session_usage;
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
-use crate::ui::{button, select, ButtonVariant, ControlSize, TypeExt};
+use crate::ui::{button, card, progress_bar_colored, select, ButtonVariant, ControlSize, SurfaceKind, TypeExt};
 use gpui::{div, prelude::*, AnyElement, App, Context, IntoElement, SharedString, Window};
 use std::collections::HashSet;
 
@@ -148,7 +148,8 @@ impl Render for InfoPanel {
         };
         let mut ctx_el = div().flex().flex_col().gap(t.space(1)).child(ctx);
         if let Some(p) = u.context_percent {
-            ctx_el = ctx_el.child(div().h(t.rem(0.375)).w_full().rounded_full().bg(t.colors.raised).child(div().h_full().rounded_full().bg(if p >= 90. { t.colors.danger } else if p >= 70. { t.colors.warning } else { t.colors.accent }).w(gpui::relative((p / 100.) as f32))));
+            let fill = if p >= 90. { t.colors.danger } else if p >= 70. { t.colors.warning } else { t.colors.accent };
+            ctx_el = ctx_el.child(progress_bar_colored(&t, (p / 100.) as f32, fill));
         }
         rows.push((i.t("info.context"), ctx_el.into_any_element()));
         rows.push((i.t("info.tokens"), txt(i.tp("info.tokensValue", &[("input", &nf(u.input)), ("output", &nf(u.output)), ("reasoning", &nf(u.reasoning))]))));
@@ -326,7 +327,7 @@ impl Render for SessionFiles {
                     .gap(t.space(2))
                     .px(t.space(1))
                     .py(t.space(1))
-                    .rounded(t.rem(rem::RADIUS_SM))
+                    .rounded(t.rem(rem::RADIUS_MD))
                     .cursor_pointer()
                     .hover(|s| s.bg(t.colors.hover))
                     .tooltip(crate::ui::tooltip::text_tooltip(f.path.clone().into()))
@@ -446,7 +447,7 @@ impl Render for SessionActivity {
                                     .when_some(e.duration_ms, |d, ms| d.child(div().small(&t).text_color(t.colors.fg_subtle).child(fmt_duration(ms)))),
                             )
                             .child(div().text_color(t.colors.fg_muted).child(e.title.clone()))
-                            .when(expanded, |d| d.when_some(e.detail.clone(), |d, x| d.child(div().p(t.space(2)).rounded(t.rem(rem::RADIUS_SM)).bg(t.colors.raised).code(&t).child(x))))
+                            .when(expanded, |d| d.when_some(e.detail.clone(), |d, x| d.child(card(&t, SurfaceKind::Inset).p(t.space(2)).code(&t).child(x))))
                             .child(actions),
                     ),
             );

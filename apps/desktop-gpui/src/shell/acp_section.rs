@@ -143,7 +143,7 @@ impl AcpSection {
             .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(s.name))
             .child(badge(label).tone(tone))
             .child(
-                switch(SharedString::from(format!("acp-on-{id}")), i.t("acp.enable"), s.enabled)
+                switch(SharedString::from(format!("acp-on-{id}")), "", s.enabled)
                     // Mematikan selalu boleh; menyalakan hanya bila agent bisa dijalankan.
                     .disabled(busy.is_some() || (!s.enabled && !launchable))
                     .on_change({

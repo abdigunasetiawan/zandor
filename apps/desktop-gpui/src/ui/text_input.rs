@@ -93,6 +93,8 @@ pub struct TextInput {
     pub intercept: bool,
     /// Tanpa border/latar/padding/ring fokus (port `.composer__input`): dipakai di dalam kartu composer.
     pub bare: bool,
+    /// Tinggi minimal opsional (dalam `rem`) untuk input multibaris (mis. textarea di dialog).
+    pub min_height_rem: Option<f32>,
     /// Bahasa untuk pewarnaan sintaks (mode multiline); None = tanpa warna.
     pub lang: Option<String>,
     undo: Vec<(SharedString, Range<usize>)>,
@@ -1313,22 +1315,25 @@ impl Render for TextInput {
         }
         let t = cx.global::<Theme>().clone();
         let focused = self.focus_handle.is_focused(window);
-        let border = if self.invalid { t.colors.danger } else { t.colors.border_soft };
-        let mut el = div()
+        let border = if self.invalid {
+            t.colors.danger
+        } else if focused {
+            t.colors.border_strong
+        } else {
+            t.colors.border
+        };
+        let el = div()
             .flex()
             .items_center()
             .w_full()
             .when(!self.multiline, |d| d.h(t.rem(self.size.height_rem())))
-            .when(self.multiline, |d| d.min_h(t.rem(self.size.height_rem())).py(t.space(2)).items_start())
+            .when(self.multiline, |d| d.min_h(t.rem(self.min_height_rem.unwrap_or_else(|| self.size.height_rem()))).py(t.space(2)).items_start())
             .when(!self.bare, |d| d.px(t.space(3)).border_1().border_color(border).rounded(t.rem(crate::theme::rem::RADIUS_MD)).bg(t.colors.surface))
             .when(self.bare && self.multiline, |d| d.py_0().min_h(t.rem(crate::theme::rem::CONTROL_LG * 1.2)))
             .text_color(if self.lang.is_some() { t.colors.code_fg.unwrap_or(t.colors.fg) } else { t.colors.fg })
             .text_size(t.rem(t.ty(crate::theme::P).size))
             .line_height(t.rem(t.ty(crate::theme::P).size * t.ty(crate::theme::P).lh))
             .overflow_hidden();
-        if focused && !self.bare {
-            el = el.border_color(t.colors.focus);
-        }
         if self.disabled {
             return el.opacity(0.5).cursor_not_allowed().child(TextElement { input: cx.entity() });
         }
@@ -1449,6 +1454,7 @@ impl TextInput {
             last_wrapped: vec![],
             intercept: false,
             bare: false,
+            min_height_rem: None,
             lang: None,
             undo: vec![],
             redo: vec![],

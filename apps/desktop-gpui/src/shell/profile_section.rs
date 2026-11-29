@@ -95,7 +95,7 @@ impl Render for ProfileSection {
             use crate::core::dicebear::{credit, image, random_seed, AVATAR_STYLES};
             let items: Vec<(SharedString, SharedString)> = AVATAR_STYLES.iter().map(|s| (SharedString::from(*s), SharedString::from(credit(s).title))).collect();
             let me2 = cx.entity();
-            let mut grid = div().flex().flex_wrap().gap(t.space(2));
+            let mut grid = div().grid().grid_cols(6).gap(t.space(2));
             for (n, seed) in self.seeds.iter().enumerate() {
                 let on = cur_illu.as_ref().is_some_and(|(s, d)| *s == self.style && d == seed);
                 let (st, sd) = (self.style.clone(), seed.clone());
@@ -190,13 +190,13 @@ impl Render for ProfileSection {
             .flex_col()
             .gap(t.space(2))
             .child(div().font_weight(FontWeight::SEMIBOLD).child(i.t("profile.avatar")))
-            .child(tabs("prof-tabs", tab_items, self.tab.clone()).on_change(move |v, _, cx| {
+            .child(div().flex().items_start().child(tabs("prof-tabs", tab_items, self.tab.clone()).on_change(move |v, _, cx| {
                 me.update(cx, |s, cx| {
                     s.tab = v.clone();
                     cx.notify();
                 })
                 .ok();
-            }))
+            })))
             .child(panel);
 
         div().flex().flex_col().gap(t.space(4)).child(card).child(name_field).child(avatar_group)

@@ -193,6 +193,7 @@ impl Render for Slider {
             .w_full()
             .min_w(t.space(7))
             .h(t.rem(rem::CONTROL_MD))
+            .px(thumb / 2.)
             .flex()
             .items_center()
             .child(
@@ -243,7 +244,8 @@ impl Render for Slider {
                         s.dragging = false;
                     }
                 }))
-                .on_mouse_up(MouseButton::Left, cx.listener(|s, _, _, _| s.dragging = false));
+                .on_mouse_up(MouseButton::Left, cx.listener(|s, _, _, _| s.dragging = false))
+                .on_mouse_up_out(MouseButton::Left, cx.listener(|s, _, _, _| s.dragging = false));
         }
         root
     }

@@ -8,7 +8,7 @@ use crate::core::patch::{drop_hunk, format_hunks, parse_patch, reverse_apply, re
 use crate::core::office::{parse_docx, parse_pptx, parse_xlsx, DocxBlock};
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
-use crate::ui::{button, icon, icon_button, markdown, ButtonVariant, ControlSize, IconSize, TypeExt};
+use crate::ui::{button, empty_state, icon, icon_button, markdown, panel_header, ButtonVariant, ControlSize, IconSize, TypeExt};
 use gpui::{div, prelude::*, AnyElement, App, AppContext, ClipboardItem, Context, Entity, FontWeight, Global, IntoElement, SharedString, Window};
 use std::collections::{HashMap, HashSet};
 
@@ -51,12 +51,17 @@ impl DocsState {
         };
         cx.notify();
     }
-    fn close(&mut self, path: &str, cx: &mut Context<Self>) {
+    pub(super) fn close(&mut self, path: &str, cx: &mut Context<Self>) {
         self.diffs.remove(path);
         self.open.retain(|p| p != path);
         if self.active.as_deref() == Some(path) {
             self.active = self.open.last().cloned();
         }
+        cx.notify();
+    }
+    pub(super) fn replace_all(&mut self, open: Vec<String>, active: Option<String>, cx: &mut Context<Self>) {
+        self.open = open;
+        self.active = active;
         cx.notify();
     }
 }
@@ -1076,30 +1081,8 @@ impl Render for DocsPanel {
                 .flex()
                 .flex_col()
                 .size_full()
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .justify_end()
-                        .h(t.rem(rem::TITLEBAR_HEIGHT))
-                        .px(t.space(2))
-                        .border_b_1()
-                        .border_color(t.colors.border)
-                        .child(close_panel_button(&i)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .items_center()
-                        .justify_center()
-                        .gap(t.space(1))
-                        .p(t.space(4))
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child(i.t("empty.p3.title")))
-                        .child(div().text_color(t.colors.fg_muted).child(i.t("empty.p3.body"))),
-                )
+                .child(panel_header().right(close_panel_button(&i)))
+                .child(empty_state("file_text", i.t("empty.p3.title"), i.t("empty.p3.body")))
                 .into_any_element();
         };
         if !self.cache.contains_key(&active) {
@@ -1122,7 +1105,7 @@ impl Render for DocsPanel {
             return div().w_full().when(code_surface, |d| d.when_some(surf_bg, |d, c| d.bg(c)).when_some(surf_fg, |d, c| d.text_color(c))).child(body).into_any_element();
         }
 
-        let mut tabs = div().id("doc-tabs").flex().flex_none().items_center().gap(t.space(1)).px(t.space(2)).h(t.rem(rem::TITLEBAR_HEIGHT)).border_b_1().border_color(t.colors.border).overflow_x_scroll();
+        let mut tabs = div().id("doc-tabs").flex().flex_none().items_center().gap(t.space(1)).px(t.space(2)).h(t.rem(rem::PANEL_HEADER_HEIGHT)).border_b_1().border_color(t.colors.border_soft).overflow_x_scroll();
         for p in &open {
             let name = file_name(p).to_string();
             let cur = *p == active;
@@ -1137,7 +1120,7 @@ impl Render for DocsPanel {
                     .gap(t.space(1))
                     .pl(t.space(2))
                     .h(t.rem(rem::CONTROL_SM))
-                    .rounded(t.rem(rem::RADIUS_SM))
+                    .rounded(t.inner_radius(rem::RADIUS_LG, rem::SPACE[1]))
                     .cursor_pointer()
                     .text_color(if cur { t.colors.fg } else { t.colors.fg_muted })
                     .when(cur, |d| d.bg(t.colors.active))
@@ -1172,7 +1155,7 @@ impl Render for DocsPanel {
             .flex_none()
             .items_center()
             .border_b_1()
-            .border_color(t.colors.border)
+            .border_color(t.colors.border_soft)
             .child(div().flex_1().min_w_0().child(tabs.border_b_0()))
             .child(div().flex_none().px(t.space(1)).child(icon_button("doc-customize", "customize", i.t("docStyle.open")).size(ControlSize::Sm).pressed(self.customize).on_click(cx.listener(|s, _, _, cx| {
                 s.customize = !s.customize;
@@ -1182,7 +1165,7 @@ impl Render for DocsPanel {
         let raw = self.raw.contains(&active);
         let wrap = !self.nowrap.contains(&active);
         let (a1, a2, a3, a4, a5, a6, a7) = (active.clone(), active.clone(), active.clone(), active.clone(), active.clone(), active.clone(), active.clone());
-        let mut bar = div().flex().flex_none().items_center().gap(t.space(1)).px(t.space(2)).py(t.space(1)).border_b_1().border_color(t.colors.border);
+        let mut bar = div().flex().flex_wrap().flex_none().items_center().gap(t.space(1)).px(t.space(2)).py(t.space(1)).border_b_1().border_color(t.colors.border_soft);
         if has_raw_mode(kind) {
             bar = bar
                 .child(button("doc-render").size(ControlSize::Sm).variant(ButtonVariant::Ghost).pressed(!raw).label(i.t("doc.render")).on_click(cx.listener(move |s, _, _, cx| {
@@ -1230,7 +1213,7 @@ impl Render for DocsPanel {
                     toast_ok(cx, i.t("doc.copied"));
                 }
             })))
-            .child(button("doc-copypath").size(ControlSize::Sm).label(i.t("doc.copyPath")).on_click(move |_, _, cx| {
+            .child(icon_button("doc-copypath", "link", i.t("doc.copyPath")).size(ControlSize::Sm).on_click(move |_, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(a6.clone()));
                 let i = cx.global::<I18n>().clone();
                 toast_ok(cx, i.t("doc.copied"));
@@ -1727,7 +1710,7 @@ impl DocsPanel {
                 .gap(t.space(2))
                 .px(t.space(2))
                 .h(t.rem(rem::CONTROL_MD))
-                .rounded(t.rem(rem::RADIUS_SM))
+                .rounded(t.inner_radius(rem::RADIUS_LG, rem::SPACE[1]))
                 .cursor_pointer()
                 .hover(|s| s.bg(t.colors.hover))
                 .child(div().flex_none().size(t.rem(1.)).flex().items_center().justify_center().child(lead))

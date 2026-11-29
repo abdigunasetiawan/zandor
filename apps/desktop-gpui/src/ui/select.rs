@@ -19,6 +19,8 @@ pub struct Select {
     pill: bool,
     /// Ikon tetap di depan label pemicu (prop `icon` Select React).
     lead: Option<&'static str>,
+    /// Warna opsional untuk ikon depan (`None` = `fg_muted`).
+    lead_color: Option<gpui::Hsla>,
     /// Deskripsi per nilai opsi (item Select React dengan `description`).
     descs: Option<Rc<dyn Fn(&str) -> Option<SharedString>>>,
     /// Popup dibuka ke atas (pemicu di dekat tepi bawah, mis. composer).
@@ -31,7 +33,7 @@ pub struct Select {
 
 /// `items`: (nilai, label).
 pub fn select(id: impl Into<ElementId>, items: Vec<(SharedString, SharedString)>, value: impl Into<SharedString>) -> Select {
-    Select { id: id.into(), items, value: value.into(), size: ControlSize::Sm, disabled: false, on_change: None, icons: None, pill: false, lead: None, descs: None, up: false, flat_left: false, icon_only: false }
+    Select { id: id.into(), items, value: value.into(), size: ControlSize::Sm, disabled: false, on_change: None, icons: None, pill: false, lead: None, lead_color: None, descs: None, up: false, flat_left: false, icon_only: false }
 }
 
 impl Select {
@@ -71,6 +73,10 @@ impl Select {
         self.lead = Some(name);
         self
     }
+    pub fn lead_color(mut self, color: Option<gpui::Hsla>) -> Self {
+        self.lead_color = color;
+        self
+    }
     pub fn on_change(mut self, f: impl Fn(SharedString, &mut Window, &mut App) + 'static) -> Self {
         self.on_change = Some(Rc::new(f));
         self
@@ -108,10 +114,10 @@ impl RenderOnce for Select {
                             })
                         })
                     })
-                    .children(self.lead.map(|n| icon(n).size(IconSize::Sm).color(t.colors.fg_muted)))
+                    .children(self.lead.map(|n| icon(n).size(IconSize::Sm).color(self.lead_color.unwrap_or(t.colors.fg_muted))))
                     .children(self.icons.as_ref().map(|f| f(&self.value)))
                     .when(!self.icon_only, |d| d.child(if self.pill { div().whitespace_nowrap().child(label) } else { div().flex_1().min_w_0().truncate().child(label) }))
-                    .when(!self.icon_only, |d| d.child(icon("chevron_down").size(IconSize::Sm).color(t.colors.fg_muted))),
+                    .child(icon("chevron_down").size(IconSize::Sm).color(t.colors.fg_muted)),
             );
         if is_open {
             let entries = self

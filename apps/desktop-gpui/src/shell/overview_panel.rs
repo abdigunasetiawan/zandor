@@ -277,24 +277,41 @@ impl Render for OverviewPanel {
                 changes = changes.child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .gap(t.space(2))
-                        .child(icon("diff").size(IconSize::Sm).color(t.colors.fg_muted))
-                        .child(if d.is_empty() {
-                            div().flex_1().text_color(t.colors.fg_muted).child(i.t("chg.empty"))
-                        } else {
+                        .child(
                             div()
-                                .flex_1()
                                 .flex()
+                                .flex_1()
+                                .min_w(t.rem(8.))
+                                .items_center()
                                 .gap(t.space(2))
-                                .child(div().text_color(t.colors.code_add).child(format!("+{add}")))
-                                .child(div().text_color(t.colors.code_del).child(format!("\u{2212}{del}")))
-                                .child(div().text_color(t.colors.fg_muted).child(i.tp("ov.files", &[("n", &d.len().to_string())])))
-                        })
-                        .child(button("ov-open-changes").size(ControlSize::Sm).variant(ButtonVariant::Ghost).label(i.t("ov.openChanges")).on_click(|_, _, cx| {
-                            cx.set_global(super::layout::OpenToolRequest(Some(super::layout::ToolId::Changes)));
-                        }))
-                        .child(button("ov-pr").size(ControlSize::Sm).loading(self.pr_busy).disabled(!can_pr).label(i.t("ov.createPr")).on_click(cx.listener(move |s, _, _, cx| s.create_pr(dir.clone(), cx)))),
+                                .child(icon("diff").size(IconSize::Sm).color(t.colors.fg_muted))
+                                .child(if d.is_empty() {
+                                    div().flex_1().min_w_0().text_color(t.colors.fg_muted).child(i.t("chg.empty"))
+                                } else {
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .gap(t.space(2))
+                                        .child(div().text_color(t.colors.code_add).child(format!("+{add}")))
+                                        .child(div().text_color(t.colors.code_del).child(format!("\u{2212}{del}")))
+                                        .child(div().text_color(t.colors.fg_muted).child(i.tp("ov.files", &[("n", &d.len().to_string())])))
+                                }),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap(t.space(1))
+                                .child(button("ov-open-changes").size(ControlSize::Sm).variant(ButtonVariant::Ghost).label(i.t("ov.openChanges")).on_click(|_, _, cx| {
+                                    cx.set_global(super::layout::OpenToolRequest(Some(super::layout::ToolId::Changes)));
+                                }))
+                                .child(button("ov-pr").size(ControlSize::Sm).loading(self.pr_busy).disabled(!can_pr).label(i.t("ov.createPr")).on_click(cx.listener(move |s, _, _, cx| s.create_pr(dir.clone(), cx)))),
+                        ),
                 );
                 if branch.is_none() {
                     changes = changes.child(div().small(&t).text_color(t.colors.fg_subtle).child(i.t("ov.prNoRepo")));
@@ -302,7 +319,6 @@ impl Render for OverviewPanel {
             }
         }
 
-        let divider = || div().w_full().border_t_1().border_color(t.colors.border_soft);
         div()
             .id("overview")
             .size_full()
@@ -314,11 +330,11 @@ impl Render for OverviewPanel {
                     .gap(t.space(3))
                     .p(t.space(3))
                     .child(environment)
-                    .child(divider())
+                    .child(crate::ui::divider(&t))
                     .child(context)
-                    .child(divider())
+                    .child(crate::ui::divider(&t))
                     .child(changes)
-                    .child(divider())
+                    .child(crate::ui::divider(&t))
                     .child(self.info.clone()),
             )
             .into_any_element()

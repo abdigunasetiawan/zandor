@@ -5,7 +5,7 @@ use crate::core::projects::ProjectStore;
 use crate::core::services::app_data_dir;
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
-use crate::ui::{icon, icon_button, select, working, ControlSize, IconSize, TypeExt};
+use crate::ui::{card, icon, icon_button, select, status_dot, ControlSize, IconSize, StatusKind, SurfaceKind, TypeExt};
 use gpui::{div, prelude::*, AnyElement, Context, IntoElement, ScrollHandle, SharedString, Window};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -221,20 +221,19 @@ impl Render for JobsPanel {
                         .tooltip(crate::ui::tooltip::text_tooltip(command.clone().into()))
                         .on_click(cx.listener(move |s, _, _, cx| s.toggle(id1.clone(), cx)))
                         .child(icon(if expanded { "chevron_down" } else { "chevron_right" }).size(IconSize::Sm).color(t.colors.fg_subtle))
-                        .child(if live {
-                            working(&format!("job-w-{id}")).into_any_element()
-                        } else {
-                            div()
-                                .flex_none()
-                                .size(t.rem(0.5))
-                                .rounded_full()
-                                .bg(match status.as_str() {
-                                    "failed" | "lost" => t.colors.danger,
-                                    "exited" => t.colors.success,
-                                    _ => t.colors.fg_subtle,
-                                })
-                                .into_any_element()
-                        })
+                        .child(status_dot(
+                            &t,
+                            if live {
+                                StatusKind::Working
+                            } else {
+                                match status.as_str() {
+                                    "failed" | "lost" => StatusKind::Danger,
+                                    "exited" => StatusKind::Success,
+                                    _ => StatusKind::Idle,
+                                }
+                            },
+                            format!("job-st-{id}"),
+                        ))
                         .child(
                             div()
                                 .flex()
@@ -254,7 +253,17 @@ impl Render for JobsPanel {
                 };
                 row = row
                     .child(div().px(t.space(2)).small(&t).text_color(t.colors.fg_muted).truncate().child(cwd))
-                    .child(div().id(SharedString::from(format!("job-log-{id}"))).track_scroll(&self.log_scroll).max_h(t.rem(18.)).overflow_y_scroll().p(t.space(2)).mx(t.space(1)).rounded(t.rem(rem::RADIUS_SM)).bg(t.colors.raised).code(&t).child(text));
+                    .child(
+                        card(&t, SurfaceKind::Inset)
+                            .id(SharedString::from(format!("job-log-{id}")))
+                            .track_scroll(&self.log_scroll)
+                            .max_h(t.rem(18.))
+                            .overflow_y_scroll()
+                            .p(t.space(2))
+                            .mx(t.space(1))
+                            .code(&t)
+                            .child(text),
+                    );
             }
             list = list.child(row);
         }

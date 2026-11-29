@@ -3,7 +3,10 @@ use crate::core::model_logo::{logo_image, model_logo_key};
 use crate::core::model_prefs::ModelPrefsStore;
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
-use crate::ui::{avatar, button, icon, icon_button, ButtonVariant, ControlSize, IconSize, ToastInput, ToastTone, Toasts, TypeExt};
+use crate::ui::{
+    avatar, button, card, empty_state, icon, icon_button, ButtonVariant, ControlSize, IconSize, SurfaceKind,
+    ToastInput, ToastTone, Toasts, TypeExt,
+};
 use gpui::{div, prelude::*, AnyElement, App, SharedString};
 
 /// ModelLogo: logo kustom pengguna > logo terdeteksi (berwarna/monokrom) > tile inisial. `working` = berkedip.
@@ -86,30 +89,24 @@ pub fn file_card(t: &Theme, i: &I18n, id: &str, filename: Option<&str>, mime: &s
         .unwrap_or_else(|| i.t("file.unnamed"));
     if mime.starts_with("image/") && safe_image_uri(url) {
         if let Some(img) = crate::core::gradient::image_of(url) {
-            return div()
+            return card(t, SurfaceKind::Inset)
                 .max_w(t.rem(28.))
                 .my(t.space(1))
                 .p(t.space(2))
-                .border_1()
-                .border_color(t.colors.border)
-                .rounded(t.rem(rem::RADIUS_LG))
-                .child(gpui::img(img).max_w_full().rounded(t.rem(rem::RADIUS_MD)))
+                .child(gpui::img(img).max_w_full().rounded(t.inner_radius(rem::RADIUS_LG, rem::SPACE[2])))
                 .child(div().mt(t.space(1)).small(t).text_color(t.colors.fg_muted).child(format!("{name} · {mime}")))
                 .into_any_element();
         }
     }
     let (t1, t2) = (target.clone(), target.clone());
     let n2 = name.clone();
-    div()
+    card(t, SurfaceKind::Inset)
         .flex()
         .items_center()
         .gap(t.space(3))
         .my(t.space(1))
         .px(t.space(4))
         .py(t.space(3))
-        .border_1()
-        .border_color(t.colors.border)
-        .rounded(t.rem(rem::RADIUS_LG))
         .child(crate::shell::file_icons::file_type_icon(t, &name, false, false, rem::ICON_LG))
         .child(div().flex_1().min_w_0().truncate().font_weight(gpui::FontWeight(t.ty(crate::theme::LABEL).weight)).child(name.clone()))
         .child(
@@ -166,8 +163,8 @@ mod tests {
 }
 
 /// Pesan keadaan panel alat (port tools/ToolNotice.tsx): ikon besar + teks di tengah panel.
-pub fn tool_notice(t: &Theme, ic: &'static str, text: impl Into<SharedString>) -> AnyElement {
-    div().flex().flex_col().items_center().gap(t.space(2)).p(t.space(6)).text_color(t.colors.fg_muted).child(icon(ic).size(IconSize::Lg)).child(div().small(t).text_center().child(text.into())).into_any_element()
+pub fn tool_notice(_t: &Theme, ic: &'static str, text: impl Into<SharedString>) -> AnyElement {
+    div().size_full().flex().items_center().justify_center().child(empty_state(ic, "", text).compact(true)).into_any_element()
 }
 
 /// Varian `inline` ToolNotice: satu baris ringkas di atas daftar.

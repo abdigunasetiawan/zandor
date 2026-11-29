@@ -2,7 +2,7 @@
 use super::state::{format_combo, AppState, PANEL_IDS, SMART_RESIZE_SHORTCUT};
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
-use crate::ui::{button, icon, icon_button, kbd, menu_item, popup, separator, ButtonVariant, ControlSize, IconSize};
+use crate::ui::{button, icon, icon_button, kbd, menu_item, popup, separator, v_divider, ButtonVariant, ControlSize, IconSize};
 use gpui::{
     anchored, div, prelude::*, px, App, Context, Anchor, Entity, IntoElement, MouseButton,
     SharedString, Window, WindowControlArea,
@@ -20,7 +20,7 @@ const MENUS: &[(&str, &[&str])] = &[
         ],
     ),
     ("menu.help", &["app.palette", "help.about"]),
-    ("menu.dev", &["dev.designSystem", "dev.labs", "-", "dev.deleteChats"]),
+    ("menu.dev", &["dev.designSystem", "dev.screens", "dev.labs", "-", "dev.deleteChats"]),
 ];
 
 pub struct TitleBar {
@@ -30,6 +30,11 @@ pub struct TitleBar {
 }
 
 impl TitleBar {
+    pub(super) fn set_open_menu(&mut self, idx: Option<usize>, cx: &mut Context<Self>) {
+        self.open_menu = idx;
+        cx.notify();
+    }
+
     pub fn new(app: Entity<AppState>, cx: &mut Context<Self>) -> Self {
         cx.observe(&app, |_, _, cx| cx.notify()).detach();
         Self { app, open_menu: None, on_command: None }
@@ -94,7 +99,9 @@ impl TitleBar {
                         continue;
                     }
                     let id_s: SharedString = (*id).into();
-                    let mut item = menu_item(("mi", idx * 100 + n), i.t(super::commands::find(id).map(|c| c.title_key).unwrap_or(id))).on_click(cx.listener(
+                    let mut item = menu_item(("mi", idx * 100 + n), i.t(super::commands::find(id).map(|c| c.title_key).unwrap_or(id)))
+                        .danger(*id == "dev.deleteChats")
+                        .on_click(cx.listener(
                         move |this, _, w, cx| {
                             this.open_menu = None;
                             cx.notify();
@@ -128,6 +135,8 @@ impl Render for TitleBar {
         let t = cx.global::<Theme>().clone();
         let route = self.app.read(cx).current().to_string();
         let i18n = cx.global::<I18n>();
+        let on_settings = route.starts_with("/settings");
+        let full_page = on_settings || matches!(route.as_str(), "/appearance" | "/memory" | "/automation" | "/design-system" | "/screens" | "/labs");
         let bar = div()
             .flex()
             .flex_none()
@@ -135,7 +144,8 @@ impl Render for TitleBar {
             .gap(t.space(2))
             .h(t.rem(rem::TITLEBAR_HEIGHT))
             .pl(t.space(2))
-            .text_color(t.colors.fg);
+            .text_color(t.colors.fg)
+            .when(full_page, |d| d.bg(t.colors.bg).border_b_1().border_color(t.colors.border_soft));
 
         // Onboarding: hanya area seret + kontrol jendela.
         if route.trim_end_matches('/') == "/welcome" {
@@ -145,8 +155,6 @@ impl Render for TitleBar {
                 .child(controls)
                 .into_any_element();
         }
-
-        let on_settings = route.starts_with("/settings");
         let (can_back, can_forward) = {
             let a = self.app.read(cx);
             (a.can_back(), a.can_forward())
@@ -178,7 +186,7 @@ impl Render for TitleBar {
                 move |_, _, cx| app.update(cx, |a, cx| a.forward(cx))
             }));
 
-        let (raised, hover, border_soft, muted) = (t.colors.raised, t.colors.hover, t.colors.border_soft, t.colors.fg_muted);
+        let (surface, hover, border, border_soft, muted) = (t.colors.surface, t.colors.hover, t.colors.border, t.colors.border_soft, t.colors.fg_muted);
         let mut center = div()
             .flex()
             .flex_1()
@@ -188,7 +196,7 @@ impl Render for TitleBar {
             .h_full()
             .items_center()
             .window_control_area(WindowControlArea::Drag);
-        if !on_settings {
+        {
             let cb = self.on_command.clone();
             // Jendela sempit: kolom tengah lebih kecil dari ikon + chip pintasan, sehingga chip meluap ke toolbar.
             // Di bawah ambang ini chip disembunyikan (label sudah menyusut habis).
@@ -207,11 +215,11 @@ impl Render for TitleBar {
                     .border_1()
                     .border_color(border_soft)
                     .rounded(t.rem(rem::RADIUS_MD))
-                    .bg(raised)
+                    .bg(surface)
                     .text_color(muted)
                     .text_size(t.rem(t.ty(crate::theme::BUTTON).size))
                     .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
+                    .hover(move |s| s.bg(hover).border_color(border))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |_, w, cx| {
                         if let Some(f) = cb.clone() {
@@ -237,21 +245,28 @@ impl Render for TitleBar {
         for (n, p) in PANEL_IDS.iter().enumerate() {
             let p = *p;
             let app = app.clone();
-            let mut b = icon_button(("toggle", n), p.icon(), toggle_labels[n].clone())
+            let b = icon_button(("toggle", n), p.icon(), toggle_labels[n].clone())
                 .size(ControlSize::Sm)
+                .soft(true)
+                .pressed(!collapsed[n])
                 .on_click(move |_, _, cx| app.update(cx, |a, cx| a.toggle(p, cx)));
-            // aria-pressed: panel terbuka tampil aktif
-            if !collapsed[n] {
-                b = b.variant(ButtonVariant::Outline);
-            }
             toggles = toggles.child(b);
         }
 
-        let tools = div().flex().flex_none().items_center().gap(t.space(1)).child(toggles).child(
-            icon_button("settings", "settings", settings_l).on_click(move |_, _, cx| {
-                app.update(cx, |a, cx| a.push("/settings", cx));
-            }),
-        );
+        let tools = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(t.space(1))
+            .when(!full_page, |d| d.child(toggles).child(v_divider(&t)))
+            .child(
+                icon_button("settings", "settings", settings_l)
+                    .size(ControlSize::Sm)
+                    .pressed(on_settings)
+                    .on_click(move |_, _, cx| {
+                        app.update(cx, |a, cx| a.push("/settings", cx));
+                    }),
+            );
 
         bar.child(nav).child(menus).child(center).child(tools).child(controls).into_any_element()
     }

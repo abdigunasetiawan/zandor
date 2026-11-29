@@ -5,7 +5,7 @@ use crate::core::projects::CHAT_KEY;
 use crate::core::suggestions::{suggest_prompts, SuggestionContext};
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
-use crate::ui::{entry, icon, menu_popup, IconSize, TypeExt};
+use crate::ui::{chip, entry, icon, menu_popup, ChipTone, IconSize, TypeExt};
 use gpui::{div, prelude::*, AnyElement, Anchor, App, Context, SharedString};
 
 /// Konteks halaman sambutan per folder project: saran + status git (dibaca di thread latar).
@@ -176,6 +176,7 @@ impl ChatPanel {
             .border_1()
             .border_color(t.colors.border_soft)
             .rounded_full()
+            .bg(t.colors.surface)
             .text_color(t.colors.fg_muted)
             .small(t)
             .child(folder);
@@ -263,21 +264,9 @@ impl ChatPanel {
             let prompt = i.tp(&format!("sugg.{}.prompt", s.id), &params).replace("\\n", "\n");
             let p2 = prompt.clone();
             row = row.child(
-                div()
-                    .id(SharedString::from(format!("sugg-{}", s.id)))
-                    .flex()
-                    .items_center()
-                    .h(t.rem(rem::CONTROL_SM))
-                    .px(t.space(3))
-                    .border_1()
-                    .border_color(t.colors.border)
-                    .rounded_full()
-                    .small(t)
-                    .text_color(t.colors.fg)
-                    .cursor_pointer()
-                    .hover(|d| d.bg(t.colors.hover))
-                    .tooltip(crate::ui::tooltip::text_tooltip(prompt.into()))
-                    .child(label)
+                chip(SharedString::from(format!("sugg-{}", s.id)), label)
+                    .tone(ChipTone::Neutral)
+                    .tooltip_text(prompt)
                     .on_click(cx.listener(move |s, _, w, cx| {
                         s.input.update(cx, |inp, cx| inp.set_text(&p2, cx));
                         let fh = gpui::Focusable::focus_handle(s.input.read(cx), cx);

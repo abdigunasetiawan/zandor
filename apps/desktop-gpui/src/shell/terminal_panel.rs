@@ -292,8 +292,7 @@ impl Render for TerminalPanel {
                     .small(&t)
                     .tooltip(crate::ui::tooltip::text_tooltip(cwd.clone().into()))
                     .child(icon("folder").size(IconSize::Sm).color(t.colors.fg_subtle))
-                    .child(div().flex_none().font_weight(gpui::FontWeight::MEDIUM).child(name))
-                    .child(div().min_w_0().truncate().text_color(t.colors.fg_muted).child(cwd.clone())),
+                    .child(div().min_w_0().truncate().font_weight(gpui::FontWeight::MEDIUM).child(name)),
             );
         if self.shells.len() > 1 {
             let cur = self.current().map(|s| s.id.clone()).unwrap_or_default();
@@ -328,8 +327,9 @@ impl Render for TerminalPanel {
                         .pl(t.space(2))
                         .pr(t.space(1))
                         .py(t.rem(0.125))
-                        .rounded(t.rem(rem::RADIUS_SM))
-                        .when(on, |d| d.bg(t.colors.raised))
+                        .rounded(t.inner_radius(rem::RADIUS_LG, rem::SPACE[1]))
+                        .when(on, |d| d.bg(t.colors.active))
+                        .when(!on, |d| d.hover(|s| s.bg(t.colors.hover)))
                         .child(
                             div()
                                 .id(SharedString::from(format!("tm-tab-{id}")))
@@ -361,17 +361,12 @@ impl Render for TerminalPanel {
         if tabs.is_empty() {
             let (k2, c2) = (key.clone(), cwd.clone());
             views = views.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap(t.space(3))
-                    .size_full()
-                    .text_color(t.colors.fg_muted)
-                    .child(icon("terminal").size(IconSize::Lg))
-                    .child(i.t("tm.empty"))
-                    .child(button("tm-empty-new").variant(ButtonVariant::Solid).label(i.t("tm.new")).on_click(cx.listener(move |s, _, _, cx| s.create(k2.clone(), c2.clone(), cx)))),
+                crate::ui::empty_state("terminal", "", i.t("tm.empty")).action(
+                    button("tm-empty-new")
+                        .variant(ButtonVariant::Solid)
+                        .label(i.t("tm.new"))
+                        .on_click(cx.listener(move |s, _, _, cx| s.create(k2.clone(), c2.clone(), cx))),
+                ),
             );
         }
         if let Some(x) = tabs.iter().find(|x| Some(x.id) == active) {
