@@ -11,7 +11,9 @@ use serde_json::{json, Value};
 
 pub const POLL_MS: u64 = 700;
 /// Aksi baca-saja: tanpa toast.
-const QUIET: [&str; 5] = ["status", "list_commands", "list_terminals", "get_settings", "suggest_project"];
+const QUIET: [&str; 7] = ["status", "list_commands", "list_terminals", "get_settings", "suggest_project", "agent_roster", "agent_status"];
+/// Daftar aksi orkestrator (ADR-086): tidak bergantung setelan `agentControl`; gerbangnya mode project + peran sesi.
+pub const ORCHESTRATOR_ACTIONS: [&str; 6] = ["agent_roster", "agent_delegate", "agent_status", "agent_send", "agent_cancel", "agent_merge"];
 /// Pengaturan yang tidak boleh diubah agent: izin kontrol agent, browser agent, mode kepercayaan, dan daftar domain.
 pub const PROTECTED_SETTINGS: [&str; 4] = ["agentControl", "browserAgent", "browserAgentMode", "browserAgentDomains"];
 /// Perintah palet yang tidak boleh dijalankan agent (menutup aplikasi, alat pengembang).
@@ -238,6 +240,10 @@ pub fn execute(req: &ControlRequest, window: &mut Window, cx: &mut App, run: &mu
             None => fail("questions tidak valid: tiap pertanyaan wajib punya teks `question`."),
         };
     }
+    // Aksi Mode Orkestrator (ADR-086): tidak bergantung setelan `agentControl`; gerbangnya mode project + peran sesi.
+    if ORCHESTRATOR_ACTIONS.contains(&req.action.as_str()) {
+        return execute_orchestrator(req, cx);
+    }
     let settings = crate::core::settings::SettingsStore::global(cx);
     if !settings.read(cx).bool("agentControl") {
         return fail("Kontrol aplikasi oleh agent dimatikan pengguna (Pengaturan → Umum → Agent boleh mengoperasikan Zandor).");
@@ -417,6 +423,224 @@ pub fn execute(req: &ControlRequest, window: &mut Window, cx: &mut App, run: &mu
     }
 }
 
+/// Jalankan aksi orkestrator (`agent_*`) dari saluran kontrol (ADR-086).
+fn execute_orchestrator(req: &ControlRequest, cx: &mut App) -> Outcome {
+    use crate::core::orchestrator::{DelegateRequest, DelegatedTask, Isolation, OrchestratorStore};
+    use crate::core::projects::{path_key, ProjectStore, CHAT_KEY};
+
+    let Some(orch) = OrchestratorStore::try_global(cx) else {
+        return fail("Mode Orkestrator belum siap.");
+    };
+    if req.session_id.trim().is_empty() {
+        return fail("ID sesi pemanggil kosong; aksi orkestrator ditolak.");
+    }
+    // Gerbang kedalaman 1 & sesi biasa
+    {
+        let o = orch.read(cx);
+        if o.is_child(&req.session_id) {
+            return fail("Agent anak tidak boleh memanggil alat orkestrator (kedalaman maksimal 1).");
+        }
+        if o.is_plain_session(&req.session_id) {
+            return fail("Sesi ini adalah sesi biasa, bukan sesi utama orkestrator.");
+        }
+    }
+
+    // Temukan project berdasarkan direktori permintaan atau keanggotaan sesi di ProjectStore
+    let project_id = {
+        let ps = ProjectStore::global(cx).read(cx);
+        let req_key = path_key(&req.directory);
+        let by_dir = (!req_key.is_empty()).then(|| {
+            ps.projects
+                .iter()
+                .filter(|p| {
+                    let pk = path_key(&p.path);
+                    let base = pk.trim_end_matches(['/', '\\']);
+                    req_key == pk || req_key.starts_with(&format!("{base}/")) || req_key.starts_with(&format!("{base}\\"))
+                })
+                .max_by_key(|p| p.path.len())
+                .map(|p| p.id.clone())
+        }).flatten();
+        by_dir.or_else(|| {
+            ps.sessions
+                .iter()
+                .find(|(k, g)| k.as_str() != CHAT_KEY && g.items.iter().any(|s| s.id == req.session_id))
+                .map(|(k, _)| k.clone())
+        })
+    };
+    let Some(project_id) = project_id else {
+        return fail("Alat orkestrator hanya tersedia di dalam project bermode Orkestrator (bukan sesi Chat tanpa project).");
+    };
+    if !orch.read(cx).is_orchestrator(&project_id) {
+        return fail("Project ini tidak berada dalam Mode Orkestrator. Aktifkan Mode Orkestrator di pengaturan project.");
+    }
+
+    let a = &req.args;
+    let task_to_json = |t: &DelegatedTask| -> Value {
+        json!({
+            "taskId": t.id,
+            "childSessionId": t.child_session_id,
+            "roleId": t.role_id,
+            "role": t.display_role(),
+            "title": t.title,
+            "providerId": t.provider_id,
+            "modelId": t.model_id,
+            "variant": t.variant,
+            "isolation": t.isolation,
+            "worktree": t.worktree,
+            "status": t.status,
+            "result": t.result,
+            "error": t.error,
+            "createdAt": t.created_at,
+            "finishedAt": t.finished_at,
+            "delivered": t.delivered,
+            "merged": t.merged,
+        })
+    };
+
+    match req.action.as_str() {
+        "agent_roster" => {
+            let o = orch.read(cx);
+            let cfg = o.config(&project_id);
+            let roles: Vec<Value> = cfg
+                .roster
+                .iter()
+                .filter(|r| r.enabled)
+                .map(|r| {
+                    let model = r.model_ref().map(|m| format!("{}/{}", m.provider_id, m.model_id));
+                    json!({
+                        "id": r.id,
+                        "name": r.name,
+                        "description": r.description,
+                        "model": model,
+                        "variant": r.variant,
+                        "permissionMode": r.permission_mode,
+                        "isolation": r.isolation,
+                    })
+                })
+                .collect();
+            let active_tasks: Vec<Value> = o
+                .tasks_of_parent(&req.session_id)
+                .into_iter()
+                .filter(|t| t.status.is_active())
+                .map(|t| {
+                    json!({
+                        "taskId": t.id,
+                        "childSessionId": t.child_session_id,
+                        "roleId": t.role_id,
+                        "role": t.display_role(),
+                        "title": t.title,
+                        "status": t.status,
+                        "isolation": t.isolation,
+                    })
+                })
+                .collect();
+            Outcome::Done(Ok(json!({
+                "mode": cfg.mode,
+                "maxParallel": cfg.max_parallel,
+                "allowAnyModel": cfg.allow_any_model,
+                "roles": roles,
+                "activeTasks": active_tasks,
+            })))
+        }
+        "agent_delegate" => {
+            let title = str_arg(a, "title");
+            let brief = str_arg(a, "brief");
+            let role_id = Some(str_arg(a, "role")).filter(|s| !s.is_empty());
+            let model = Some(str_arg(a, "model")).filter(|s| !s.is_empty());
+            let variant = Some(str_arg(a, "variant")).filter(|s| !s.is_empty());
+            let isolation = match a.get("isolation").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                None => None,
+                Some(raw) => match Isolation::parse_str(raw) {
+                    Some(iso) => Some(iso),
+                    None => return fail("isolation harus `shared` atau `worktree`."),
+                },
+            };
+            let task = orch.update(cx, |o, cx| {
+                o.delegate(
+                    DelegateRequest {
+                        parent_session_id: req.session_id.clone(),
+                        project_id,
+                        title,
+                        brief,
+                        role_id,
+                        model,
+                        variant,
+                        isolation,
+                    },
+                    cx,
+                )
+            });
+            let req = req.clone();
+            cx.spawn(async move |cx| {
+                let res = task.await.map(|r| serde_json::to_value(r).unwrap_or(Value::Null));
+                cx.update(|cx| finish(&req, res, cx));
+            })
+            .detach();
+            Outcome::Deferred
+        }
+        "agent_status" => {
+            let tid = str_arg(a, "taskId");
+            let tasks = orch.read(cx).tasks_of_parent(&req.session_id);
+            if !tid.is_empty() {
+                match tasks.iter().find(|t| t.id == tid) {
+                    Some(t) => Outcome::Done(Ok(task_to_json(t))),
+                    None => fail(format!("Tugas \"{tid}\" tidak ditemukan untuk sesi ini.")),
+                }
+            } else {
+                Outcome::Done(Ok(json!({ "tasks": tasks.iter().map(task_to_json).collect::<Vec<_>>() })))
+            }
+        }
+        "agent_send" => {
+            let tid = str_arg(a, "taskId");
+            let message = str_arg(a, "message");
+            if tid.is_empty() {
+                return fail("taskId wajib.");
+            }
+            let owned = orch.read(cx).task_by_id(&tid).is_some_and(|t| t.parent_session_id == req.session_id);
+            if !owned {
+                return fail(format!("Tugas \"{tid}\" tidak ditemukan untuk sesi ini."));
+            }
+            let res = orch.update(cx, |o, cx| o.send_to_child(&tid, message, cx));
+            Outcome::Done(res.map(|v| serde_json::to_value(v).unwrap_or(Value::Null)))
+        }
+        "agent_cancel" => {
+            let tid = str_arg(a, "taskId");
+            if tid.is_empty() {
+                return fail("taskId wajib.");
+            }
+            let owned = orch.read(cx).task_by_id(&tid).is_some_and(|t| t.parent_session_id == req.session_id);
+            if !owned {
+                return fail(format!("Tugas \"{tid}\" tidak ditemukan untuk sesi ini."));
+            }
+            let res = orch.update(cx, |o, cx| o.cancel(&tid, cx));
+            Outcome::Done(res.map(|t| json!({ "taskId": t.id, "childSessionId": t.child_session_id, "status": t.status })))
+        }
+        "agent_merge" => {
+            let tid = str_arg(a, "taskId");
+            if tid.is_empty() {
+                return fail("taskId wajib.");
+            }
+            let owned = orch.read(cx).task_by_id(&tid).is_some_and(|t| t.parent_session_id == req.session_id);
+            if !owned {
+                return fail(format!("Tugas \"{tid}\" tidak ditemukan untuk sesi ini."));
+            }
+            let task = orch.update(cx, |o, cx| o.merge(&tid, cx));
+            let req = req.clone();
+            cx.spawn(async move |cx| {
+                let res = match task.await {
+                    Ok(out) if out.merged => Ok(serde_json::to_value(out).unwrap_or(Value::Null)),
+                    Ok(out) => Err(out.message),
+                    Err(e) => Err(e),
+                };
+                cx.update(|cx| finish(&req, res, cx));
+            })
+            .detach();
+            Outcome::Deferred
+        }
+        other => fail(format!("Aksi orkestrator \"{other}\" tidak dikenal.")),
+    }
+}
+
 /// Alat Panel 4 yang sedang aktif (diisi ShellLayout) untuk `status`.
 pub struct ActiveTool(pub ToolId);
 impl gpui::Global for ActiveTool {}
@@ -471,8 +695,8 @@ pub fn finish(req: &ControlRequest, res: Result<Value, String>, cx: &mut App) {
         Err(e) => {
             Toasts::show(ToastInput { tone: ToastTone::Danger, timeout_ms: Some(6000), ..ToastInput::new(i.tp("agent.failed", &[("error", e)])) }, cx);
         }
-        // aksi browser tidak memunculkan toast (hasil panjang; Panel 4 sudah menunjukkan aktivitasnya)
-        Ok(Value::String(s)) if !QUIET.contains(&req.action.as_str()) && !req.action.starts_with("browser_") => {
+        // aksi browser & orkestrator tidak memunculkan toast teks biasa (UI orkestrator menampilkan kartu tugasnya)
+        Ok(Value::String(s)) if !QUIET.contains(&req.action.as_str()) && !req.action.starts_with("browser_") && !req.action.starts_with("agent_") => {
             Toasts::show(ToastInput { timeout_ms: Some(3500), ..ToastInput::new(i.tp("agent.toast", &[("what", s)])) }, cx);
         }
         _ => {}
@@ -520,5 +744,9 @@ mod tests {
         assert!(PROTECTED_SETTINGS.contains(&"browserAgent"));
         assert!(PROTECTED_SETTINGS.contains(&"browserAgentMode"));
         assert!(PROTECTED_SETTINGS.contains(&"browserAgentDomains"));
+        assert_eq!(
+            ORCHESTRATOR_ACTIONS,
+            ["agent_roster", "agent_delegate", "agent_status", "agent_send", "agent_cancel", "agent_merge"]
+        );
     }
 }

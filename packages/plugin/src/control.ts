@@ -44,7 +44,20 @@ export const BROWSER_ACTIONS = [
   "stop",
 ] as const;
 export type BrowserAction = (typeof BROWSER_ACTIONS)[number];
-export type AppAction = (typeof APP_ACTIONS)[number] | "generate_image" | `browser_${BrowserAction}`;
+export const ORCHESTRATOR_ACTIONS = [
+  "agent_roster",
+  "agent_delegate",
+  "agent_status",
+  "agent_send",
+  "agent_cancel",
+  "agent_merge",
+] as const;
+export type OrchestratorAction = (typeof ORCHESTRATOR_ACTIONS)[number];
+export type AppAction =
+  | (typeof APP_ACTIONS)[number]
+  | "generate_image"
+  | `browser_${BrowserAction}`
+  | OrchestratorAction;
 
 export type ControlRequest = {
   id: string;

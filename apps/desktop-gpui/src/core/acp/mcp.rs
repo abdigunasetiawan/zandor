@@ -263,6 +263,12 @@ impl Server {
                 }
                 Ok(msg)
             }
+            "agent_roster" | "agent_status" | "agent_send" | "agent_cancel" => {
+                Ok(self.control(name, Value::Object(a.clone()), Duration::from_secs(30)))
+            }
+            "agent_delegate" | "agent_merge" => {
+                Ok(self.control(name, Value::Object(a.clone()), Duration::from_secs(60)))
+            }
             _ => Err(format!("tool tidak dikenal: {name}")),
         }
     }
@@ -480,6 +486,67 @@ pub fn tools() -> Vec<Value> {
                 &["name", "description", "body"],
             ),
         ),
+        t(
+            "agent_roster",
+            "Lihat konfigurasi mode Orkestrator, daftar peran agent aktif, batas paralel, dan tugas anak yang sedang berjalan (hanya di project mode Orkestrator).",
+            obj(json!({}), &[]),
+        ),
+        t(
+            "agent_delegate",
+            "Delegasikan tugas mandiri secara asinkron ke agent anak (hanya di project mode Orkestrator; tidak boleh dipanggil oleh agent anak). Langsung kembali dengan taskId dan childSessionId; hasil anak dikirim otomatis saat selesai sebagai <agent-result>.",
+            obj(
+                json!({
+                    "title": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Judul singkat tugas (maks 80 karakter)" },
+                    "brief": { "type": "string", "minLength": 1, "maxLength": 20000, "description": "Brief mandiri lengkap: tujuan, batasan lingkup, berkas terkait, dan format keluaran" },
+                    "role": { "type": "string", "description": "ID atau nama peran dari roster project (opsional jika model disebut langsung)" },
+                    "model": { "type": "string", "description": "Override model berformat provider/model (opsional; mengikuti allowAnyModel project)" },
+                    "variant": { "type": "string", "description": "Varian/tingkat penalaran model (opsional)" },
+                    "isolation": { "type": "string", "enum": ["shared", "worktree"], "description": "Isolasi folder kerja: shared (bawaan) atau worktree git terpisah untuk edit kode paralel" }
+                }),
+                &["title", "brief"],
+            ),
+        ),
+        t(
+            "agent_status",
+            "Lihat status satu atau semua tugas delegasi milik sesi ini beserta hasil bila selesai (hanya di project mode Orkestrator; jangan polling berulang karena hasil datang otomatis).",
+            obj(
+                json!({
+                    "taskId": { "type": "string", "description": "ID tugas tertentu (opsional; kosongkan untuk melihat semua tugas sesi ini)" }
+                }),
+                &[],
+            ),
+        ),
+        t(
+            "agent_send",
+            "Kirim pesan lanjutan ke agent anak berdasarkan taskId (hanya di project mode Orkestrator). Bila anak masih sibuk, pesan diantrekan otomatis.",
+            obj(
+                json!({
+                    "taskId": { "type": "string", "description": "ID tugas agent anak" },
+                    "message": { "type": "string", "minLength": 1, "maxLength": 20000, "description": "Pesan lanjutan untuk agent anak" }
+                }),
+                &["taskId", "message"],
+            ),
+        ),
+        t(
+            "agent_cancel",
+            "Hentikan agent anak yang sedang berjalan dan tandai tugasnya dibatalkan (hanya di project mode Orkestrator).",
+            obj(
+                json!({
+                    "taskId": { "type": "string", "description": "ID tugas yang akan dibatalkan" }
+                }),
+                &["taskId"],
+            ),
+        ),
+        t(
+            "agent_merge",
+            "Commit perubahan worktree git milik agent anak lalu gabungkan branch-nya ke branch kerja project (hanya di project mode Orkestrator; menolak dan melaporkan daftar berkas bila ada konflik).",
+            obj(
+                json!({
+                    "taskId": { "type": "string", "description": "ID tugas berisolasi worktree yang sudah selesai" }
+                }),
+                &["taskId"],
+            ),
+        ),
     ]
 }
 
@@ -505,7 +572,29 @@ mod tests {
         for n in zandor::TOOL_NAMES {
             assert!(names.iter().any(|x| x == n), "{n}");
         }
-        for n in ["zandor_app", "zandor_browser", "zandor_image", "zandor_question", "zandor_suggest_project", "job_start", "job_output", "job_list", "job_stop", "job_restart", "memory_write", "memory_search", "skill_list", "skill_load", "skill_propose"] {
+        for n in [
+            "zandor_app",
+            "zandor_browser",
+            "zandor_image",
+            "zandor_question",
+            "zandor_suggest_project",
+            "job_start",
+            "job_output",
+            "job_list",
+            "job_stop",
+            "job_restart",
+            "memory_write",
+            "memory_search",
+            "skill_list",
+            "skill_load",
+            "skill_propose",
+            "agent_roster",
+            "agent_delegate",
+            "agent_status",
+            "agent_send",
+            "agent_cancel",
+            "agent_merge",
+        ] {
             assert!(names.iter().any(|x| x == n), "{n}");
         }
         assert!(tools().iter().all(|t| t["inputSchema"]["type"] == "object"));
@@ -573,5 +662,43 @@ mod tests {
         // tanpa aplikasi → pesan jujur setelah batas waktu
         let r = request_control(&dir, "status", json!({}), "s", "C:\\p", Duration::from_millis(300));
         assert!(r.unwrap_err().contains("tidak merespons"));
+    }
+
+    #[test]
+    fn alat_orkestrator_diteruskan_ke_saluran_kontrol() {
+        let data = std::env::temp_dir().join(format!("zandor-mcp-orch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        let paths = Paths::new(&data);
+        let srv = Server {
+            jobs: Jobs::new(paths.jobs()),
+            paths: paths.clone(),
+            args: Args { data: data.clone(), session: "ses_main".into(), dir: "C:\\p".into() },
+            out: Mutex::new(std::io::stdout()),
+            auto_made: AtomicUsize::new(0),
+        };
+        let ctl = paths.control();
+        let app = std::thread::spawn(move || {
+            for _ in 0..100 {
+                if let Some(raw) = crate::control::take(&ctl).first() {
+                    assert_eq!(raw["action"], "agent_delegate");
+                    assert_eq!(raw["sessionID"], "ses_main");
+                    assert_eq!(raw["args"]["title"], "Buat modul");
+                    crate::control::reply(
+                        &ctl,
+                        raw["id"].as_str().unwrap(),
+                        &json!({ "ok": true, "result": { "taskId": "dt-1", "childSessionId": "ses_c", "status": "running" } }),
+                    )
+                    .unwrap();
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            panic!("permintaan agent_delegate tidak datang");
+        });
+        let args = json!({ "title": "Buat modul", "brief": "Tulis modul parser.", "role": "coder" });
+        let out = srv.run_tool("agent_delegate", args.as_object().unwrap()).unwrap();
+        app.join().unwrap();
+        assert!(out.contains("dt-1") && out.contains("ses_c"), "{out}");
+        let _ = std::fs::remove_dir_all(&data);
     }
 }

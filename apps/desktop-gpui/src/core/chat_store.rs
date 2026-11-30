@@ -29,6 +29,10 @@ pub struct ChatStore {
     pub permission_mode: String,
     /// Varian model (mis. tingkat penalaran); None = bawaan.
     pub variant: Option<String>,
+    /// Override model & varian per sesi (dipakai agent anak mode Orkestrator, ADR-086).
+    pub session_models: HashMap<String, (ModelRef, Option<String>)>,
+    /// Override mode izin per sesi (dipakai agent anak mode Orkestrator, ADR-086).
+    pub session_permission: HashMap<String, String>,
     /// Antrean pesan per sesi (port queues/queuePaused di store.ts).
     pub queues: HashMap<String, Vec<QueuedMessage>>,
     pub queue_paused: std::collections::HashSet<String>,
@@ -152,7 +156,7 @@ impl Global for ChatHandle {}
 impl ChatStore {
     pub fn init(cx: &mut App) -> Entity<ChatStore> {
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<Msg>();
-        let e = cx.new(|_| ChatStore { delta_pending: false, api: None, sessions: HashMap::new(), dirs: HashMap::new(), subs: HashMap::new(), tx, model: None, activity: Default::default(), permission_mode: read_pref("zandor.permissionMode").filter(|m| super::composer::PERMISSION_MODES.contains(&m.as_str())).unwrap_or_else(|| super::composer::DEFAULT_PERMISSION_MODE.into()), variant: read_pref("zandor.variant").filter(|v| !v.is_empty()), queues: HashMap::new(), queue_paused: Default::default(), force_next: Default::default(), q_seq: 0, pinned_messages: parse_pinned(read_pref(PINNED_MSG_PREF).as_deref()), pinned_models: parse_keys(read_pref("zandor.pinnedModels").as_deref()), recent_models: parse_keys(read_pref("zandor.recentModels").as_deref()).into_iter().take(MAX_RECENT).collect(), retitled_at: HashMap::new(), next_steps: HashMap::new(), ns_for: HashMap::new(), ctx: ContextState::default() });
+        let e = cx.new(|_| ChatStore { delta_pending: false, api: None, sessions: HashMap::new(), dirs: HashMap::new(), subs: HashMap::new(), tx, model: None, activity: Default::default(), permission_mode: read_pref("zandor.permissionMode").filter(|m| super::composer::PERMISSION_MODES.contains(&m.as_str())).unwrap_or_else(|| super::composer::DEFAULT_PERMISSION_MODE.into()), variant: read_pref("zandor.variant").filter(|v| !v.is_empty()), session_models: HashMap::new(), session_permission: HashMap::new(), queues: HashMap::new(), queue_paused: Default::default(), force_next: Default::default(), q_seq: 0, pinned_messages: parse_pinned(read_pref(PINNED_MSG_PREF).as_deref()), pinned_models: parse_keys(read_pref("zandor.pinnedModels").as_deref()), recent_models: parse_keys(read_pref("zandor.recentModels").as_deref()).into_iter().take(MAX_RECENT).collect(), retitled_at: HashMap::new(), next_steps: HashMap::new(), ns_for: HashMap::new(), ctx: ContextState::default() });
         cx.set_global(ChatHandle(e.clone()));
         super::acp::host().set_permission_mode(&e.read(cx).permission_mode);
         // Agent CLI aktif yang daftar modelnya belum pernah diambil: ambil di latar sekali saat mulai.
@@ -391,6 +395,94 @@ impl ChatStore {
         cx.global::<ChatHandle>().0.clone()
     }
 
+    /// Klien engine saat ini (bila engine sudah siap).
+    pub fn api(&self) -> Option<EngineApi> {
+        self.api.clone()
+    }
+
+    /// Direktori kerja sesi yang sedang terdaftar di `ChatStore`.
+    #[allow(dead_code)]
+    pub fn session_dir(&self, sid: &str) -> Option<String> {
+        self.dirs.get(sid).cloned()
+    }
+
+    /// Apakah sesi sedang sibuk (berjalan atau mencoba ulang).
+    pub fn is_busy(&self, sid: &str) -> bool {
+        self.sessions.get(sid).is_some_and(|s| s.busy())
+    }
+
+    /// Setel atau hapus override model & varian khusus untuk satu sesi (tidak mengubah model global).
+    pub fn set_session_model(&mut self, sid: &str, model: Option<(ModelRef, Option<String>)>, cx: &mut Context<Self>) {
+        match model {
+            Some(m) => {
+                self.session_models.insert(sid.to_string(), m);
+            }
+            None => {
+                self.session_models.remove(sid);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Ambil override model & varian khusus sesi (bila disetel).
+    #[allow(dead_code)]
+    pub fn session_model(&self, sid: &str) -> Option<(ModelRef, Option<String>)> {
+        self.session_models.get(sid).cloned()
+    }
+
+    /// Model & varian efektif untuk `sid`: override sesi bila ada, selain itu model & varian global.
+    pub fn effective_model(&self, sid: &str) -> (Option<ModelRef>, Option<String>) {
+        resolve_effective_model(&self.session_models, sid, self.model.as_ref(), self.variant.as_deref())
+    }
+
+    /// Model untuk melanjutkan `sid` tanpa campur tangan pengguna (orkestrator membangunkan induk / mewarisi model
+    /// induk): override sesi → model pesan terakhir sesi itu → model global. Berbeda dari `effective_model`, pilihan
+    /// composer global tidak menimpa model yang sedang dipakai sesi, jadi tidak memicu serah terima konteks.
+    pub fn resume_model(&self, sid: &str) -> (Option<ModelRef>, Option<String>) {
+        if let Some((m, v)) = self.session_models.get(sid) {
+            return (Some(m.clone()), v.clone());
+        }
+        let last = self.sessions.get(sid).and_then(|st| {
+            st.messages.iter().rev().find_map(|m| Some(ModelRef { provider_id: m.info.provider_id.clone()?, model_id: m.info.model_id.clone()? }))
+        });
+        match last {
+            Some(m) => {
+                let v = if self.model.as_ref() == Some(&m) { self.variant.clone() } else { None };
+                (Some(m), v)
+            }
+            None => (self.model.clone(), self.variant.clone()),
+        }
+    }
+
+    /// Setel atau hapus override mode izin khusus untuk satu sesi (diteruskan juga ke host ACP).
+    pub fn set_session_permission(&mut self, sid: &str, mode: Option<String>, cx: &mut Context<Self>) {
+        let valid = mode.filter(|m| super::composer::PERMISSION_MODES.contains(&m.as_str()));
+        match valid {
+            Some(m) => {
+                super::acp::host().set_session_permission_mode(sid, Some(&m));
+                self.session_permission.insert(sid.to_string(), m);
+            }
+            None => {
+                super::acp::host().set_session_permission_mode(sid, None);
+                self.session_permission.remove(sid);
+            }
+        }
+        let pending: Vec<_> = self.sessions.get(sid).map(|s| s.permissions.clone()).unwrap_or_default();
+        for p in pending {
+            if self.maybe_auto_reply(&p, cx) {
+                if let Some(st) = self.sessions.get_mut(&p.session_id) {
+                    st.permissions.retain(|x| x.id != p.id);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Mode izin efektif untuk `sid`: override sesi bila ada, selain itu mode izin global.
+    pub fn effective_permission_mode(&self, sid: &str) -> &str {
+        resolve_effective_permission(&self.session_permission, sid, &self.permission_mode)
+    }
+
     pub fn set_api(&mut self, api: Option<EngineApi>, cx: &mut Context<Self>) {
         for (_, stop) in self.subs.drain() {
             stop.store(true, Ordering::Relaxed);
@@ -433,6 +525,15 @@ impl ChatStore {
         if !self.sessions[id].loaded {
             self.load(id, cx);
         }
+    }
+
+    /// Buka sesi yang baru saja dibuat (masih kosong): pasang langganan direktori dan tandai `loaded = true`
+    /// tanpa memanggil `load()` agar tidak berbalapan dengan `send_as()` yang langsung dikirim.
+    pub fn open_fresh(&mut self, dir: &str, id: &str) {
+        self.dirs.insert(id.to_string(), dir.to_string());
+        let st = self.sessions.entry(id.to_string()).or_insert_with(|| ChatState::new(id));
+        st.loaded = true;
+        self.ensure_sub(dir);
     }
 
     fn load(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -490,9 +591,10 @@ impl ChatStore {
         .detach();
     }
 
-    /// Jawab izin otomatis sesuai mode; true = ditangani (tidak masuk state).
+    /// Jawab izin otomatis sesuai mode (override sesi bila ada, selain itu mode global); true = ditangani.
     fn maybe_auto_reply(&mut self, req: &super::types::PermissionRequest, cx: &mut Context<Self>) -> bool {
-        if !super::composer::auto_allowed(&self.permission_mode, req) {
+        let mode = self.effective_permission_mode(&req.session_id);
+        if !super::composer::auto_allowed(mode, req) {
             return false;
         }
         let (Some(api), Some(dir)) = (self.api.clone(), self.dirs.get(&req.session_id).cloned()) else { return false };
@@ -623,7 +725,7 @@ impl ChatStore {
             return;
         }
         let (max, auto, thr) = Self::context_settings(cx);
-        let (Some(model), true) = (self.model.clone(), auto) else { return };
+        let (Some(model), true) = (self.effective_model(sid).0, auto) else { return };
         // Agent ACP (Claude Code, Codex, Antigravity) meringkas konteksnya sendiri.
         if super::acp::is_acp_provider(&model.provider_id) {
             return;
@@ -702,13 +804,14 @@ impl ChatStore {
             st.error = None;
             st.status = super::types::SessionRunStatus::Busy;
         }
-        let (sid, model, variant) = (id.to_string(), self.model.clone(), self.variant.clone());
+        let sid = id.to_string();
+        let (model, variant) = self.effective_model(id);
         self.bg(id, cx, move |api, dir| api.run_command(dir, &sid, &name, &args, model.as_ref(), variant.as_deref(), &files));
         cx.notify();
     }
 
     pub fn compact(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(model) = self.model.clone() else {
+        let Some(model) = self.effective_model(id).0 else {
             if let Some(st) = self.sessions.get_mut(id) {
                 st.error = Some("belum ada model; tambahkan provider terlebih dahulu".into());
             }
@@ -723,7 +826,7 @@ impl ChatStore {
 
     /// Ringkas dengan model aktif sebelum riwayat dioper ke engine/agent lain (ringkasan terlihat di transkrip).
     fn compact_for_handoff(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(model) = self.model.clone() else { return };
+        let Some(model) = self.effective_model(id).0 else { return };
         let sid = id.to_string();
         self.ctx.skip_idle.insert(sid.clone());
         self.bg(id, cx, move |api, dir| api.summarize_for_handoff(dir, &sid, &model));
@@ -763,7 +866,9 @@ impl ChatStore {
             st.error = None;
             st.status = super::types::SessionRunStatus::Busy;
         }
-        let (sid, mid, model, variant) = (id.to_string(), user.info.id.clone(), self.model.clone(), self.variant.clone());
+        let sid = id.to_string();
+        let mid = user.info.id.clone();
+        let (model, variant) = self.effective_model(id);
         self.bg(id, cx, move |api, dir| {
             api.revert(dir, &sid, &mid)?;
             api.send_prompt(dir, &sid, &text, model.as_ref(), variant.as_deref(), &files)
@@ -786,7 +891,8 @@ impl ChatStore {
             st.error = None;
             st.status = super::types::SessionRunStatus::Busy;
         }
-        let (sid, model, variant) = (id.to_string(), self.model.clone(), self.variant.clone());
+        let sid = id.to_string();
+        let (model, variant) = self.effective_model(id);
         self.bg(id, cx, move |api, dir| api.send_prompt_with(dir, &sid, &visible, model.as_ref(), variant.as_deref(), &[], &[note]));
         cx.notify();
         Ok(())
@@ -931,12 +1037,39 @@ impl ChatStore {
             st.status = super::types::SessionRunStatus::Busy;
         }
         let sid = id.to_string();
-        let model = self.model.clone();
-        if let Some(m) = model.clone() {
+        let has_override = self.session_models.contains_key(id);
+        let (model, variant) = self.effective_model(id);
+        if !has_override
+            && let Some(m) = model.clone()
+        {
             self.touch_recent(&m);
         }
-        let variant = self.variant.clone();
         self.bg(id, cx, move |api, dir| api.send_prompt(dir, &sid, &text, model.as_ref(), variant.as_deref(), &files));
+        cx.notify();
+    }
+
+    /// Kirim prompt dengan model, varian, dan teks sintetis eksplisit (tidak mengubah model global atau recentModels).
+    /// Bila `model` adalah `None`, jatuh ke model efektif sesi (`effective_model`).
+    pub fn send_as(
+        &mut self,
+        id: &str,
+        text: String,
+        model: Option<ModelRef>,
+        variant: Option<String>,
+        synthetic: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(st) = self.sessions.get_mut(id) {
+            st.error = None;
+            st.status = super::types::SessionRunStatus::Busy;
+        }
+        let sid = id.to_string();
+        let (eff_model, eff_variant) = self.effective_model(id);
+        let chosen_model = model.or(eff_model);
+        let chosen_variant = variant.or(eff_variant);
+        self.bg(id, cx, move |api, dir| {
+            api.send_prompt_with(dir, &sid, &text, chosen_model.as_ref(), chosen_variant.as_deref(), &[], &synthetic)
+        });
         cx.notify();
     }
 
@@ -1076,13 +1209,54 @@ impl ChatStore {
     }
 }
 
+/// Resolusi model & varian efektif per sesi: override sesi menang atas global.
+pub(crate) fn resolve_effective_model(
+    overrides: &HashMap<String, (ModelRef, Option<String>)>,
+    sid: &str,
+    global_model: Option<&ModelRef>,
+    global_variant: Option<&str>,
+) -> (Option<ModelRef>, Option<String>) {
+    if let Some((m, v)) = overrides.get(sid) {
+        (Some(m.clone()), v.clone())
+    } else {
+        (global_model.cloned(), global_variant.map(String::from))
+    }
+}
+
+/// Resolusi mode izin efektif per sesi: override sesi menang atas global.
+pub(crate) fn resolve_effective_permission<'a>(
+    overrides: &'a HashMap<String, String>,
+    sid: &str,
+    global_mode: &'a str,
+) -> &'a str {
+    overrides.get(sid).map(String::as_str).unwrap_or(global_mode)
+}
+
 #[cfg(test)]
 mod keys_tests {
+    use super::*;
+
     #[test]
     fn keys() {
         assert_eq!(super::parse_keys(Some(r#"["a",1,"a",null,"b"]"#)), vec!["a", "b"]);
         assert!(super::parse_keys(Some("{rusak")).is_empty());
         assert!(super::parse_keys(None).is_empty());
+    }
+
+    #[test]
+    fn override_model_dan_izin_per_sesi() {
+        let global_m = ModelRef { provider_id: "openai".into(), model_id: "gpt-5".into() };
+        let child_m = ModelRef { provider_id: "acp-claude".into(), model_id: "sonnet".into() };
+        let mut models = HashMap::new();
+        models.insert("child-1".to_string(), (child_m.clone(), Some("high".into())));
+
+        assert_eq!(resolve_effective_model(&models, "child-1", Some(&global_m), Some("low")), (Some(child_m), Some("high".into())));
+        assert_eq!(resolve_effective_model(&models, "parent-1", Some(&global_m), Some("low")), (Some(global_m), Some("low".into())));
+
+        let mut perms = HashMap::new();
+        perms.insert("child-1".to_string(), "auto-edit".to_string());
+        assert_eq!(resolve_effective_permission(&perms, "child-1", "ask"), "auto-edit");
+        assert_eq!(resolve_effective_permission(&perms, "parent-1", "ask"), "ask");
     }
 }
 

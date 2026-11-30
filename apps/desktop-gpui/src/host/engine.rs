@@ -166,11 +166,12 @@ pub fn config_content(
     let control = memory.parent().unwrap_or(memory).join("control");
     // Rekaman system prompt per sesi untuk panel Trajectory: `<app_data>/system-prompts`.
     let chats = memory.parent().unwrap_or(memory).join("chats");
+    let orchestrator = memory.parent().unwrap_or(memory).join("orchestrator");
     let system = memory.parent().unwrap_or(memory).join(crate::core::system_prompts::DIR_NAME);
     let mut cfg = serde_json::json!({
         "$schema": "https://opencode.ai/config.json",
         "autoupdate": false,
-        "plugin": [[file_url(plugin), { "markerFile": marker.to_string_lossy(), "memoryDir": memory.to_string_lossy(), "jobsDir": jobs.to_string_lossy(), "controlDir": control.to_string_lossy(), "systemDir": system.to_string_lossy(), "chatsDir": chats.to_string_lossy() }]],
+        "plugin": [[file_url(plugin), { "markerFile": marker.to_string_lossy(), "memoryDir": memory.to_string_lossy(), "jobsDir": jobs.to_string_lossy(), "controlDir": control.to_string_lossy(), "systemDir": system.to_string_lossy(), "chatsDir": chats.to_string_lossy(), "orchestratorDir": orchestrator.to_string_lossy() }]],
         // Bawaan aman: opencode mengizinkan edit/shell tanpa bertanya. Zandor meminta persetujuan (kartu izin di chat).
         "permission": { "edit": "ask", "bash": "ask", "webfetch": "ask", "external_directory": "ask" },
         "provider": providers::config_section(providers, with_key),

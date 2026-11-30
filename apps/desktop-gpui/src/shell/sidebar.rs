@@ -43,7 +43,13 @@ pub struct Sidebar {
     order: std::collections::HashMap<String, Vec<String>>,
     open_menu: Option<String>,
     dialog: Option<SbDialog>,
+    /// Aktif selama `dialog` terbuka agar webview Browser disembunyikan dan tidak menutupi dialog.
+    dialog_modal: Option<crate::ui::ModalGuard>,
     pstyle: Option<Entity<super::project_style_dialog::ProjectStyleDialog>>,
+    /// Dialog pengaturan orkestrator project yang terbuka (ADR-086).
+    orch_dlg: Option<Entity<super::orchestrator_dialog::OrchestratorDialog>>,
+    /// Lipatan sesi anak per sesi induk (pilihan pengguna); tanpa entri = terbuka bila ada tugas aktif.
+    nest: std::collections::HashMap<String, bool>,
     files: Entity<super::files_tree::FilesTree>,
 }
 
@@ -72,6 +78,9 @@ impl Sidebar {
         if let Some(a) = super::notification_driver::Attention::global(cx) {
             cx.observe(&a, |_, _, cx| cx.notify()).detach();
         }
+        if let Some(o) = crate::core::orchestrator::OrchestratorStore::try_global(cx) {
+            cx.observe(&o, |_, _, cx| cx.notify()).detach();
+        }
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&search, |_, _, _: &crate::ui::InputChanged, cx| cx.notify()).detach();
         Self {
@@ -87,7 +96,10 @@ impl Sidebar {
             order: crate::core::chat_store::read_pref("sidebarOrder").and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default(),
             open_menu: None,
             dialog: None,
+            dialog_modal: None,
             pstyle: None,
+            orch_dlg: None,
+            nest: Default::default(),
             files: cx.new(super::files_tree::FilesTree::new),
         }
     }
@@ -161,6 +173,37 @@ impl Sidebar {
         self.app.update(cx, |a, cx| a.push("/", cx));
     }
 
+    /// Sesi biasa (bukan sesi utama orkestrator) di project bermode Orkestrator.
+    fn new_plain_session(&mut self, key: String, cx: &mut Context<Self>) {
+        let task = self.store.update(cx, |s, cx| s.create_session(&key, None, true, cx));
+        cx.spawn(async move |_, cx| {
+            let r = task.await;
+            cx.update(|cx| match r {
+                Ok(info) => {
+                    if let Some(o) = crate::core::orchestrator::OrchestratorStore::try_global(cx) {
+                        o.update(cx, |o, cx| o.set_plain_session(&info.id, true, cx));
+                    }
+                }
+                Err(e) => toast_err(e, cx),
+            });
+        })
+        .detach();
+        self.app.update(cx, |a, cx| a.push("/", cx));
+    }
+
+    fn open_orchestrator(&mut self, id: String, name: String, cx: &mut Context<Self>) {
+        let d = cx.new(|cx| super::orchestrator_dialog::OrchestratorDialog::new(id, name, cx));
+        cx.subscribe(&d, |sb, _, _: &super::orchestrator_dialog::OrchClosed, cx| {
+            sb.orch_dlg = None;
+            cx.notify();
+            super::browser::refresh(cx);
+        })
+        .detach();
+        self.orch_dlg = Some(d);
+        cx.notify();
+        super::browser::refresh(cx);
+    }
+
     fn open_rename(&mut self, d: SbDialog, current: String, window: &mut Window, cx: &mut Context<Self>) {
         self.rename.update(cx, |r, cx| r.set_text(current, cx));
         self.dialog = Some(d);
@@ -217,6 +260,24 @@ struct Ctx<'a> {
     ind: std::collections::HashMap<String, crate::core::attention::Indicator>,
     pinned: HashSet<String>,
     order: std::collections::HashMap<String, Vec<String>>,
+    orch: OrchView,
+}
+
+/// Potret data orkestrator untuk satu render sidebar (ADR-086).
+#[derive(Default)]
+struct OrchView {
+    /// Sesi anak (tidak tampil rata; dirender di bawah induknya).
+    child_ids: HashSet<String>,
+    /// Tugas per sesi induk (urut dibuat).
+    children: std::collections::HashMap<String, Vec<crate::core::orchestrator::DelegatedTask>>,
+    /// Sesi utama project orkestrator.
+    main: HashSet<String>,
+    nest: std::collections::HashMap<String, bool>,
+}
+
+/// Apakah daftar anak sesi induk terbuka: pilihan pengguna, atau bawaan terbuka bila ada tugas aktif.
+fn nest_open(choice: Option<bool>, tasks: &[crate::core::orchestrator::DelegatedTask]) -> bool {
+    choice.unwrap_or_else(|| tasks.iter().any(|t| t.status.is_active()))
 }
 
 /// Urutan tampil: yang disematkan di atas, lalu menurut urutan kustom (`order`). Item yang belum ada di `order`
@@ -632,6 +693,30 @@ fn session_row(cx: &Ctx, key: &str, s: &SessionInfo) -> AnyElement {
         })
         .child(session_dot(t, cx.i, cx.ind.get(&s.id).copied().unwrap_or(crate::core::attention::Indicator::Idle), &s.id))
         .child(div().flex_1().min_w_0().truncate().child(title.clone()))
+        .children(cx.orch.main.contains(&s.id).then(|| {
+            div()
+                .id(SharedString::from(format!("smain-{}", s.id)))
+                .flex_none()
+                .tooltip(crate::ui::tooltip::text_tooltip(cx.i.t("orch.mainSession").into()))
+                .child(icon("bot").size(IconSize::Sm).color(t.colors.fg_subtle))
+        }))
+        .children(cx.orch.children.get(&s.id).map(|tasks| {
+            let open = nest_open(cx.orch.nest.get(&s.id).copied(), tasks);
+            let me = cx.me.clone();
+            let sid = s.id.clone();
+            icon_button(SharedString::from(format!("snest-{}", s.id)), if open { "chevron_down" } else { "chevron_right" }, cx.i.t(if open { "orch.collapseChildren" } else { "orch.expandChildren" }))
+                .variant(ButtonVariant::Ghost)
+                .size(ControlSize::Sm)
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    let sid = sid.clone();
+                    me.update(cx, |sb, cx| {
+                        sb.nest.insert(sid, !open);
+                        cx.notify();
+                    })
+                    .ok();
+                })
+        }))
         .child(menu_trigger(cx, format!("s:{key}:{}", s.id), entries, is_pinned, cx.i.tp("sb.menuFor", &[("name", &title)]), None))
         .into_any_element()
 }
@@ -655,13 +740,65 @@ fn sessions_list(cx: &Ctx, key: &str, st: Option<&SessionsState>, engine_ready: 
     let mut items: Vec<&SessionInfo> = st
         .items
         .iter()
+        .filter(|s| !cx.orch.child_ids.contains(&s.id))
         .filter(|s| q.is_empty() || session_title(s).unwrap_or("").to_lowercase().contains(&q))
         .collect();
     arrange(&mut items, |s| s.id.clone(), cx.order.get(key).map(Vec::as_slice).unwrap_or(&[]), |s| cx.pinned.contains(&format!("s:{}", s.id)));
     if items.is_empty() {
         return vec![note(t, cx.i.t(if q.is_empty() { "sb.noSessions" } else { "sb.noMatch" }))];
     }
-    items.into_iter().map(|s| session_row(cx, key, s)).collect()
+    let mut out = vec![];
+    for s in items {
+        out.push(session_row(cx, key, s));
+        if let Some(tasks) = cx.orch.children.get(&s.id)
+            && nest_open(cx.orch.nest.get(&s.id).copied(), tasks)
+        {
+            let rows: Vec<AnyElement> = tasks.iter().map(|tk| child_row(cx, key, tk)).collect();
+            out.push(div().flex().flex_col().gap(t.space(1)).pl(t.space(4)).children(rows).into_any_element());
+        }
+    }
+    out
+}
+
+/// Titik status tugas anak (running/waiting/done/failed/cancelled).
+pub(crate) fn task_dot(t: &Theme, i: &I18n, st: crate::core::orchestrator::TaskStatus, id: &str) -> AnyElement {
+    use crate::core::orchestrator::TaskStatus as S;
+    let label: SharedString = i.t(&format!("orch.status.{}", st.as_str())).into();
+    let wrap = div().id(SharedString::from(format!("tdot-{id}"))).flex_none().size(t.space(3)).flex().items_center().justify_center().tooltip(crate::ui::tooltip::text_tooltip(label));
+    if matches!(st, S::Running | S::Pending) {
+        return wrap.child(crate::ui::working(format!("tdotw-{id}")).variant(crate::ui::feedback::WorkingVariant::Grid).size(crate::ui::feedback::WorkingSize::Dot)).into_any_element();
+    }
+    let kind = match st {
+        S::Waiting => StatusKind::Attention,
+        S::Done => StatusKind::Success,
+        S::Failed => StatusKind::Danger,
+        _ => StatusKind::Idle,
+    };
+    wrap.child(status_dot(t, kind, id.to_string())).into_any_element()
+}
+
+/// Baris sesi anak di bawah sesi induknya: titik status tugas · peran · judul.
+fn child_row(cx: &Ctx, key: &str, tk: &crate::core::orchestrator::DelegatedTask) -> AnyElement {
+    let t = cx.t;
+    let sid = tk.child_session_id.clone();
+    let active = cx.sel.1.as_deref() == Some(sid.as_str());
+    let me = cx.me.clone();
+    let (k, id) = (key.to_string(), sid.clone());
+    row_base(t, format!("c-{key}-{sid}"), active)
+        .h(t.rem(rem::CONTROL_SM))
+        .text_color(t.colors.fg)
+        .on_click(move |_, _, cx| {
+            let (k, id) = (k.clone(), id.clone());
+            me.update(cx, |sb, cx| {
+                sb.store.update(cx, |st, cx| st.select(Some(k), Some(id), cx));
+                sb.app.update(cx, |a, cx| a.push("/", cx));
+            })
+            .ok();
+        })
+        .child(task_dot(t, cx.i, tk.status, &tk.id))
+        .child(div().flex_none().small(t).font_weight(gpui::FontWeight::MEDIUM).child(tk.display_role().to_string()))
+        .child(div().flex_1().min_w_0().truncate().small(t).text_color(t.colors.fg_muted).child(tk.title.clone()))
+        .into_any_element()
 }
 
 fn section_head(t: &Theme, (label, n): (String, usize), extra: Vec<AnyElement>) -> AnyElement {
@@ -683,6 +820,9 @@ impl Sidebar {
 
 impl Render for Sidebar {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.dialog.is_some() != self.dialog_modal.is_some() {
+            self.dialog_modal = self.dialog.is_some().then(crate::ui::ModalGuard::new);
+        }
         let t = cx.global::<Theme>().clone();
         let i = cx.global::<I18n>();
         let c = t.colors.clone();
@@ -699,7 +839,31 @@ impl Render for Sidebar {
             .flat_map(|g| g.items.iter())
             .map(|s| (s.id.clone(), super::notification_driver::Attention::indicator_of(&s.id, cx)))
             .collect();
-        let ctx = Ctx { t: &t, i: &i, me: me.clone(), open_menu: self.open_menu.clone(), sel, query, ind, pinned: self.pinned.clone(), order: self.order.clone() };
+        let mut orch = OrchView { nest: self.nest.clone(), ..Default::default() };
+        let mut orch_projects: HashSet<String> = HashSet::new();
+        if let Some(o) = crate::core::orchestrator::OrchestratorStore::try_global(cx) {
+            let o = o.read(cx);
+            for (key, g) in &sessions {
+                if o.is_orchestrator(key) {
+                    orch_projects.insert(key.clone());
+                }
+                for tk in o.tasks_of_project(key) {
+                    orch.child_ids.insert(tk.child_session_id.clone());
+                    orch.children.entry(tk.parent_session_id.clone()).or_default().push(tk);
+                }
+                for s in &g.items {
+                    if o.is_main_session(key, &s.id) {
+                        orch.main.insert(s.id.clone());
+                    }
+                }
+            }
+            for p in &projects {
+                if o.is_orchestrator(&p.id) {
+                    orch_projects.insert(p.id.clone());
+                }
+            }
+        }
+        let ctx = Ctx { t: &t, i: &i, me: me.clone(), open_menu: self.open_menu.clone(), sel, query, ind, pinned: self.pinned.clone(), order: self.order.clone(), orch };
         let mut projects = projects;
         arrange(&mut projects, |p| p.id.clone(), self.order.get("projects").map(Vec::as_slice).unwrap_or(&[]), |p| self.pinned.contains(&format!("p:{}", p.id)));
 
@@ -866,7 +1030,8 @@ impl Render for Sidebar {
                         }
                     };
                     let p_pinned = self.pinned.contains(&format!("p:{}", p.id));
-                    let entries = vec![
+                    let p_orch = orch_projects.contains(&p.id);
+                    let mut entries = vec![
                         entry(i.t("sb.newSession"), mkp(|sb, id, _, _, cx| sb.new_session(id, cx))).icon("plus"),
                         entry(i.t(if p_pinned { "sb.unpin" } else { "sb.pin" }), mkp(|sb, id, _, _, cx| sb.toggle_pin(format!("p:{id}"), cx))).icon("pin"),
                         entry(i.t("sb.rename"), mkp(|sb, id, n, w, cx| sb.open_rename(SbDialog::RenameProject(id), n, w, cx))).icon("edit"),
@@ -883,6 +1048,7 @@ impl Render for Sidebar {
                             super::browser::refresh(cx);
                         }))
                         .icon("image"),
+                        entry(i.t("orch.menu"), mkp(|sb, id, n, _, cx| sb.open_orchestrator(id, n, cx))).icon("bot"),
                         entry(i.t("sb.refresh"), mkp(|sb, id, _, _, cx| sb.store.update(cx, |s, cx| s.refresh(&id, cx)))).icon("refresh"),
                         MenuEntry::Separator,
                         entry(i.t("sb.removeProject"), mkp(|sb, id, n, _, cx| {
@@ -892,6 +1058,9 @@ impl Render for Sidebar {
                         .icon("trash")
                         .danger(),
                     ];
+                    if p_orch {
+                        entries.insert(1, entry(i.t("orch.newPlain"), mkp(|sb, id, _, _, cx| sb.new_plain_session(id, cx))).icon("chat"));
+                    }
                     let pid2 = pid.clone();
                     let (logo, logo_img, pborder, pbg, pfg, layers) = {
                         let ap = crate::core::appearance::AppearanceStore::global(cx).read(cx);
@@ -940,6 +1109,13 @@ impl Render for Sidebar {
                             (None, None) => super::project_style_dialog::tinted(icon(if open { "folder_open" } else { "folder" }).size(IconSize::Md), pfg).into_any_element(),
                         })
                         .child(div().flex_1().min_w_0().truncate().child(p.name.clone()))
+                        .children(p_orch.then(|| {
+                            div()
+                                .id(SharedString::from(format!("porch-{}", p.id)))
+                                .flex_none()
+                                .tooltip(crate::ui::tooltip::text_tooltip(i.t("orch.badge").into()))
+                                .child(icon("bot").size(IconSize::Sm).color(pfg.unwrap_or(t.colors.fg_subtle)))
+                        }))
                         .children(p.engine.as_ref().map(|eid| {
                             use crate::core::projects::RemoteStatus;
                             let st = ProjectStore::global(cx).read(cx);
@@ -1172,5 +1348,6 @@ impl Render for Sidebar {
             .child(foot)
             .children(dlg)
             .children(self.pstyle.clone())
+            .children(self.orch_dlg.clone())
     }
 }

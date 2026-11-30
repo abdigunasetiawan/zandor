@@ -23,6 +23,8 @@ pub struct SessionInfo {
     pub directory: String,
     pub created: f64,
     pub updated: f64,
+    /// ID sesi induk bila sesi ini dibuat sebagai sesi anak (mode Orkestrator / sub-agent).
+    pub parent_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -154,6 +156,7 @@ fn to_session(v: &Value) -> SessionInfo {
         directory: sv(v, "directory"),
         created: t.get("created").and_then(Value::as_f64).unwrap_or(0.),
         updated: t.get("updated").and_then(Value::as_f64).unwrap_or(0.),
+        parent_id: v.get("parentID").and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from),
     }
 }
 
@@ -285,6 +288,10 @@ impl EngineApi {
     pub fn health(&self) -> Result<String> {
         Ok(sv(&self.get("/global/health", None, &[])?, "version"))
     }
+    /// Info satu sesi (mis. sesi anak orkestrator di folder worktree yang tidak ikut daftar sesi folder project).
+    pub fn get_session(&self, dir: &str, id: &str) -> Result<SessionInfo> {
+        Ok(to_session(&self.get(&format!("/session/{id}"), Some(dir), &[])?))
+    }
     pub fn list_sessions(&self, dir: &str) -> Result<Vec<SessionInfo>> {
         let acp = super::acp::host();
         Ok(arr(self.get("/session", Some(dir), &[])?)
@@ -299,9 +306,25 @@ impl EngineApi {
             })
             .collect())
     }
+    /// Apakah direktori ini diarahkan ke engine remote (bukan engine lokal).
+    pub fn is_remote_dir(&self, dir: &str) -> bool {
+        self.target(Some(dir)).0 != self.info.url.trim_end_matches('/')
+    }
+
     pub fn create_session(&self, dir: &str, title: Option<&str>) -> Result<SessionInfo> {
-        let body = title.map(|t| json!({ "title": t })).unwrap_or(json!({}));
-        Ok(to_session(&self.post("/session", Some(dir), body)?))
+        self.create_session_with_parent(dir, title, None)
+    }
+
+    /// Buat sesi baru dengan `parentID` opsional (untuk sesi anak mode Orkestrator, ADR-086).
+    pub fn create_session_with_parent(&self, dir: &str, title: Option<&str>, parent_id: Option<&str>) -> Result<SessionInfo> {
+        let mut body = serde_json::Map::new();
+        if let Some(t) = title {
+            body.insert("title".into(), json!(t));
+        }
+        if let Some(p) = parent_id.filter(|s| !s.is_empty()) {
+            body.insert("parentID".into(), json!(p));
+        }
+        Ok(to_session(&self.post("/session", Some(dir), Value::Object(body))?))
     }
     pub fn rename_session(&self, dir: &str, id: &str, title: &str) -> Result<SessionInfo> {
         let u = self.url(&format!("/session/{id}"), Some(dir), &[]);

@@ -44,6 +44,10 @@
 
 Tab Agent di panel Browser (maks 3 tab Agent dengan profil terpisah) dikendalikan agent lewat `zandor_browser` (F1–F4 bagian logika: navigasi, multi-tab, snapshot `text|full|hybrid`, klik/ketik/isi form/pilih opsi/tombol/hover/scroll/tunggu via CDP + cadangan DOM sintetis, konfirmasi aksi berisiko, deteksi halaman sensitif, placeholder rahasia `{{nama}}`, dan screenshot penuh/per-elemen): lihat [`browser-agent.md`](browser-agent.md).
 
+## Worktree Git untuk Mode Orkestrator (ADR-086)
+
+Pada project bermode Orkestrator, tugas anak dengan `isolation: "worktree"` berjalan di worktree git terpisah (`<project>/../.zandor-worktrees/<nama>-<taskId>`, branch `zandor/agent/<taskId>`) dan digabung kembali ke branch kerja project lewat `agent_merge` (otomatis `git merge --abort` bila konflik; penghapusan worktree tidak pernah memakai `--force`): lihat [`orchestrator.md`](orchestrator.md).
+
 ## Belum / terbatas
 
 Git Bash/WSL kini muncul di pemilih shell, tetapi menjalankannya lewat PTY engine belum diuji di aplikasi Tauri (apakah engine

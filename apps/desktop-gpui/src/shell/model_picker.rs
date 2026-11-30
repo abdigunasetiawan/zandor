@@ -135,8 +135,28 @@ impl ChatPanel {
         cx.notify();
     }
 
+    /// Sesi aktif bila sesi anak orkestrator: pemilih model menampilkan & mengubah override sesi itu (ADR-086).
+    fn child_sid(&self, cx: &App) -> Option<String> {
+        let sid = self.current(cx).map(|c| c.1).filter(|s| !s.is_empty())?;
+        crate::core::orchestrator::OrchestratorStore::try_global(cx)?.read(cx).is_child(&sid).then_some(sid)
+    }
+
+    /// Model & varian yang ditampilkan pemilih: override sesi anak, atau pilihan global.
+    fn picker_model(&self, cx: &App) -> (Option<ModelRef>, Option<String>) {
+        let c = self.chat.read(cx);
+        match self.child_sid(cx) {
+            Some(sid) => c.effective_model(&sid),
+            None => (c.model.clone(), c.variant.clone()),
+        }
+    }
+
     fn choose_model(&mut self, m: &ModelOption, cx: &mut Context<Self>) {
         let r = ModelRef { provider_id: m.provider_id.clone(), model_id: m.model_id.clone() };
+        if let Some(sid) = self.child_sid(cx) {
+            self.chat.update(cx, |c, cx| c.set_session_model(&sid, Some((r, None)), cx));
+            cx.notify();
+            return;
+        }
         let sid = self.current(cx).map(|c| c.1).filter(|s| !s.is_empty());
         self.chat.update(cx, |c, cx| {
             c.switch_model(sid.as_deref(), r, cx);
@@ -662,7 +682,7 @@ impl ChatPanel {
 
     /// Kolom 3 popover: pemilih tingkat reasoning (varian) untuk model aktif.
     fn picker_reasoning_col(&self, t: &Theme, i: &I18n, current: Option<&ModelOption>, cx: &mut Context<Self>) -> AnyElement {
-        let active_var = self.chat.read(cx).variant.clone().unwrap_or_default();
+        let active_var = self.picker_model(cx).1.unwrap_or_default();
         let vars = current.map(|m| m.variants.clone()).unwrap_or_default();
         let def_var = current.and_then(|m| m.default_variant.clone());
         // Tanpa pilihan eksplisit, yang terpilih = bawaan provider (bila ada).
@@ -720,7 +740,11 @@ impl ChatPanel {
                         .hover(|s| s.bg(t.colors.hover))
                         .when(selected, |d| d.bg(t.colors.active).font_weight(FontWeight::MEDIUM))
                         .on_click(cx.listener(move |s, _, _, cx| {
-                            s.chat.update(cx, |c, cx| c.set_variant((!v_click.is_empty()).then(|| v_click.clone()), cx));
+                            let v = (!v_click.is_empty()).then(|| v_click.clone());
+                            match (s.child_sid(cx), s.picker_model(cx).0) {
+                                (Some(sid), Some(m)) => s.chat.update(cx, |c, cx| c.set_session_model(&sid, Some((m, v)), cx)),
+                                _ => s.chat.update(cx, |c, cx| c.set_variant(v, cx)),
+                            }
                             s.close_picker(cx);
                         }))
                         .child(div().min_w_0().truncate().child(label))
@@ -757,11 +781,11 @@ impl ChatPanel {
         if self.models.is_empty() {
             return None;
         }
-        let cur_ref = self.chat.read(cx).model.clone();
+        let (cur_ref, cur_var) = self.picker_model(cx);
         let current = cur_ref.as_ref().and_then(|r| self.models.iter().find(|m| m.provider_id == r.provider_id && m.model_id == r.model_id)).cloned();
         let cur_name = current.as_ref().map(|m| m.name.clone()).unwrap_or_else(|| i.t("chat.model"));
         // Varian penalaran efektif: pilihan pengguna, atau bawaan provider.
-        let reasoning = self.chat.read(cx).variant.clone().filter(|v| !v.is_empty()).or_else(|| current.as_ref().and_then(|m| m.default_variant.clone()));
+        let reasoning = cur_var.filter(|v| !v.is_empty()).or_else(|| current.as_ref().and_then(|m| m.default_variant.clone()));
         let trigger = crate::ui::button("chat-model")
             .size(ControlSize::Sm)
             .variant(ButtonVariant::Ghost)

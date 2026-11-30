@@ -403,9 +403,9 @@ impl ProjectStore {
     }
 
     fn dir_for_session(&self, key: &str, session_id: &str) -> Option<String> {
-        if key == CHAT_KEY {
-            let s = self.sessions.get(key).and_then(|g| g.items.iter().find(|x| x.id == session_id));
-            return s.map(|s| s.directory.clone()).filter(|d| !d.is_empty()).or_else(|| self.chat_dir.clone());
+        let s = self.sessions.get(key).and_then(|g| g.items.iter().find(|x| x.id == session_id));
+        if let Some(d) = s.map(|s| s.directory.clone()).filter(|d| !d.is_empty()) {
+            return Some(d);
         }
         self.directory_of(key)
     }
@@ -868,6 +868,42 @@ impl ProjectStore {
         g.items.retain(|s| s.id != session.id);
         g.items.insert(0, session.clone());
         self.select(Some(key.into()), Some(session.id), cx);
+    }
+
+    /// Masukkan sesi ke daftar project tanpa memindahkan tab/seleksi (mis. sesi anak orkestrator).
+    pub fn adopt_session_silent(&mut self, key: &str, session: SessionInfo, cx: &mut Context<Self>) {
+        let g = self.sessions.entry(key.into()).or_default();
+        g.status = LoadStatus::Ready;
+        g.items.retain(|s| s.id != session.id);
+        g.items.insert(0, session);
+        self.changed(cx);
+    }
+
+    /// Buat sesi anak dengan `parent_id` (dan opsional `dir_override` untuk worktree git) tanpa memindahkan seleksi.
+    pub fn create_child_session(
+        &mut self,
+        key: &str,
+        dir_override: Option<String>,
+        title: Option<String>,
+        parent_id: String,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<SessionInfo, String>> {
+        let Some(api) = self.api.clone() else { return Task::ready(Err("engine belum siap".into())) };
+        let Some(dir) = dir_override.or_else(|| self.directory_of(key)) else {
+            return Task::ready(Err("project tidak ditemukan".into()));
+        };
+        let key = key.to_string();
+        let work = cx.background_spawn(async move {
+            api.create_session_with_parent(&dir, title.as_deref(), Some(&parent_id)).map_err(|e| e.0)
+        });
+        cx.spawn(async move |this, cx| {
+            let session = work.await?;
+            this.update(cx, |s, cx| {
+                s.adopt_session_silent(&key, session.clone(), cx);
+            })
+            .map_err(|e| e.to_string())?;
+            Ok(session)
+        })
     }
 
     /// Buat sesi baru (async). `select=false` tidak memindahkan fokus.

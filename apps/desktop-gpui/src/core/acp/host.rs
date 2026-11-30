@@ -153,6 +153,8 @@ struct State {
     perms: HashMap<String, Perm>,
     models: BTreeMap<String, Vec<CachedModel>>,
     permission_mode: String,
+    /// Override mode izin per sesi Zandor (`zsid`), dipakai agent anak mode Orkestrator (ADR-086).
+    session_permission_modes: HashMap<String, String>,
     oneshot: HashMap<String, String>,
     loading: HashSet<String>,
     errors: HashMap<&'static str, String>,
@@ -383,6 +385,26 @@ impl AcpHost {
 
     pub fn set_permission_mode(&self, mode: &str) {
         lock(&self.0.st).permission_mode = mode.to_string();
+    }
+
+    /// Setel atau hapus override mode izin khusus untuk sesi `zsid` (tanpa mengubah mode global).
+    pub fn set_session_permission_mode(&self, zsid: &str, mode: Option<&str>) {
+        let mut st = lock(&self.0.st);
+        match mode.filter(|m| !m.is_empty()) {
+            Some(m) => {
+                st.session_permission_modes.insert(zsid.to_string(), m.to_string());
+            }
+            None => {
+                st.session_permission_modes.remove(zsid);
+            }
+        }
+    }
+
+    /// Mode izin efektif untuk sesi `zsid`: override sesi bila ada, selain itu mode global.
+    #[allow(dead_code)]
+    pub fn effective_permission_mode(&self, zsid: &str) -> String {
+        let st = lock(&self.0.st);
+        st.session_permission_modes.get(zsid).cloned().unwrap_or_else(|| st.permission_mode.clone())
     }
 
     /// Model semua agent yang aktif (dari cache; diperbarui setiap sesi baru dan lewat `refresh_models`).
@@ -711,6 +733,7 @@ impl AcpHost {
 
     pub fn forget(&self, zsid: &str) {
         let mut st = lock(&self.0.st);
+        st.session_permission_modes.remove(zsid);
         if let Some(s) = st.sessions.remove(zsid) {
             if let Some(a) = s.acp_sid {
                 st.by_acp.remove(&a);
@@ -1056,7 +1079,8 @@ impl AcpHost {
         let (config, models, modes, perm) = {
             let st = lock(&self.0.st);
             let s = st.sessions.get(zsid).ok_or("sesi hilang")?;
-            (s.config.clone(), s.models.clone(), s.modes.clone(), st.permission_mode.clone())
+            let perm = st.session_permission_modes.get(zsid).cloned().unwrap_or_else(|| st.permission_mode.clone());
+            (s.config.clone(), s.models.clone(), s.modes.clone(), perm)
         };
         let set_opt = |opt: &Value, value: &str| -> Result<(), String> {
             let id = opt.get("id").and_then(Value::as_str).unwrap_or_default();

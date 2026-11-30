@@ -23,6 +23,8 @@ mod composer_assist;
 mod rewind_dialog;
 #[path = "queue_dock.rs"]
 mod queue_dock;
+#[path = "orch_dock.rs"]
+pub(crate) mod orch_dock;
 #[path = "project_suggest.rs"]
 mod project_suggest;
 #[path = "next_steps_card.rs"]
@@ -120,6 +122,7 @@ pub struct ChatPanel {
     tabs_ui: chat_tabs::TabsState,
     suggest: project_suggest::SuggestState,
     nav: chat_scrollbar::NavState,
+    orch: orch_dock::OrchUiState,
 }
 
 impl ChatPanel {
@@ -152,6 +155,9 @@ impl ChatPanel {
         })
         .detach();
         cx.observe(&chat, |_, _, cx| cx.notify()).detach();
+        if let Some(o) = crate::core::orchestrator::OrchestratorStore::try_global(cx) {
+            cx.observe(&o, |_, _, cx| cx.notify()).detach();
+        }
         if let Some(q) = crate::core::quota::QuotaStore::try_global(cx) {
             cx.observe(&q, |_, _, cx| cx.notify()).detach();
         }
@@ -324,6 +330,7 @@ impl ChatPanel {
             tabs_ui: Default::default(),
             suggest: Default::default(),
             nav: Default::default(),
+            orch: Default::default(),
         };
         me.sync(cx);
         me
@@ -776,6 +783,9 @@ impl ChatPanel {
         let mut extra: Option<AnyElement> = None;
         let el = match m.info.role {
             Role::User => {
+                if let Some(card) = self.agent_result_msg(&t, i, &m.info.id, &crate::core::chat::message_text(m), cx) {
+                    return wrap(div().w_full().mb(t.rem(t.chat.gap.unwrap_or(1.25))).child(card).into_any_element());
+                }
                 let tb = self.message_toolbar(&t, i, turn, &c.sid, &c.key, false, cx);
                 user_msg(&t, i, m, &c.dir, SharedString::from(format!("m-{}", m.info.id)), tb).unwrap_or_else(|| div().into_any_element())
             }
@@ -1225,7 +1235,10 @@ impl Render for ChatPanel {
                 .iter()
                 .map(|m| (SharedString::from(*m), SharedString::from(i.t(&format!("chat.mode.{m}")))))
                 .collect();
-            let perm_mode = self.chat.read(cx).permission_mode.clone();
+            // Sesi dengan override mode izin (agent anak orkestrator) menampilkan & mengubah override-nya sendiri.
+            let perm_sid = info_sid.clone();
+            let perm_override = self.chat.read(cx).session_permission.contains_key(&perm_sid);
+            let perm_mode = self.chat.read(cx).effective_permission_mode(&perm_sid).to_string();
             let full_access = perm_mode == "auto-all";
             crate::ui::select("chat-mode", items, perm_mode)
                 .pill(true)
@@ -1237,7 +1250,9 @@ impl Render for ChatPanel {
                 let d: std::collections::HashMap<String, String> = crate::core::composer::PERMISSION_MODES.iter().map(|m| (m.to_string(), i.t(&format!("chat.modeDesc.{m}")))).collect();
                 move |v| d.get(v).map(|s| SharedString::from(s.clone()))
             })
-                .on_change(move |v, _, cx| chat.update(cx, |c, cx| c.set_permission_mode(&v, cx)))
+                .on_change(move |v, _, cx| {
+                    chat.update(cx, |c, cx| if perm_override { c.set_session_permission(&perm_sid, Some(v.to_string()), cx) } else { c.set_permission_mode(&v, cx) })
+                })
         };
         let mem_toggles = self.memory_toggles(&t, i, cx);
         let welcome_layout = match (&state, &cur) {
@@ -1251,7 +1266,9 @@ impl Render for ChatPanel {
             _ => qdock,
         };
         let psuggest = self.render_project_suggest(&t, i, cx);
-        let composer = div().w_full().when(!welcome_layout, |d| d.px(t.space(3)).pb(t.space(3))).flex().flex_col().gap(t.space(2)).children(psuggest).children(qdock).children(sug_el).children(chips).child(
+        let child_banner = cur.as_ref().and_then(|c| self.render_child_banner(&c.1.clone(), cx));
+        let agents_dock = cur.as_ref().and_then(|c| self.render_agents_dock(&c.1.clone(), cx));
+        let composer = div().w_full().when(!welcome_layout, |d| d.px(t.space(3)).pb(t.space(3))).flex().flex_col().gap(t.space(2)).children(psuggest).children(child_banner).children(agents_dock).children(qdock).children(sug_el).children(chips).child(
             surface(&t, SurfaceKind::Composer)
                 .relative()
                 .flex()
@@ -1445,6 +1462,7 @@ impl Render for ChatPanel {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
             (count, n, cw.to_bits(), t.scale.to_bits(), t.dark, self.pins_open, format!("{:?}", i.locale)).hash(&mut h);
+            self.orch.results_closed_len().hash(&mut h);
             (t.font_ui.as_ref(), t.chat.size.map(f32::to_bits), t.chat.line.map(f32::to_bits), t.chat.gap.map(f32::to_bits), t.chat.font.as_ref().map(|f| f.to_string())).hash(&mut h);
             h.finish()
         };

@@ -9,6 +9,7 @@ import { scrubEnv } from "./env-guard";
 import { createJobHooks } from "./jobs-tools";
 import { projectKey } from "./keys";
 import { createMemoryStore, type Indexer, memoryFacts, scanIndexer } from "./memory";
+import { createOrchestratorTools, orchestratorContextBlock } from "./orchestrator";
 import {
   AUTO_SKILL_HINT,
   AUTO_SKILL_LIMIT,
@@ -155,10 +156,17 @@ const buildHooks: Plugin = async (input, options) => {
   const jobHooks = jobsDir ? createJobHooks(jobsDir) : null;
   // Kontrol aplikasi oleh agent (ADR-077): aktif bila opsi `controlDir` diberikan (hanya engine lokal Zandor).
   const controlDir = typeof options?.controlDir === "string" ? options.controlDir : "";
-  const controlTools = controlDir ? createControlTools(controlDir) : {};
+  const controlTools = controlDir ? { ...createControlTools(controlDir), ...createOrchestratorTools(controlDir) } : {};
+  const orchestratorDir =
+    typeof options?.orchestratorDir === "string"
+      ? options.orchestratorDir
+      : controlDir
+        ? join(dirname(controlDir), "orchestrator")
+        : "";
+  const workDir = input.directory || input.worktree || "";
   // Sesi Chat (folder sesi di dalam `chatsDir`): sisipkan petunjuk saran project (plugin dimuat per direktori).
   const chatsDir = typeof options?.chatsDir === "string" ? options.chatsDir : "";
-  const chatHint = controlDir && isInside(chatsDir, input.directory || input.worktree || "") ? CHAT_SCOPE_HINT : "";
+  const chatHint = controlDir && isInside(chatsDir, workDir) ? CHAT_SCOPE_HINT : "";
 
   const dir = typeof options?.memoryDir === "string" ? options.memoryDir : "";
   if (!dir) {
@@ -166,9 +174,11 @@ const buildHooks: Plugin = async (input, options) => {
       if (!controlDir) return guard;
       return {
         ...guard,
-        "experimental.chat.system.transform": async (_i, output) => {
+        "experimental.chat.system.transform": async (i, output) => {
           output.system.push(SKILL_POLICY, TASK_HINT);
           if (chatHint) output.system.push(chatHint);
+          const orch = orchestratorContextBlock(orchestratorDir, workDir, i.sessionID);
+          if (orch) output.system.push(orch);
         },
         tool: controlTools,
       };
@@ -179,6 +189,8 @@ const buildHooks: Plugin = async (input, options) => {
         jobHooks.system(i.sessionID, output.system);
         output.system.push(SKILL_POLICY, TASK_HINT);
         if (chatHint) output.system.push(chatHint);
+        const orch = orchestratorContextBlock(orchestratorDir, workDir, i.sessionID);
+        if (orch) output.system.push(orch);
       },
       tool: { ...jobHooks.tool, ...controlTools },
     };
@@ -202,6 +214,8 @@ const buildHooks: Plugin = async (input, options) => {
       jobHooks?.system(i.sessionID, output.system);
       output.system.push(SKILL_POLICY, TASK_HINT);
       if (chatHint) output.system.push(chatHint);
+      const orch = orchestratorContextBlock(orchestratorDir, workDir, i.sessionID);
+      if (orch) output.system.push(orch);
       if (store.enabled(i.sessionID)) {
         const b = store.block();
         if (b) output.system.push(b);

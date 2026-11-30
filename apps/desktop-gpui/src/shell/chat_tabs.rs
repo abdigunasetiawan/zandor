@@ -58,8 +58,15 @@ impl ChatPanel {
                 sessions.get(&key).and_then(|g| g.items.iter().find(|x| x.id == id)).and_then(|s| session_title(s).map(str::to_string)).unwrap_or_else(|| i.t("sb.untitled"))
             })
             .unwrap_or_else(|| i.t("sb.untitled"));
+        // Sesi anak orkestrator berisolasi worktree bekerja di folder (dan branch) worktree-nya, bukan folder project.
+        let worktree_dir = sid.as_deref().and_then(|id| {
+            crate::core::orchestrator::OrchestratorStore::try_global(cx)
+                .and_then(|o| o.read(cx).task_of_child(id))
+                .and_then(|t| t.worktree)
+                .map(|w| w.path)
+        });
         let branch = match &project {
-            Some((_, path)) => self.project_branch(path, cx),
+            Some((_, path)) => self.project_branch(worktree_dir.as_deref().unwrap_or(path), cx),
             None => None,
         };
 

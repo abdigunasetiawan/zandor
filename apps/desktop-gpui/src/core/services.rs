@@ -192,6 +192,7 @@ pub fn init(cx: &mut App) {
     super::automation::AutomationStore::init(data.join("automation.json"), cx);
     super::automation::start_scheduler(cx);
     let chat = super::chat_store::ChatStore::init(cx);
+    super::orchestrator::OrchestratorStore::init(data.join("orchestrator"), cx);
     let manager = Arc::new(EngineManager::default());
     let initial = to_state(&manager.snapshot());
     let status = cx.new(|_| EngineStatus { state: initial, manager: manager.clone() });

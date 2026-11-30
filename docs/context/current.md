@@ -8,6 +8,32 @@ Pengembangan aktif pindah ke **`apps/desktop-gpui`** (branch `zandor/rewrite-gpu
 `packages/*` dibekukan sebagai referensi paritas 1:1. Panduan: [`features/gpui.md`](../features/gpui.md). Bagian
 "Terbaru/Sebelumnya" di bawah mendeskripsikan perilaku versi React yang menjadi acuan port.
 
+- **Mode Orkestrator multi-agent (30-11-2026, ADR-086, branch `zandor/ui-redesign`, belum di-commit):**
+  - Mode per project (`single`/`orchestrator`) + roster peran (Planner/Coder/Reviewer/Tester, bisa diubah) di dialog
+    "Orkestrator…" (menu ⋯ project). Sesi baru di project orkestrator = sesi utama; "Sesi biasa baru" tetap ada.
+  - Alat `agent_roster|delegate|status|send|cancel|merge` dibuat sekali di Rust (`core/orchestrator.rs`, aksi kontrol di
+    `shell/agent_control.rs`), diiklankan oleh plugin OpenCode (`packages/plugin/src/orchestrator.ts`) dan MCP ACP
+    (`core/acp/mcp.rs`), jadi agent OpenCode dan ACP saling mendelegasikan. Hub-and-spoke, asinkron, kedalaman 1.
+  - Hasil anak dikirim otomatis ke induk (`<agent-result>`, ditahan bila induk sibuk; memakai model yang sedang dipakai
+    induk lewat `ChatStore::resume_model`). Model & mode izin per sesi di `ChatStore`. Worktree git opsional + merge.
+  - UI: sesi anak bersarang di Sidebar, dok "Agent anak" di atas composer, kartu hasil, izin/pertanyaan anak di sesi
+    induk berlabel peran, banner di sesi anak (`shell/{orchestrator_dialog,orch_dock}.rs`).
+  - Tes: `cargo test --offline` penuh 399 lulus; `bun test` plugin 79 lulus. Uji UI langsung di Zandor Dev (dev.59–62)
+    lulus: dialog mode/roster, delegasi OpenCode (DeepSeek) → ACP (Claude Haiku) dengan hasil + induk dibangunkan,
+    banner/override model sesi anak, bersarang tetap setelah restart, izin anak diteruskan berlabel peran, worktree +
+    Gabungkan + Hapus worktree, pemotongan hasil panjang, Hentikan → `cancelled` tanpa toast "Sesi gagal".
+  - Bug yang diperbaiki dari uji UI: tugas worktree ditandai selesai sebelum engine mulai (kini `prompted_at` +
+    `has_reply_since`, tugas diaktifkan lagi bila anak sibuk lagi); varian induk tidak diwariskan ke model lain; chip
+    izin sesi anak memakai mode efektif per sesi; gagal kirim prompt → Failed.
+  - Batasan: worktree bercabang dari HEAD (perubahan belum di-commit tidak ikut; `agent_delegate` mengembalikan
+    `warning`).
+  - Polesan UI (dev.62, diuji di jendela): dok Agent anak terlipat otomatis bila tak ada tugas yang perlu dilihat,
+    tugas selesai dikelompokkan di baris "n tugas selesai" (aktif + worktree belum digabung tetap tampil); kartu izin
+    ringkas (tombol sebaris judul, asal agent anak di dalam kartu, perintah/diff dibatasi tinggi); bilah info sesi anak
+    worktree menampilkan branch worktree; sesi anak worktree dimasukkan lagi ke daftar project setelah restart
+    (`EngineApi::get_session` + `OrchestratorStore::adopt_worktree_sessions`; sebelumnya tampil sebagai sesi kosong);
+    dialog Sidebar (mis. "Percayai folder") memakai `ModalGuard` sehingga webview Browser disembunyikan.
+
 - **Browser-use agent F2, F3 (logika), dan F4 (30-11-2026, branch `zandor/ui-redesign`, belum di-commit):**
   - Mesin logika di `shell/browser_agent.rs` + `assets/browser/snapshot.js` + `shell/browser.rs`: seluruh aksi F2 (`click`, `type`, `fill_form`, `select_option`, `press_key`, `hover`, `scroll`, `wait` maks 10 dtk) via CDP (`Input.dispatchMouseEvent`/`dispatchKeyEvent`/`insertText`) setelah `scrollIntoView` + hit-test, dengan cadangan DOM sintetis bila CDP gagal (ditandai di hasil).
   - Multi-tab Agent (`open`, `close_tab`, `select_tab`, maks `MAX_AGENT_TABS = 3`, berbagi profil `browser-agent`, `BrowserPanel::is_agent_tab`, proteksi tab pengguna).

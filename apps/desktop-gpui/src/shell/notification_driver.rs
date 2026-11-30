@@ -91,6 +91,13 @@ impl Attention {
             return;
         }
         let sid = ev.session_id().to_string();
+        // Agent anak orkestrator yang sengaja dihentikan (`cancel`) berakhir "Aborted": bukan kegagalan.
+        if matches!(ev, AttentionEvent::Failed { .. })
+            && crate::core::orchestrator::OrchestratorStore::try_global(cx)
+                .is_some_and(|o| o.read(cx).task_of_child(&sid).is_some_and(|t| t.status == crate::core::orchestrator::TaskStatus::Cancelled))
+        {
+            return;
+        }
         let watching = viewing == Some(sid.as_str()) && self.focused;
         if b("notifyOnlyAway") && watching {
             return;

@@ -21,6 +21,15 @@ struct QState {
     step: usize,
 }
 
+/// Permintaan izin/pertanyaan sesi anak yang ditampilkan di sesi induk.
+struct ChildPending {
+    sid: String,
+    role: String,
+    title: String,
+    question: Option<QuestionRequest>,
+    permission: Option<PermissionRequest>,
+}
+
 #[derive(Default)]
 pub(super) struct DockState {
     q: HashMap<String, QState>,
@@ -69,24 +78,66 @@ fn dock_card(t: &Theme) -> gpui::Div {
 impl ChatPanel {
     pub(super) fn render_dock(&mut self, st: &ChatState, sid: &str, queue: Option<AnyElement>, cx: &mut Context<Self>) -> Option<AnyElement> {
         let pending = st.permissions.len() + st.questions.len();
-        if pending == 0 && st.todos.is_empty() && queue.is_none() {
+        // Izin/pertanyaan milik sesi anak (orkestrator) ikut tampil di sesi induk, dijawab memakai id sesi anak.
+        let child = if pending == 0 { self.child_pending(sid, cx) } else { None };
+        if pending == 0 && child.is_none() && st.todos.is_empty() && queue.is_none() {
             return None;
         }
         let t = cx.global::<Theme>().clone();
         let i = cx.global::<I18n>().clone();
         let mut dock = div().id("prompt-dock").flex().flex_col().gap(t.space(2)).max_h(t.rem(28.)).overflow_y_scroll().pb(t.space(1));
-        let live: Vec<String> = st.questions.iter().map(|q| q.id.clone()).collect();
+        let mut live: Vec<String> = st.questions.iter().map(|q| q.id.clone()).collect();
+        if let Some(ChildPending { question: Some(q), .. }) = &child {
+            live.push(q.id.clone());
+        }
         self.dock.q.retain(|k, _| live.contains(k));
         // Satu permintaan saja yang tampil (tidak ditumpuk); berikutnya muncul setelah yang ini dijawab.
         if let Some(q) = st.questions.first() {
             dock = dock.child(self.question_card(&t, &i, q, sid, cx));
         } else if let Some(p) = st.permissions.first() {
-            dock = dock.child(self.permission_card(&t, &i, p, sid, pending > 0, cx));
+            dock = dock.child(self.permission_card(&t, &i, p, sid, pending > 0, None, cx));
+        } else if let Some(ch) = child {
+            let who = i.tp("orch.childAsks", &[("role", &ch.role), ("title", &ch.title)]);
+            match (&ch.question, &ch.permission) {
+                (Some(q), _) => {
+                    let label = div()
+                        .flex()
+                        .items_center()
+                        .gap(t.space(1))
+                        .px(t.space(1))
+                        .small(&t)
+                        .text_color(t.colors.fg_muted)
+                        .child(icon("bot").size(IconSize::Sm).color(t.colors.fg_muted))
+                        .child(div().min_w_0().truncate().child(who));
+                    let card = self.question_card(&t, &i, q, &ch.sid, cx);
+                    dock = dock.child(div().flex().flex_col().gap(t.space(1)).child(label).child(card));
+                }
+                (None, Some(p)) => dock = dock.child(self.permission_card(&t, &i, p, &ch.sid, true, Some(who), cx)),
+                _ => {}
+            }
         }
         if !st.todos.is_empty() {
             dock = dock.child(self.todo_list(&t, &i, &st.todos, cx));
         }
         Some(dock.children(queue).into_any_element())
+    }
+
+    /// Permintaan pertama (pertanyaan didahulukan) dari sesi anak aktif milik sesi induk `sid`.
+    fn child_pending(&self, sid: &str, cx: &Context<Self>) -> Option<ChildPending> {
+        let tasks = crate::core::orchestrator::OrchestratorStore::try_global(cx)?.read(cx).tasks_of_parent(sid);
+        let chat = self.chat.read(cx);
+        tasks.iter().filter(|tk| tk.status.is_active() && tk.child_session_id != sid).find_map(|tk| {
+            let st = chat.sessions.get(&tk.child_session_id)?;
+            let question = st.questions.first().cloned();
+            let permission = st.permissions.first().cloned();
+            (question.is_some() || permission.is_some()).then(|| ChildPending {
+                sid: tk.child_session_id.clone(),
+                role: tk.display_role().to_string(),
+                title: tk.title.clone(),
+                question,
+                permission,
+            })
+        })
     }
 
     fn question_card(&mut self, t: &Theme, i: &I18n, req: &QuestionRequest, sid: &str, cx: &mut Context<Self>) -> AnyElement {
@@ -283,7 +334,9 @@ impl ChatPanel {
         card.child(actions).into_any_element()
     }
 
-    fn permission_card(&mut self, t: &Theme, i: &I18n, p: &PermissionRequest, sid: &str, pending: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// Kartu izin ringkas: judul (+ asal agent anak `who`) dan tombol dalam satu baris; isi perintah/diff dibatasi tinggi.
+    #[allow(clippy::too_many_arguments)]
+    fn permission_card(&mut self, t: &Theme, i: &I18n, p: &PermissionRequest, sid: &str, pending: bool, who: Option<String>, cx: &mut Context<Self>) -> AnyElement {
         let mode = self.chat.read(cx).permission_mode.clone();
         let risk = if mode == "auto-safe" { crate::core::composer::permission_risk(p) } else { None };
         let mk = |r: PermissionReply, label: &str, v: ButtonVariant, cx: &mut Context<Self>| {
@@ -297,11 +350,31 @@ impl ChatPanel {
                 }))
         };
         let title = i.tp("chat.permission.title", &[("permission", &p.permission)]);
+        let mut actions = div().flex().flex_none().flex_wrap().gap(t.space(2)).child(mk(PermissionReply::Once, "chat.permission.once", ButtonVariant::Solid, cx));
+        if !p.always.is_empty() {
+            actions = actions.child(mk(PermissionReply::Always, "chat.permission.always", ButtonVariant::Outline, cx));
+        }
+        actions = actions.child(mk(PermissionReply::Reject, "chat.permission.reject", ButtonVariant::Danger, cx));
+        let mut heading = div().flex().flex_col().flex_1().min_w_0().child(div().typo(t, crate::theme::LABEL).child(title));
+        if let Some(w) = who {
+            heading = heading.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(t.space(1))
+                    .min_w_0()
+                    .small(t)
+                    .text_color(t.colors.fg_muted)
+                    .child(icon("bot").size(IconSize::Sm).color(t.colors.fg_muted))
+                    .child(div().min_w_0().truncate().child(w)),
+            );
+        }
         let mut card = dock_card(t)
             .gap(t.space(2))
-            .px(t.space(4))
+            .py(t.space(2))
+            .px(t.space(3))
             .when(pending, |d| d.border_color(t.colors.border))
-            .child(div().typo(t, crate::theme::LABEL).child(title));
+            .child(div().flex().flex_wrap().items_center().justify_between().gap(t.space(2)).child(heading).child(actions));
         if let Some(r) = risk {
             card = card.child(div().small(t).text_color(t.colors.fg_muted).child(i.t(&format!("chat.risk.{r}"))));
         }
@@ -309,7 +382,7 @@ impl ChatPanel {
             card = card.child(
                 div()
                     .id(SharedString::from(format!("pp-{}", p.id)))
-                    .max_h(t.rem(16.))
+                    .max_h(t.rem(7.))
                     .overflow_y_scroll()
                     .px(t.space(3))
                     .py(t.space(2))
@@ -320,14 +393,15 @@ impl ChatPanel {
             );
         }
         if let Some(d) = p.metadata.get("diff").and_then(|v| v.as_str()) {
-            card = card.child(super::chat_parts::diff_block(t, i, format!("pd-{}", p.id), &crate::core::tool_view::parse_diff(d)));
+            card = card.child(
+                div()
+                    .id(SharedString::from(format!("pdw-{}", p.id)))
+                    .max_h(t.rem(12.))
+                    .overflow_y_scroll()
+                    .child(super::chat_parts::diff_block(t, i, format!("pd-{}", p.id), &crate::core::tool_view::parse_diff(d))),
+            );
         }
-        let mut actions = div().flex().flex_wrap().gap(t.space(2)).child(mk(PermissionReply::Once, "chat.permission.once", ButtonVariant::Solid, cx));
-        if !p.always.is_empty() {
-            actions = actions.child(mk(PermissionReply::Always, "chat.permission.always", ButtonVariant::Outline, cx));
-        }
-        actions = actions.child(mk(PermissionReply::Reject, "chat.permission.reject", ButtonVariant::Danger, cx));
-        card.child(actions).into_any_element()
+        card.into_any_element()
     }
 
     fn todo_list(&mut self, t: &Theme, i: &I18n, todos: &[Todo], cx: &mut Context<Self>) -> AnyElement {

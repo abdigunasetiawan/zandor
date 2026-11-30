@@ -44,3 +44,4 @@ pub mod mem_import;
 pub mod suggestions;
 pub mod project_intent;
 pub mod next_steps;
+pub mod orchestrator;
