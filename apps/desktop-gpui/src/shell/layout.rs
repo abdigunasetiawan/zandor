@@ -89,6 +89,7 @@ pub enum ToolId {
     Git,
     Changes,
     Files,
+    Explorer,
     Browser,
     Info,
     Session,
@@ -109,8 +110,8 @@ pub fn open_in_zandor_browser(url: String, cx: &mut gpui::App) {
     cx.set_global(OpenToolRequest(Some(ToolId::Browser)));
 }
 
-pub const TOOL_IDS: [ToolId; 10] = [
-    ToolId::Terminal, ToolId::Jobs, ToolId::Git, ToolId::Changes, ToolId::Files,
+pub const TOOL_IDS: [ToolId; 11] = [
+    ToolId::Terminal, ToolId::Jobs, ToolId::Git, ToolId::Changes, ToolId::Files, ToolId::Explorer,
     ToolId::Browser, ToolId::Info, ToolId::Session, ToolId::Trajectory, ToolId::Log,
 ];
 impl ToolId {
@@ -121,6 +122,7 @@ impl ToolId {
             ToolId::Git => "git",
             ToolId::Changes => "changes",
             ToolId::Files => "files",
+            ToolId::Explorer => "explorer",
             ToolId::Browser => "browser",
             ToolId::Info => "info",
             ToolId::Session => "session",
@@ -135,6 +137,7 @@ impl ToolId {
             ToolId::Git => "git",
             ToolId::Changes => "diff",
             ToolId::Files => "files",
+            ToolId::Explorer => "folder",
             ToolId::Browser => "globe",
             ToolId::Info => "layout",
             ToolId::Session => "activity",
@@ -578,7 +581,7 @@ impl Render for ShellLayout {
             let btn_radius = t.inner_radius(rem::RADIUS_LG, rem::SPACE[1]);
             let rc = cx.try_global::<RailCounts>().copied().unwrap_or_default();
             for (n, tool) in TOOL_IDS.iter().enumerate() {
-                if n == 6 {
+                if *tool == ToolId::Info {
                     rail = rail.child(div().w(t.rem(1.25)).h(gpui::px(1.)).my(t.space(1)).bg(t.colors.border_soft));
                 }
                 let tool = *tool;

@@ -7,7 +7,7 @@
 #
 # Aplikasi dijalankan dari salinan di target\run\, bukan dari target\debug\, karena Windows mengunci exe
 # yang sedang berjalan sehingga cargo tidak bisa menimpanya. Dengan salinan, build tidak perlu menutup aplikasi.
-param([int]$DebounceMs = 600, [switch]$Auto)
+param([int]$DebounceMs = 1500, [switch]$Auto)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -44,24 +44,63 @@ function Stop-App {
   Write-Stamp 'Zandor Dev lama sudah mati.' DarkGray
 }
 
+function Test-CargoLinkerConfigured {
+  # Pastikan tidak menyetel env linker sepihak bila sudah dikonfigurasi di .cargo/config.toml
+  # (global maupun proyek), agar hash fingerprint identik dengan `cargo test` / `cargo check`.
+  if ($env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER) { return $true }
+  foreach ($cfg in @(
+    (Join-Path $app '.cargo\config.toml'),
+    (Join-Path $root '.cargo\config.toml'),
+    (Join-Path $env:USERPROFILE '.cargo\config.toml')
+  )) {
+    if ((Test-Path $cfg) -and (Select-String -Path $cfg -Pattern '^\s*linker\s*=' -Quiet)) {
+      return $true
+    }
+  }
+  return $false
+}
+
 function Invoke-Build {
   Write-Stamp 'Membangun (incremental + lld)...' Cyan
   Push-Location $app
   $env:CARGO_INCREMENTAL = '1'
-  $sysroot = (rustc --print sysroot 2>$null | Out-String).Trim()
-  if ($sysroot) {
-    $lld = Join-Path $sysroot 'lib\rustlib\x86_64-pc-windows-msvc\bin\rust-lld.exe'
-    if (Test-Path $lld) { $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = $lld }
-  }
-  try {
-    cargo build --offline
-    if ($LASTEXITCODE -ne 0) {
-      Write-Stamp 'Build inkremental gagal; membersihkan cache crate utama lalu mencoba ulang...' Yellow
-      cargo clean -p zandor-gpui
-      cargo build --offline
+  if (-not (Test-CargoLinkerConfigured)) {
+    $sysroot = (rustc --print sysroot 2>$null | Out-String).Trim()
+    if ($sysroot) {
+      $lld = Join-Path $sysroot 'lib\rustlib\x86_64-pc-windows-msvc\bin\rust-lld.exe'
+      if (Test-Path $lld) {
+        $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = $lld
+        Write-Stamp 'Tips: pasang linker rust-lld di %USERPROFILE%\.cargo\config.toml agar cargo test tidak rebuild ulang dependensi.' DarkYellow
+      }
     }
-  } finally { Pop-Location }
-  if ($LASTEXITCODE -ne 0) {
+  }
+  $exit = 1
+  $prevEap = $ErrorActionPreference
+  try {
+    $ErrorActionPreference = 'Continue'
+    $lines = [System.Collections.Generic.List[string]]::new()
+    & cargo build --offline 2>&1 | ForEach-Object {
+      $line = if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.Exception.Message } else { $_.ToString() }
+      Write-Host $line
+      $lines.Add($line)
+    }
+    $exit = $LASTEXITCODE
+    if ($exit -ne 0) {
+      $joined = $lines -join "`n"
+      # Hanya bersihkan cache crate utama bila ada indikasi korupsi incremental / ICE,
+      # JANGAN lakukan untuk error kompilasi biasa (mis. error[E0...]) agar tidak membuang waktu & menahan lock 2x.
+      if ($joined -match 'internal compiler error|incremental compilation|corrupt|failed to load') {
+        Write-Stamp 'Cache inkremental bermasalah; membersihkan cache crate utama lalu mencoba ulang...' Yellow
+        & cargo clean -p zandor-gpui
+        & cargo build --offline
+        $exit = $LASTEXITCODE
+      }
+    }
+  } finally {
+    $ErrorActionPreference = $prevEap
+    Pop-Location
+  }
+  if ($exit -ne 0) {
     Write-Host 'Build gagal. Perbaiki lalu simpan lagi.' -ForegroundColor Red
     return $false
   }

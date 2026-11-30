@@ -29,8 +29,6 @@ pub struct AccountList {
     label: Entity<TextInput>,
     key: Entity<TextInput>,
     confirm: Option<(String, String)>,
-    /// false = tanpa tombol Tambah akun (OpenWork menambah akun lewat login).
-    pub with_add: bool,
 }
 
 impl AccountList {
@@ -44,7 +42,7 @@ impl AccountList {
             k
         });
         cx.subscribe(&key, |_, _, _: &crate::ui::InputChanged, cx| cx.notify()).detach();
-        let mut me = Self { provider_id, name, accounts: vec![], renaming: None, draft, adding: false, label, key, confirm: None, with_add: true };
+        let mut me = Self { provider_id, name, accounts: vec![], renaming: None, draft, adding: false, label, key, confirm: None };
         me.reload();
         me
     }
@@ -88,7 +86,7 @@ impl Render for AccountList {
                 .gap(t.space(2))
                 .child(div().font_weight(FontWeight::MEDIUM).child(i.t("acc.title")))
                 .child(div().small(&t).text_color(t.colors.fg_muted).flex_1().child(i.tp("acc.count", &[("count", &self.accounts.len().to_string())])))
-                .when(!self.adding && self.with_add, |d| {
+                .when(!self.adding, |d| {
                     d.child(button("acc-add").size(ControlSize::Sm).child(icon("plus").size(IconSize::Sm)).label(i.t("acc.add")).on_click(cx.listener(|s, _, _, cx| {
                         s.adding = true;
                         cx.notify();
@@ -109,7 +107,7 @@ impl Render for AccountList {
                             s.renaming = None;
                         }
                     })))
-                    .child(button(SharedString::from(format!("acc-rc-{aid}"))).size(ControlSize::Sm).label(i.t("ow.cancel")).on_click(cx.listener(|s, _, _, cx| {
+                    .child(button(SharedString::from(format!("acc-rc-{aid}"))).size(ControlSize::Sm).label(i.t("ui.cancel")).on_click(cx.listener(|s, _, _, cx| {
                         s.renaming = None;
                         cx.notify();
                     })));
@@ -163,7 +161,7 @@ impl Render for AccountList {
                             s.key.update(cx, |k, cx| k.set_text("", cx));
                         }
                     })))
-                    .child(button("acc-add-cancel").label(i.t("ow.cancel")).on_click(cx.listener(|s, _, _, cx| {
+                    .child(button("acc-add-cancel").label(i.t("ui.cancel")).on_click(cx.listener(|s, _, _, cx| {
                         s.adding = false;
                         cx.notify();
                     }))),

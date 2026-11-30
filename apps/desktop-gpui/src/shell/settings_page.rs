@@ -64,7 +64,6 @@ impl SettingsPage {
         let ph = cx.global::<I18n>().t("settings.search");
         let search = cx.new(|cx| {
             let mut ti = TextInput::new(cx, ph);
-            ti.size = ControlSize::Sm;
             ti.bare = true;
             ti
         });
@@ -222,7 +221,7 @@ impl Render for SettingsPage {
                     )
                     .child(div().typo(&t, H4).child(i.t("settings.title"))),
             )
-            .child(div().mx(t.space(3)).child(search_box(self.search.clone()).compact(true).bg(t.colors.bg)))
+            .child(div().mx(t.space(3)).child(search_box(self.search.clone()).bg(t.colors.bg)))
             .child(div().id("set-nav").flex_1().overflow_y_scroll().child(nav));
 
         // ---- isi ----

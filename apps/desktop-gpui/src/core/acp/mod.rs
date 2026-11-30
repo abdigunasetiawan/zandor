@@ -4,7 +4,10 @@
 pub mod agents;
 pub mod convert;
 pub mod host;
+pub mod jobs_rt;
+pub mod mcp;
 pub mod rpc;
+pub mod zandor;
 
 pub use agents::is_acp_provider;
 pub use host::host;

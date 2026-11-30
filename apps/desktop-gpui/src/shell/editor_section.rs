@@ -154,8 +154,8 @@ impl Render for EditorSection {
                     .p(t.space(3))
                     .rounded(t.rem(rem::RADIUS_LG))
                     .border_1()
-                    .border_color(if id == cur { t.colors.focus } else { t.colors.border_soft })
-                    .bg(t.colors.raised)
+                    .border_color(t.colors.border_soft)
+                    .bg(if id == cur { t.colors.active } else { t.colors.raised })
                     .child(div().flex_1().min_w_0().child(div().truncate().child(name)).child(div().small(&t).text_color(t.colors.fg_subtle).child(src)))
                     .child(
                         button(SharedString::from(format!("ed-rm-{id}")))

@@ -970,7 +970,10 @@ impl Render for Sidebar {
                     inner = inner.child(row.mt(t.space(if first_project { 0 } else { 1 })));
                     first_project = false;
                     if open {
-                        inner = inner.child(div().flex().flex_col().gap(t.space(1)).children(sessions_list(&ctx, &p.id, sessions.get(&p.id), engine_ready)));
+                        let items = sessions_list(&ctx, &p.id, sessions.get(&p.id), engine_ready);
+                        if !items.is_empty() {
+                            inner = inner.child(div().flex().flex_col().mt(t.space(1)).gap(t.space(1)).children(items));
+                        }
                     }
                 }
                 inner = inner.child(section_head(

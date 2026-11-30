@@ -42,22 +42,19 @@ sungguhan belum diuji (tak ada Ollama/LM Studio di mesin pengembang), macOS/Linu
 ## Tambah koneksi (ADR-055)
 
 Tambah/ubah koneksi adalah **tampilan inline** (bukan popup) di Pengaturan › Provider dan model dan di halaman Provider:
-tab Endpoint kustom, Lokal, Katalog provider, dan Masuk (OAuth lewat engine; plus kartu OpenWork, lihat di bawah).
+tab Endpoint kustom, Lokal, Katalog provider, dan Masuk (OAuth lewat engine).
 
-## Akun ganda dan OpenWork (ADR-056)
+## Akun ganda (ADR-056, diperbarui 29-11-2026)
 
-- Satu provider bisa punya beberapa akun/kunci (tab Katalog untuk provider berkunci; kartu OpenWork). Daftar akun:
+- Satu provider bisa punya beberapa akun/kunci (tab Katalog untuk provider berkunci). Daftar akun:
   **Aktif** / **Gunakan** / ganti nama / hapus (konfirmasi) / **Tambah akun**. Kunci per akun di keychain
   (`provider:<id>#<akun>`); kunci akun aktif disalin ke `provider:<id>` yang dipakai engine; beralih akun memulai ulang
   engine. `providers.json` hanya menyimpan id+label akun (tanpa kunci).
-- **OpenWork** = kartu di tab Sign-in (device-code inline, bukan popup). Tiap login menambah satu akun pada provider
-  `openwork` (endpoint kustom, kunci gateway `ow_…`, model dari gateway). Rust: `openwork.rs`, perintah `openwork_*`.
-  Hanya di aplikasi desktop (build web menjelaskannya).
+- **OpenWork (dihapus di GPUI, 29-11-2026):** fitur dan tampilan "Masuk dengan OpenWork" (kartu OpenWork Cloud, device
+  flow, `mod openwork`, dan string `ow.*`) telah dihapus dari `apps/desktop-gpui`. Provider `openwork` lama (jika sudah
+  tersimpan sebelumnya) tetap tampil sebagai endpoint kustom biasa dan bisa dikelola/dihapus di daftar provider.
 - **Batasan**: OAuth lewat engine tetap satu login per provider (engine menyimpan satu kredensial); untuk banyak akun
-  pakai kunci API atau OpenWork. Hanya satu akun aktif sekaligus (tanpa failover otomatis).
-- Tes: cargo `multiple_accounts_keep_keys_apart…` + tes `openwork`; vitest `accounts.test.ts`, `openwork.test.ts`,
-  `OpenWorkSignIn.test.tsx`; e2e "akun ganda pada provider katalog" dan "tab Sign-in menampilkan OpenWork".
-  Belum diuji ke OpenWork sungguhan (butuh akun) — hanya kode perangkat via tes `--ignored`.
+  pakai kunci API. Hanya satu akun aktif sekaligus (tanpa failover otomatis).
 
 ## Pengaturan › Provider dan model (ADR-054)
 
@@ -105,8 +102,25 @@ Pilih semua / Batalkan semua tersedia di daftar hasil fetch (mengikuti filter pe
   - `acp/sessions/<id>.json`: transkrip giliran ACP.
   - `acp/tools/`: adaptor npm.
   - `acp/scratch/`: sesi uji.
+- **Alat dan konteks Zandor (ADR-085):** tiap sesi ACP mendapat server MCP `zandor` (exe Zandor dengan `--zandor-mcp`)
+  berisi tool yang sama dengan plugin OpenCode: `zandor_app` (panel, Browser, Dokumen, terminal, pengaturan),
+  `zandor_browser`, `zandor_image`, `zandor_question` (kartu pertanyaan), `zandor_suggest_project`, `job_*` (panel Jobs),
+  `memory_*`, `skill_list`/`skill_load`/`skill_propose`. Izin: `job_*` dinilai seperti perintah shell, tool Zandor lain
+  disetujui otomatis (seperti tool plugin OpenCode). Edit agent tampil di panel Changes/Ikhtisar dan bisa di-Rewind;
+  composer menampilkan perintah garis miring milik agent. Blok `<zandor-system>` (aturan berkas, alat, memori, sematan, skill, lingkup Chat) dikirim di awal
+  giliran bila isinya berubah. Path berkas tool dinormalkan ke absolut sehingga bisa dibuka di panel Dokumen.
+- **Revert/unrevert (`/undo`, `/redo`, Rewind):** pesan ACP yang di-revert disimpan di `acp/sessions/<id>.json`
+  (`reverted`) beserta isi berkas sebelum dipulihkan; unrevert menulis berkas itu kembali, memunculkan pesan lagi, dan
+  memakai lagi sesi agent lama. Prompt berikutnya mengesahkan revert (simpanan dibuang), seperti OpenCode. `/undo` pada
+  giliran agent ACP memulihkan berkas lewat patch transkrip (engine tidak punya snapshot edit agent).
+- **Compact:** agent yang mengiklankan `/compact` (Claude Code, Codex, Antigravity) meringkas sendiri. Agent lain
+  diringkas Zandor: ringkasan ditulis model di sesi sekali pakai, disimpan sebagai pesan, lalu sesi agent diganti dan
+  giliran berikutnya hanya membawa ringkasan + pesan sesudahnya.
+- **Ganti model/engine di tengah sesi:** riwayat ikut otomatis. Sesama engine OpenCode memakai riwayat asli; ke/dari
+  agent ACP atau antar agent dioper sebagai teks yang ukurannya mengikuti jendela model tujuan (mulai dari ringkasan
+  terakhir, tujuan awal + pertukaran terakhir didahulukan). Bila riwayat lebih besar dari anggaran model tujuan dan
+  auto compact aktif, sesi diringkas dulu dengan model lama (toast `context.handoffCompact`).
 - **Batasan:**
-  - Unrevert tidak berlaku untuk pesan ACP.
   - Fork pada sesi campuran urutannya belum sempurna.
   - Kompaksi otomatis dilewati untuk model ACP.
   - Ping dan uji memakai kuota langganan.
@@ -115,3 +129,4 @@ Pilih semua / Batalkan semua tersedia di daftar hasil fetch (mengikuti filter pe
   - Otomatis: `cargo test --offline acp` (unit).
   - Langsung: `ZANDOR_ACP_LIVE=<claude|codex|antigravity> ZANDOR_ACP_LIVE_CMD=node ZANDOR_ACP_LIVE_ARGS=<adaptor>/dist/index.js cargo test --offline live_acp -- --ignored --nocapture`.
     Untuk Antigravity, isi `ZANDOR_ACP_LIVE_CMD` dengan jalur `agy.exe` dan `ZANDOR_ACP_LIVE_ARGS=acp`.
+    Tambah `ZANDOR_MCP_EXE=<salinan target/debug/zandor-gpui.exe>` untuk menguji alat Zandor (agent memanggil `job_start`).

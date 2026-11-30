@@ -311,13 +311,15 @@ pub(super) fn tool_card(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, p: &Mes
             })
             .ok();
         })
-        .child(icon(if open { "chevron_down" } else { "chevron_right" }).size(IconSize::Sm))
         .child(div().flex_none().text_color(t.colors.fg_muted).child(icon(tv::kind_icon(v.kind)).size(IconSize::Sm)))
         .child(div().flex_none().font_family(t.font_code.clone()).text_color(t.colors.fg_muted).child(if web { i.t("chat.webSearch") } else { tool.to_string() }))
         .child(div().flex_1().min_w_0().small(t).text_color(t.colors.fg).overflow_hidden().child(target))
         .child(meta.small(t))
-        .child(status_el(t, i, &p.id, st.status));
+        .child(status_el(t, i, &p.id, st.status))
+        .child(div().flex_none().text_color(t.colors.fg_muted).child(icon(if open { "chevron_down" } else { "chevron_right" }).size(IconSize::Sm)));
     let mut row = div().flex().items_center().gap(t.space(1)).min_w_0().child(head);
+    // Path dari agent ACP bisa relatif/berbentuk `/C:/...` (transkrip lama): normalkan sebelum dibuka.
+    let file = if file.is_empty() { file } else { crate::core::acp::convert::absolute_path(&file, "") };
     if !file.is_empty() {
         let name = file.rsplit(['\\', '/']).next().unwrap_or(&file).to_string();
         let f = file.clone();
@@ -434,10 +436,10 @@ fn resume_step(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, note: &str, turn
                 .cursor_pointer()
                 .hover(|s| s.text_color(t.colors.fg))
                 .on_click(toggle_key(me, key))
-                .child(icon(if open { "chevron_down" } else { "chevron_right" }).size(IconSize::Sm))
                 .child(icon("refresh").size(IconSize::Sm))
                 .child(div().flex_none().text_color(t.colors.fg).child(i.t("chat.resume.step")))
-                .child(div().min_w_0().truncate().small(t).text_color(t.colors.fg_subtle).child(i.t("chat.resume.stepHint"))),
+                .child(div().min_w_0().truncate().small(t).text_color(t.colors.fg_subtle).child(i.t("chat.resume.stepHint")))
+                .child(div().flex_none().child(icon(if open { "chevron_down" } else { "chevron_right" }).size(IconSize::Sm))),
         )
         .when(open, |d| d.child(div().p(t.space(2)).rounded(t.rem(rem::RADIUS_MD)).bg(t.colors.surface).font_family(t.font_code.clone()).code(t).child(body)))
         .into_any_element()
@@ -472,7 +474,7 @@ fn interrupted_notice(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, ctx: &Tur
 
 /// ProcessBlock.
 #[allow(clippy::too_many_arguments)]
-fn process_block(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, process: &[&MessagePart], working_now: bool, info: &MessageInfo, turn_id: &str, expanded: &HashSet<String>, ctx: &TurnCtx) -> AnyElement {
+fn process_block(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, process: &[&MessagePart], working_now: bool, info: &MessageInfo, turn_id: &str, expanded: &HashSet<String>, dir: &str, ctx: &TurnCtx) -> AnyElement {
     let key = format!("proc:{turn_id}");
     let open = expanded.contains(&key);
     // Giliran terputus tak pernah punya `completed`: hentikan durasi di aktivitas terakhir, bukan "sekarang".
@@ -480,7 +482,7 @@ fn process_block(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, process: &[&Me
     let end = if working_now { now_ms() } else { info.completed.unwrap_or_else(|| if ctx.interrupted { stopped() } else { now_ms() }) };
     let secs = tv::elapsed_seconds(end - info.created);
     let steps = tv::count_steps(process);
-    let last = process.iter().rev().find_map(|p| tv::step_of(p));
+    let last = process.iter().rev().find_map(|p| tv::step_of_in(p, dir));
     let toggle = {
         let me = me.clone();
         let key = key.clone();
@@ -521,10 +523,16 @@ fn process_block(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, process: &[&Me
             .cursor_pointer()
             .hover(|s| s.text_color(t.colors.fg))
     };
-    let mut col = div().flex().flex_col().gap(t.space(1)).mb(t.space(2));
+    let mut col = div().flex().flex_col().gap(t.space(1)).when(!working_now, |d| d.mb(t.space(2)));
     if !working_now {
         col = col
-            .child(row(format!("wsum-{turn_id}")).on_click(toggle).child(chevron).child(div().flex_none().child(i.tp("work.done", &[("n", &steps.to_string()), ("time", &fmt_secs(i, secs))]))).children(tally(t, i, process)))
+            .child(
+                row(format!("wsum-{turn_id}"))
+                    .on_click(toggle)
+                    .child(div().flex_none().child(i.tp("work.done", &[("n", &steps.to_string()), ("time", &fmt_secs(i, secs))])))
+                    .children(tally(t, i, process))
+                    .child(div().flex_none().child(chevron)),
+            )
             .children(list);
         return col.into_any_element();
     }
@@ -534,13 +542,21 @@ fn process_block(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, process: &[&Me
     };
     col = col.child(shimmer(t, &format!("wsh-{turn_id}"), i.tp("work.for", &[("time", &fmt_secs(i, secs))])));
     if !process.is_empty() {
-        col = col.child(
-            row(format!("wstep-{turn_id}"))
-                .on_click(toggle)
-                .child(chevron)
-                .child(div().flex_none().text_color(t.colors.fg).child(label))
-                .when_some(last.as_ref().filter(|s| !s.detail.is_empty()), |d, s| d.child(div().min_w_0().truncate().small(t).text_color(t.colors.fg_subtle).child(s.detail.clone()))),
-        );
+        let mut step_row = row(format!("wstep-{turn_id}"))
+            .on_click(toggle)
+            .when_some(last.as_ref(), |d, s| d.child(div().flex_none().text_color(t.colors.fg_muted).child(icon(s.icon).size(IconSize::Sm))))
+            .child(div().flex_none().text_color(t.colors.fg).child(label));
+        if let Some(s) = &last {
+            if let Some(sp) = &s.path {
+                step_row = step_row.child(file_path(t, sp).small(t).text_color(t.colors.fg_muted));
+            } else if !s.detail.is_empty() {
+                step_row = step_row.child(div().min_w_0().truncate().small(t).text_color(t.colors.fg_subtle).child(single_line(&s.detail)));
+            }
+        }
+        if steps > 1 {
+            step_row = step_row.child(div().flex_none().small(t).text_color(t.colors.fg_subtle).child(format!("· {}", i.tp("work.steps", &[("n", &steps.to_string())]))));
+        }
+        col = col.child(step_row.child(div().flex_none().child(chevron)));
     }
     col.children(list).into_any_element()
 }
@@ -595,8 +611,8 @@ fn part_el(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, p: &MessagePart, exp
                                 })
                                 .ok();
                             })
-                            .child(icon(if open { "chevron_down" } else { "chevron_right" }).size(IconSize::Sm))
-                            .child(i.t("chat.thinking")),
+                            .child(i.t("chat.thinking"))
+                            .child(div().flex_none().text_color(t.colors.fg_muted).child(icon(if open { "chevron_down" } else { "chevron_right" }).size(IconSize::Sm))),
                     )
                     .when(open, |d| d.child(div().p(t.space(2)).border_t_1().border_color(t.colors.border).small(t).text_color(t.colors.fg_muted).child(text.clone())))
                     .into_any_element(),
@@ -638,26 +654,32 @@ pub(super) fn assistant_msg(t: &Theme, i: &I18n, cx: &App, me: &WeakEntity<ChatP
     let done = info.completed.is_some() && !streaming;
     let mut col = div().flex().flex_col().gap(t.space(2)).w_full().min_w_0();
     if !process.is_empty() || streaming || ctx.resume_note.is_some() {
-        col = col.child(process_block(t, i, me, &process, streaming, info, &turn_id, expanded, ctx));
+        col = col.child(process_block(t, i, me, &process, streaming, info, &turn_id, expanded, dir, ctx));
     }
     let mut ans = div().flex().flex_col().gap(t.space(2));
+    let mut has_answer = false;
     for p in &answer {
         if let PartKind::File { filename, mime, url } = &p.kind {
             // gambar selalu tampil sebagai pratinjau; berkas lain hanya di sesi tanpa project
             let image = mime.starts_with("image/") && crate::shell::widgets::safe_image_uri(url);
             if image || !has_project {
                 ans = ans.child(crate::shell::widgets::file_card(t, i, &p.id, filename.as_deref(), mime, url, None));
+                has_answer = true;
             }
         } else if let Some(el) = part_el(t, i, me, p, expanded, true) {
             ans = ans.child(el);
+            has_answer = true;
         }
     }
     if !has_project {
         for (n, path) in chat_turn_documents(&process, dir, info, &turn_id, done).iter().enumerate() {
             ans = ans.child(crate::shell::widgets::file_card(t, i, &format!("{turn_id}-doc{n}"), None, "", "", Some(path)));
+            has_answer = true;
         }
     }
-    col = col.child(ans);
+    if has_answer {
+        col = col.child(ans);
+    }
     if ctx.interrupted {
         col = col.child(interrupted_notice(t, i, me, ctx, &turn_id));
     }
@@ -682,7 +704,7 @@ pub(super) fn assistant_msg(t: &Theme, i: &I18n, cx: &App, me: &WeakEntity<ChatP
                 meta = meta.child(sep_pair(div().child(when)));
             }
         }
-        col = col.child(div().flex().items_center().justify_between().gap(t.space(3)).mt(t.space(2)).child(meta).children(if done { toolbar } else { None }));
+        col = col.child(div().flex().items_center().justify_between().gap(t.space(3)).when(has_answer, |d| d.mt(t.space(2))).child(meta).children(if done { toolbar } else { None }));
     }
     col.into_any_element()
 }

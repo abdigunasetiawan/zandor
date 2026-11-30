@@ -84,6 +84,29 @@ impl EventEmitter<AppEvent> for AppState {}
 struct AppStateHandle(Entity<AppState>);
 impl Global for AppStateHandle {}
 
+/// Terapkan toggle panel pada himpunan `collapsed`.
+/// Mengembalikan `None` bila toggle ditolak, atau `Some(opened)` bila berubah (`opened` = panel yang baru dibuka).
+/// Aturan panel utama (Chat, Dokumen, Alat): minimal satu wajib terbuka.
+/// - Menutup Chat saat ia satu-satunya panel utama ditolak.
+/// - Menutup Dokumen atau Alat saat ia satu-satunya panel utama tetap menutupnya dan membuka Chat sebagai bawaan.
+fn apply_panel_toggle(collapsed: &mut HashSet<PanelId>, p: PanelId) -> Option<Option<PanelId>> {
+    if collapsed.remove(&p) {
+        return Some(Some(p));
+    }
+    let open_main = [PanelId::Chat, PanelId::Docs, PanelId::Tools].iter().filter(|x| !collapsed.contains(x)).count();
+    let is_main = matches!(p, PanelId::Chat | PanelId::Docs | PanelId::Tools);
+    if is_main && open_main <= 1 {
+        if p == PanelId::Chat {
+            return None;
+        }
+        collapsed.insert(p);
+        collapsed.remove(&PanelId::Chat);
+        return Some(Some(PanelId::Chat));
+    }
+    collapsed.insert(p);
+    Some(None)
+}
+
 impl AppState {
     pub fn init(start: &str, cx: &mut App) -> Entity<AppState> {
         let recent: Vec<String> = std::fs::read_to_string(recent_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
@@ -149,17 +172,14 @@ impl AppState {
         }
         cx.notify();
     }
-    /// Chat tidak bisa dilipat bila ia satu-satunya panel utama yang terbuka (ADR-015).
+    /// Minimal satu panel utama (Chat, Dokumen, Alat) wajib terbuka (ADR-015):
+    /// menutup Chat saat sendiri ditolak; menutup Dokumen/Alat saat sendiri menutupnya dan membuka Chat sebagai bawaan.
     pub fn toggle(&mut self, p: PanelId, cx: &mut Context<Self>) {
-        if !self.collapsed.remove(&p) {
-            let open_main = [PanelId::Chat, PanelId::Docs, PanelId::Tools].iter().filter(|x| !self.collapsed.contains(x)).count();
-            let is_main = matches!(p, PanelId::Chat | PanelId::Docs | PanelId::Tools);
-            if is_main && open_main <= 1 {
-                return;
-            }
-            self.collapsed.insert(p);
-        } else {
-            self.active_panel = Some(p); // panel yang baru dibuka dianggap yang sedang dipakai
+        let Some(opened) = apply_panel_toggle(&mut self.collapsed, p) else {
+            return;
+        };
+        if let Some(panel) = opened {
+            self.active_panel = Some(panel); // panel yang baru dibuka dianggap yang sedang dipakai
         }
         cx.emit(AppEvent::PanelsChanged);
         cx.notify();
@@ -188,7 +208,8 @@ pub fn format_combo(combo: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::push_recent;
+    use super::{apply_panel_toggle, push_recent, PanelId};
+    use std::collections::HashSet;
 
     #[test]
     fn terakhir_dipakai_terbaru_di_depan_tanpa_duplikat_maks_3() {
@@ -197,5 +218,44 @@ mod tests {
             push_recent(&mut l, id, 3);
         }
         assert_eq!(l, vec!["d", "a", "c"]);
+    }
+
+    #[test]
+    fn tutup_docs_saat_sendiri_membuka_chat() {
+        let mut c = HashSet::from([PanelId::Chat, PanelId::Tools]);
+        assert_eq!(apply_panel_toggle(&mut c, PanelId::Docs), Some(Some(PanelId::Chat)));
+        assert!(c.contains(&PanelId::Docs));
+        assert!(c.contains(&PanelId::Tools));
+        assert!(!c.contains(&PanelId::Chat));
+    }
+
+    #[test]
+    fn tutup_tools_saat_sendiri_membuka_chat() {
+        let mut c = HashSet::from([PanelId::Chat, PanelId::Docs]);
+        assert_eq!(apply_panel_toggle(&mut c, PanelId::Tools), Some(Some(PanelId::Chat)));
+        assert!(c.contains(&PanelId::Tools));
+        assert!(c.contains(&PanelId::Docs));
+        assert!(!c.contains(&PanelId::Chat));
+    }
+
+    #[test]
+    fn tutup_chat_saat_sendiri_tetap_ditolak() {
+        let mut c = HashSet::from([PanelId::Docs, PanelId::Tools]);
+        assert_eq!(apply_panel_toggle(&mut c, PanelId::Chat), None);
+        assert!(!c.contains(&PanelId::Chat));
+    }
+
+    #[test]
+    fn tutup_docs_saat_tools_juga_terbuka_tidak_membuka_chat() {
+        let mut c = HashSet::from([PanelId::Chat]);
+        assert_eq!(apply_panel_toggle(&mut c, PanelId::Docs), Some(None));
+        assert!(c.contains(&PanelId::Chat));
+        assert!(c.contains(&PanelId::Docs));
+        assert!(!c.contains(&PanelId::Tools));
+        // Menutup panel utama terakhir yang tersisa (Tools) baru membuka Chat sebagai bawaan.
+        assert_eq!(apply_panel_toggle(&mut c, PanelId::Tools), Some(Some(PanelId::Chat)));
+        assert!(!c.contains(&PanelId::Chat));
+        assert!(c.contains(&PanelId::Docs));
+        assert!(c.contains(&PanelId::Tools));
     }
 }

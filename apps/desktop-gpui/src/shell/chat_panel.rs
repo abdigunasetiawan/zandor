@@ -37,6 +37,8 @@ mod model_picker;
 mod composer_info;
 #[path = "chat_tabs.rs"]
 mod chat_tabs;
+#[path = "chat_scrollbar.rs"]
+mod chat_scrollbar;
 #[path = "chat_welcome.rs"]
 mod chat_welcome;
 use chat_welcome::greeting;
@@ -105,6 +107,8 @@ pub struct ChatPanel {
     pins_open: bool,
     picker: model_picker::PickerState,
     info_open: bool,
+    info_other_quotas: bool,
+    info_session_detail: bool,
     /// Pratinjau lampiran composer: (judul, penampil; None = data tidak terbaca).
     att_preview: Option<(String, Option<Entity<super::docs_panel::DocsPanel>>)>,
     mp_search: Entity<TextInput>,
@@ -115,6 +119,7 @@ pub struct ChatPanel {
     dock: prompt_dock::DockState,
     tabs_ui: chat_tabs::TabsState,
     suggest: project_suggest::SuggestState,
+    nav: chat_scrollbar::NavState,
 }
 
 impl ChatPanel {
@@ -147,6 +152,9 @@ impl ChatPanel {
         })
         .detach();
         cx.observe(&chat, |_, _, cx| cx.notify()).detach();
+        if let Some(q) = crate::core::quota::QuotaStore::try_global(cx) {
+            cx.observe(&q, |_, _, cx| cx.notify()).detach();
+        }
         cx.observe_global::<crate::theme::Theme>(|_, cx| cx.notify()).detach();
         cx.observe_global::<crate::i18n::I18n>(|_, cx| cx.notify()).detach();
         cx.observe(&crate::core::appearance::AppearanceStore::global(cx), |_, _, cx| cx.notify()).detach();
@@ -257,6 +265,29 @@ impl ChatPanel {
             msg_list: {
                 let l = gpui::ListState::new(0, gpui::ListAlignment::Top, gpui::px(600.));
                 l.set_follow_mode(gpui::FollowMode::Tail);
+                let weak = cx.entity().downgrade();
+                let last_range = std::rc::Rc::new(std::cell::RefCell::new(0usize..0usize));
+                let last_tail = std::rc::Rc::new(std::cell::Cell::new(true));
+                l.set_scroll_handler(move |ev, _, cx| {
+                    if *last_range.borrow() == ev.visible_range && last_tail.get() == ev.is_following_tail {
+                        return;
+                    }
+                    *last_range.borrow_mut() = ev.visible_range.clone();
+                    last_tail.set(ev.is_following_tail);
+                    let range = ev.visible_range.clone();
+                    let tail = ev.is_following_tail;
+                    let weak = weak.clone();
+                    cx.defer(move |cx| {
+                        let _ = weak.update(cx, |s, cx| {
+                            s.nav.visible_range = range;
+                            s.nav.following_tail = tail;
+                            if !s.nav.scroll_animating {
+                                s.nav.active_override = None;
+                            }
+                            cx.notify();
+                        });
+                    });
+                });
                 l
             },
             msg_list_sid: None,
@@ -282,6 +313,8 @@ impl ChatPanel {
             picker: model_picker::PickerState { tab: "models".into(), sort: "status".into(), group: "provider".into(), ..Default::default() },
             mp_search,
             info_open: false,
+            info_other_quotas: false,
+            info_session_detail: false,
             att_preview: None,
             voice_devices: vec![],
             voice_device: crate::core::chat_store::read_pref(crate::voice::DEVICE_KEY).unwrap_or_default(),
@@ -290,6 +323,7 @@ impl ChatPanel {
             dock: Default::default(),
             tabs_ui: Default::default(),
             suggest: Default::default(),
+            nav: Default::default(),
         };
         me.sync(cx);
         me
@@ -683,6 +717,7 @@ struct ChatItems {
     sid: String,
     key: String,
     has_pinned: bool,
+    has_turn_nav: bool,
     has_project: bool,
     /// Folder kerja sesi (untuk kartu dokumen sesi Chat).
     dir: String,
@@ -706,7 +741,8 @@ impl ChatPanel {
         let wrap = |el: AnyElement| {
             div()
                 .w_full()
-                .px(t.space(3))
+                .pl(t.space(3))
+                .pr(if c.has_turn_nav { t.rem(2.5) } else { t.space(3) })
                 .when(ix == 0, |d| d.pt(t.space(3)))
                 .child(div().w_full().max_w(t.rem(cw)).mx_auto().when_some(t.chat.font.clone(), |d, f| d.font_family(f)).child(el))
                 .into_any_element()
@@ -725,7 +761,7 @@ impl ChatPanel {
             }
             if let Some((attempt, message)) = &c.retry {
                 inner = inner.child(div().text_color(t.colors.warning).child(i.tp("chat.retry", &[("attempt", &attempt.to_string()), ("message", message)])));
-            } else if c.busy {
+            } else if c.busy && c.active_ix.is_none() {
                 inner = inner.child(div().flex().items_center().gap(t.space(2)).text_color(t.colors.fg_muted).child(working("chat-working")).child(i.t("chat.working")));
             }
             if let Some(e) = &c.error {
@@ -741,7 +777,7 @@ impl ChatPanel {
         let el = match m.info.role {
             Role::User => {
                 let tb = self.message_toolbar(&t, i, turn, &c.sid, &c.key, false, cx);
-                user_msg(&t, m, SharedString::from(format!("m-{}", m.info.id)), tb).unwrap_or_else(|| div().into_any_element())
+                user_msg(&t, i, m, &c.dir, SharedString::from(format!("m-{}", m.info.id)), tb).unwrap_or_else(|| div().into_any_element())
             }
             Role::Assistant => {
                 let pid = m.info.provider_id.clone();
@@ -777,53 +813,87 @@ impl ChatPanel {
     }
 }
 
-fn user_msg(t: &Theme, m: &ChatMessage, id: SharedString, toolbar: AnyElement) -> Option<AnyElement> {
+fn user_msg(t: &Theme, i: &I18n, m: &ChatMessage, dir: &str, id: SharedString, toolbar: AnyElement) -> Option<AnyElement> {
     let text = message_text(m);
-    let files: Vec<String> = m
-        .parts
-        .iter()
-        .filter_map(|p| match &p.kind {
-            PartKind::File { filename, url, .. } => Some(filename.clone().unwrap_or_else(|| url.rsplit('/').next().unwrap_or("").to_string())),
-            _ => None,
-        })
-        .collect();
-    let noted: Vec<(String, Option<String>)> = m
-        .parts
-        .iter()
-        .flat_map(|p| match &p.kind {
-            PartKind::Text { text, synthetic: true } => crate::core::attachments::attachments_from_note(text),
-            _ => vec![],
-        })
-        .collect();
-    if text.is_empty() && files.is_empty() && noted.is_empty() {
+    let mut attachments: Vec<(String, Option<String>)> = Vec::new();
+    for p in &m.parts {
+        match &p.kind {
+            PartKind::File { filename, url, .. } => {
+                let path = crate::core::attachments::path_from_file_url(url).or_else(|| {
+                    (!url.is_empty() && !url.starts_with("data:") && !url.starts_with("http://") && !url.starts_with("https://"))
+                        .then(|| crate::core::acp::convert::absolute_path(url, dir))
+                });
+                let name = filename
+                    .clone()
+                    .or_else(|| path.as_deref().and_then(|x| x.rsplit(['\\', '/']).next()).map(str::to_string))
+                    .unwrap_or_else(|| url.rsplit(['\\', '/']).next().unwrap_or("").to_string());
+                attachments.push((name, path));
+            }
+            PartKind::Text { text, synthetic: true } => {
+                for (name, path) in crate::core::attachments::attachments_from_note(text) {
+                    let abs = path.map(|x| crate::core::acp::convert::absolute_path(&x, dir));
+                    attachments.push((name, abs));
+                }
+            }
+            _ => {}
+        }
+    }
+    if text.is_empty() && attachments.is_empty() {
         return None;
     }
     use chrono::TimeZone;
     let created = chrono::Local.timestamp_millis_opt(m.info.created as i64).single();
     let short = created.map(|d| d.format("%-d %b %H.%M").to_string()).unwrap_or_default();
     let full = created.map(|d| d.format("%A, %-d %B %Y %H.%M.%S %Z").to_string()).unwrap_or_default();
-    let chip = |name: String| {
-        div()
-            .flex()
-            .items_center()
-            .gap(t.space(1))
-            .max_w_full()
-            .px(t.space(2))
-            .border_1()
-            .border_color(t.colors.border)
-            .rounded_full()
-            .text_size(t.rem(t.ty(crate::theme::SMALL).size))
-            .child(icon("paperclip").size(IconSize::Sm))
-            .child(div().truncate().child(name))
-    };
-    let mut bubble = div().max_w_full().px(t.space(3)).py(t.space(2)).rounded(t.rem(rem::RADIUS_LG)).bg(t.colors.bubble);
-    if !files.is_empty() || !noted.is_empty() {
-        let mut chips = div().flex().flex_wrap().gap(t.space(1)).mb(t.space(1));
-        for f in files {
-            chips = chips.child(chip(f));
-        }
-        for (n, _) in noted {
-            chips = chips.child(chip(n));
+    let att_count = attachments.len();
+    let multi_col = att_count >= 3;
+    let mut bubble = div()
+        .max_w_full()
+        .when(multi_col, |d| d.w_full())
+        .px(t.space(3))
+        .py(t.space(2))
+        .rounded(t.rem(rem::RADIUS_LG))
+        .bg(t.colors.bubble);
+    if !attachments.is_empty() {
+        let cols = att_count.min(3) as u16;
+        let mut chips = div().grid().grid_cols(cols).w_full().min_w_0().gap(t.space(1)).when(!text.is_empty(), |d| d.mb(t.space(2)));
+        for (idx, (name, target)) in attachments.into_iter().enumerate() {
+            let tip = if target.is_some() { i.tp("doc.open", &[("name", &name)]) } else { name.clone() };
+            let chip = div()
+                .id(SharedString::from(format!("{id}-att-{idx}")))
+                .flex()
+                .items_center()
+                .gap(t.space(1))
+                .w_full()
+                .min_w_0()
+                .overflow_hidden()
+                .h(t.rem(rem::CONTROL_SM))
+                .px(t.space(2))
+                .rounded_full()
+                .bg(t.colors.surface)
+                .border_1()
+                .border_color(t.colors.border_soft)
+                .text_size(t.rem(t.ty(crate::theme::SMALL).size))
+                .text_color(t.colors.fg)
+                .cursor_pointer()
+                .hover(|s| s.bg(t.colors.hover))
+                .tooltip(crate::ui::tooltip::text_tooltip(tip.into()))
+                .on_click(move |_, _, cx| match &target {
+                    Some(p) if std::path::Path::new(p).is_file() => {
+                        crate::shell::docs_panel::DocsState::global(cx).update(cx, |d, cx| d.open_file(p.clone(), cx));
+                    }
+                    Some(_) => {
+                        let title = cx.global::<I18n>().t("doc.outside");
+                        crate::ui::Toasts::show(crate::ui::ToastInput { tone: crate::ui::ToastTone::Warning, ..crate::ui::ToastInput::new(title) }, cx);
+                    }
+                    None => {
+                        let title = cx.global::<I18n>().t("file.noPath");
+                        crate::ui::Toasts::show(crate::ui::ToastInput { tone: crate::ui::ToastTone::Warning, ..crate::ui::ToastInput::new(title) }, cx);
+                    }
+                })
+                .child(crate::shell::file_icons::file_type_icon(t, &name, false, false, rem::ICON_SM))
+                .child(div().flex_1().min_w_0().truncate().child(name));
+            chips = chips.child(chip);
         }
         bubble = bubble.child(chips);
     }
@@ -839,7 +909,8 @@ fn user_msg(t: &Theme, m: &ChatMessage, id: SharedString, toolbar: AnyElement) -
             .items_end()
             .self_end()
             .max_w(gpui::relative(0.85))
-            .child(div().min_w_0().max_w_full().child(bubble))
+            .when(multi_col, |d| d.w_full())
+            .child(div().min_w_0().max_w_full().when(multi_col, |d| d.w_full()).child(bubble))
             // footer di bawah bubble: tinggi tetap (CONTROL_SM) selalu dicadangkan agar layout tidak melompat saat hover
             .child(
                 div()
@@ -1006,26 +1077,10 @@ impl Render for ChatPanel {
                     s.submit(text, cx);
                 }))
         };
-        let hide_variant = self.composer_compact;
         let model_icon_only = self.composer_w > 0. && self.composer_w < 390.;
         let hide_secondary = self.composer_w > 0. && self.composer_w < 430.;
         let hide_info = self.composer_w > 0. && self.composer_w < 360.;
         let model_max_w = if self.composer_compact { 8.0 } else { rem::SPACE[7] * 3. };
-        let variant_sel = (!hide_variant).then(|| {
-            let c = self.chat.read(cx);
-            let cur_m = c.model.clone();
-            let vars = cur_m
-                .and_then(|r| self.models.iter().find(|m| m.provider_id == r.provider_id && m.model_id == r.model_id))
-                .map(|m| m.variants.clone())
-                .unwrap_or_default();
-            (!vars.is_empty()).then(|| {
-                let mut items = vec![(SharedString::from(""), SharedString::from(i.t("chat.variant.default")))];
-                items.extend(vars.iter().map(|v| (SharedString::from(v.clone()), SharedString::from(v.clone()))));
-                let chat = self.chat.clone();
-                crate::ui::select("chat-variant", items, c.variant.clone().unwrap_or_default()).pill(true).flat_left(true)
-                    .on_change(move |v, _, cx| chat.update(cx, |c, cx| c.set_variant((!v.is_empty()).then(|| v.to_string()), cx)))
-            })
-        }).flatten();
         let can_queue = busy && !self.input.read(cx).text().trim().is_empty();
         let add_btn = can_queue.then(|| {
             icon_button("chat-queue", "arrow_up", i.t("queue.add")).variant(ButtonVariant::Solid).round(true).on_click(cx.listener(|s, _, _, cx| {
@@ -1033,7 +1088,7 @@ impl Render for ChatPanel {
                 s.submit(text, cx);
             }))
         });
-        let model_sel = self.model_picker(&t, i, variant_sel.is_some(), model_icon_only, model_max_w, window.viewport_size().height, cx);
+        let model_sel = self.model_picker(&t, i, model_icon_only, model_max_w, window.viewport_size().height, cx);
         let info_sid = cur.as_ref().map(|c| c.1.clone()).unwrap_or_default();
         let info_el = if hide_info { None } else { self.composer_info(&t, i, &info_sid, cx) };
         let cw = chat_width(&t, cx);
@@ -1256,8 +1311,7 @@ impl Render for ChatPanel {
                                 .border_1()
                                 .border_color(t.colors.border_soft)
                                 .rounded_full()
-                                .children(model_sel)
-                                .children(variant_sel.map(|v| div().border_l_1().border_color(t.colors.border_soft).child(v))),
+                                .children(model_sel),
                         )
                         .children(voice_level)
                         .child(
@@ -1341,6 +1395,15 @@ impl Render for ChatPanel {
         // Sesi Chat (tanpa project): begitu jawaban selesai, dokumen yang dihasilkan dibuka di Panel Dokumen.
         let finished = self.busy_sid.as_deref() == Some(sid.as_str()) && !busy;
         self.busy_sid = busy.then(|| sid.clone());
+        if finished {
+            if let Some(pid) = self.chat.read(cx).model.as_ref().map(|m| m.provider_id.clone()) {
+                cx.defer(move |cx| {
+                    if let Some(q) = crate::core::quota::QuotaStore::try_global(cx) {
+                        q.update(cx, |s, cx| s.refresh(&pid, cx));
+                    }
+                });
+            }
+        }
         if finished && !has_project {
             if let Some(m) = last_assistant.map(|k| &turns[k]) {
                 let parts: Vec<&MessagePart> = m.message.parts.iter().filter(|p| !matches!(p.kind, PartKind::Other { .. } | PartKind::StepFinish { .. })).collect();
@@ -1363,6 +1426,7 @@ impl Render for ChatPanel {
         let ml = self.msg_list.clone();
         if self.msg_list_sid.as_deref() != Some(sid.as_str()) {
             self.msg_list_sid = Some(sid.clone());
+            self.nav = Default::default();
             ml.reset(n);
             ml.scroll_to_end();
             self.last_count = count;
@@ -1399,11 +1463,14 @@ impl Render for ChatPanel {
             self.focused_msg = None;
             ml.scroll_to_end();
         }
+        let turn_nav = self.render_turn_navigator(&turns, off, &t, i, cx);
+        let has_turn_nav = turn_nav.is_some();
         let ictx = std::rc::Rc::new(ChatItems {
             turns,
             sid: sid.clone(),
             key: cur.as_ref().map(|c| c.0.clone()).unwrap_or_default(),
             has_pinned,
+            has_turn_nav,
             has_project,
             dir: cur.as_ref().map(|c| c.2.clone()).unwrap_or_default(),
             busy,
@@ -1414,14 +1481,21 @@ impl Render for ChatPanel {
             error: st.error.clone(),
         });
         let me_list = cx.entity();
-        let body = div().flex().flex_col().flex_1().min_h_0().child(
-            gpui::list(ml, move |ix, _w, cx| {
-                let ictx = ictx.clone();
-                me_list.update(cx, |this, cx| this.chat_item(ix, &ictx, cx))
-            })
+        let body = div()
+            .relative()
+            .flex()
+            .flex_col()
             .flex_1()
-            .min_h_0(),
-        );
+            .min_h_0()
+            .child(
+                gpui::list(ml, move |ix, _w, cx| {
+                    let ictx = ictx.clone();
+                    me_list.update(cx, |this, cx| this.chat_item(ix, &ictx, cx))
+                })
+                .flex_1()
+                .min_h_0(),
+            )
+            .children(turn_nav);
         let _ = &self.app;
 
         div()

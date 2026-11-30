@@ -179,6 +179,44 @@ pub enum Outcome {
     Image { provider: String, model: String, prompt: String, size: String, root: String, rel: String },
     /// Aksi browser-use (F1): berjalan async di browser_agent.rs; jawaban dikirim setelah selesai.
     Browser(super::browser_agent::Job),
+    /// Dijawab nanti oleh pihak lain (mis. kartu pertanyaan: jawaban pengguna dikirim lewat `EngineApi::reply_question`).
+    Deferred,
+}
+
+/// Awalan id kartu pertanyaan dari agent ACP (`zandor_question`): `zq-<id kontrol>`.
+pub const QUESTION_PREFIX: &str = "zq-";
+
+/// Kartu pertanyaan dari argumen `zandor_question` (bentuk sama dengan tool `question` OpenCode).
+pub fn question_request(req: &ControlRequest) -> Option<crate::core::types::QuestionRequest> {
+    use crate::core::types::{QuestionItem, QuestionOption, QuestionRequest};
+    let qs = req.args.get("questions")?.as_array()?;
+    let items: Vec<QuestionItem> = qs
+        .iter()
+        .take(6)
+        .filter_map(|q| {
+            let s = |k: &str| q.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
+            let question = s("question");
+            if question.is_empty() {
+                return None;
+            }
+            let options = q
+                .get("options")
+                .and_then(Value::as_array)
+                .map(|o| {
+                    o.iter()
+                        .take(12)
+                        .filter_map(|x| match x {
+                            Value::String(l) => Some(QuestionOption { label: l.clone(), description: String::new() }),
+                            _ => Some(QuestionOption { label: x.get("label")?.as_str()?.to_string(), description: x.get("description").and_then(Value::as_str).unwrap_or("").to_string() }),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let header: String = s("header").chars().take(30).collect();
+            Some(QuestionItem { question, header, options, multiple: q.get("multiple").and_then(Value::as_bool).unwrap_or(false), custom: true })
+        })
+        .collect();
+    (!items.is_empty() && !req.session_id.is_empty()).then(|| QuestionRequest { id: format!("{QUESTION_PREFIX}{}", req.id), session_id: req.session_id.clone(), questions: items, tool: None })
 }
 
 fn ok(s: impl Into<String>) -> Outcome {
@@ -190,6 +228,16 @@ fn fail(s: impl Into<String>) -> Outcome {
 
 /// Jalankan satu permintaan (port executeControl). `run` menjalankan perintah palet.
 pub fn execute(req: &ControlRequest, window: &mut Window, cx: &mut App, run: &mut dyn FnMut(&str, &mut Window, &mut App)) -> Outcome {
+    // Kartu pertanyaan tidak bergantung pada izin kontrol aplikasi: padanan tool `question` bawaan OpenCode.
+    if req.action == "question" {
+        return match question_request(req) {
+            Some(q) => {
+                crate::core::acp::host().ask_question(&req.directory, q);
+                Outcome::Deferred
+            }
+            None => fail("questions tidak valid: tiap pertanyaan wajib punya teks `question`."),
+        };
+    }
     let settings = crate::core::settings::SettingsStore::global(cx);
     if !settings.read(cx).bool("agentControl") {
         return fail("Kontrol aplikasi oleh agent dimatikan pengguna (Pengaturan → Umum → Agent boleh mengoperasikan Zandor).");

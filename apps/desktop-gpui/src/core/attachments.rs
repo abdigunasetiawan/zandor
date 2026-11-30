@@ -94,9 +94,9 @@ pub fn model_readable(mime: &str) -> bool {
     m.starts_with("image/")
         || m.starts_with("text/")
         || m == "application/pdf"
-        || m == "application/json"
-        || m == "application/xml"
         || m == DIRECTORY_MIME
+    // JSON/XML sengaja tidak: OpenCode meneruskannya apa adanya sebagai file part dan provider menolak
+    // ("file part media type application/json functionality not supported"). Dikirim sebagai catatan path.
 }
 
 fn hex(c: u8) -> Option<u8> {
@@ -124,6 +124,46 @@ pub fn path_from_file_url(url: &str) -> Option<String> {
         i += 1;
     }
     Some(String::from_utf8_lossy(&out).into_owned())
+}
+
+/// Salin lampiran (upload, DnD, tempel `data:`) ke folder kerja sesi `dir` agar tampil di struktur folder.
+/// Berkas yang sudah di dalam `dir`, folder, dan yang gagal dibaca dibiarkan. Salinan identik dipakai ulang.
+/// Lampiran `data:` yang `keep_data(f)` bernilai true tetap disalin, tetapi URL aslinya dipertahankan.
+pub fn copy_into_dir(dir: &str, files: &[FileAttachment], keep_data: impl Fn(&FileAttachment) -> bool) -> Vec<FileAttachment> {
+    files.iter().map(|f| copy_one(std::path::Path::new(dir), f, &keep_data).unwrap_or_else(|| f.clone())).collect()
+}
+
+fn copy_one(dir: &std::path::Path, f: &FileAttachment, keep_data: &dyn Fn(&FileAttachment) -> bool) -> Option<FileAttachment> {
+    use base64::Engine;
+    if f.mime == DIRECTORY_MIME || dir.as_os_str().is_empty() || !dir.is_dir() {
+        return None;
+    }
+    let ext = f.mime.split('/').nth(1).map(|e| e.split(['+', ';']).next().unwrap_or("bin")).unwrap_or("bin");
+    let raw = f.filename.clone().unwrap_or_else(|| format!("lampiran.{ext}"));
+    let name = std::path::Path::new(&raw).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or(raw.clone());
+    let name: String = name.chars().map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c }).collect();
+    let is_data = f.url.starts_with("data:");
+    let bytes = if let Some((_, data)) = f.url.strip_prefix("data:").and_then(|r| r.split_once(";base64,")) {
+        base64::engine::general_purpose::STANDARD.decode(data.trim()).ok()?
+    } else {
+        let src = std::path::PathBuf::from(path_from_file_url(&f.url)?);
+        if super::fs_ops::is_inside(&src, dir) || !src.is_file() {
+            return None;
+        }
+        std::fs::read(&src).ok()?
+    };
+    let same = dir.join(&name);
+    let path = if std::fs::read(&same).is_ok_and(|b| b == bytes) {
+        same
+    } else {
+        let p = super::fs_ops::unique_dest(dir, std::ffi::OsStr::new(&name));
+        std::fs::write(&p, &bytes).ok()?;
+        p
+    };
+    if is_data && keep_data(f) {
+        return None;
+    }
+    Some(FileAttachment { mime: f.mime.clone(), url: file_url_from_path(&path.to_string_lossy()), filename: Some(raw) })
 }
 
 /// Lampiran → part prompt. Yang tak terbaca model dikirim sebagai catatan path sintetis.
@@ -169,6 +209,12 @@ mod tests {
         let u = file_url_from_path(r"C:\a b\c.txt");
         assert_eq!(u, "file:///C:/a%20b/c.txt");
         assert_eq!(path_from_file_url(&u).as_deref(), Some("C:/a b/c.txt"));
+    }
+    #[test]
+    fn json_jadi_catatan() {
+        let p = attachment_parts(&[attachment_from_path(r"C:\x\tema.json", false)]);
+        assert_eq!(p.len(), 1);
+        assert!(p[0]["text"].as_str().unwrap().contains("- tema.json: C:/x/tema.json"));
     }
     #[test]
     fn docx_jadi_catatan() {

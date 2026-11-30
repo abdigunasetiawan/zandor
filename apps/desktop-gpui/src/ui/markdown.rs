@@ -68,11 +68,26 @@ fn link_text(id: gpui::ElementId, text: String, hl: Vec<(Range<usize>, Highlight
     gpui::InteractiveText::new(id, StyledText::new(text).with_highlights(hl))
         .on_click(ranges, move |ix, window, cx| {
             if let Some(u) = urls.get(ix) {
-                cx.set_global(LinkMenu(Some((u.clone(), window.mouse_position()))));
-                cx.refresh_windows();
+                on_link(u, window, cx);
             }
         })
         .into_any_element()
+}
+
+/// Klik tautan: berkas lokal langsung dibuka di panel Dokumen; tautan web memunculkan menu tautan.
+fn on_link(u: &str, window: &mut gpui::Window, cx: &mut gpui::App) {
+    if is_file_link(u) {
+        crate::shell::widgets::open_local_file(u, cx);
+        return;
+    }
+    cx.set_global(LinkMenu(Some((u.to_string(), window.mouse_position()))));
+    cx.refresh_windows();
+}
+
+/// Tautan ke berkas lokal yang ditulis agent (`file:///C:/...` atau `C:\...`), mis. hasil kerja Claude Code/Antigravity.
+pub fn is_file_link(href: &str) -> bool {
+    let h = href.trim();
+    h.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("file://")) || regex::Regex::new(r"^[\\/]?[A-Za-z]:[\\/]").expect("regex").is_match(h)
 }
 
 /// Tautan yang diklik di respons model: menu kecil (buka di Browser Zandor / eksternal / salin) di posisi mouse.
@@ -223,8 +238,7 @@ impl Inline {
             gpui::InteractiveText::new(id, StyledText::new(text).with_highlights(hl))
                 .on_click(ranges, move |ix, window, cx| {
                     if let Some(u) = urls.get(ix) {
-                        cx.set_global(LinkMenu(Some((u.clone(), window.mouse_position()))));
-                        cx.refresh_windows();
+                        on_link(u, window, cx);
                     }
                 })
                 .into_any_element(),
@@ -287,7 +301,7 @@ pub fn markdown(src: &str, t: &Theme, i: &crate::i18n::I18n) -> AnyElement {
                 Tag::Strikethrough => inl.strike += 1,
                 Tag::Link { dest_url, .. } => {
                     inl.link += 1;
-                    inl.href = is_web_link(&dest_url).then(|| dest_url.to_string());
+                    inl.href = (is_web_link(&dest_url) || is_file_link(&dest_url)).then(|| dest_url.to_string());
                 }
                 Tag::CodeBlock(k) => {
                     flush(&mut inl, &mut stack, None);
@@ -450,6 +464,12 @@ pub fn markdown(src: &str, t: &Theme, i: &crate::i18n::I18n) -> AnyElement {
 
 #[cfg(test)]
 mod link_tests {
+    #[test]
+    fn tautan_berkas_lokal() {
+        assert!(super::is_file_link("file:///C:/a%20b/x.md") && super::is_file_link(r"C:\x\y.md") && super::is_file_link("D:/y.md") && super::is_file_link("/C:/Users/u/a.md"));
+        assert!(!super::is_file_link("https://a.b") && !super::is_file_link("docs/a.md") && !super::is_file_link("javascript:x"));
+    }
+
     #[test]
     fn autolink_dan_web_link() {
         let v = super::split_autolinks("lihat https://a.id/x. dan httpx lalu http://b.c");

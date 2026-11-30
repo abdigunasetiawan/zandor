@@ -7,6 +7,7 @@
 //! konteks (lihat `convert::history_text`).
 use super::agents::{self, AgentDef, AgentsConfig, Missing};
 use super::convert::{self, ascending};
+use super::{mcp, zandor};
 use super::rpc::{Conn, Incoming, RpcError};
 use crate::core::attachments::FileAttachment;
 use crate::core::engine::ModelOption;
@@ -22,7 +23,14 @@ use std::time::Duration;
 pub type EventFn = Arc<dyn Fn(EngineEvent) + Send + Sync>;
 
 const PROTOCOL_VERSION: u64 = 1;
-const HISTORY_CHARS: usize = 24_000;
+/// Batas transkrip yang dikirim untuk diringkas (compact Zandor).
+const COMPACT_CHARS: usize = 120_000;
+use convert::SUMMARY_TITLE as COMPACT_TITLE;
+const COMPACT_PROMPT: &str = "Ringkas percakapan antara pengguna dan asisten koding di bawah ini agar asisten lain bisa melanjutkan \
+pekerjaannya tanpa membaca percakapan aslinya. Tulis dalam bahasa percakapan itu, ringkas tetapi lengkap: tujuan pengguna, \
+keputusan dan batasan yang disepakati, berkas yang dibuat atau diubah (path lengkap), perintah penting beserta hasilnya, \
+masalah yang belum selesai, dan langkah berikutnya. Jangan memakai alat apa pun dan jangan menambahkan pembuka atau \
+penutup; jawab hanya dengan ringkasannya.";
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -30,6 +38,8 @@ pub struct CachedModel {
     pub id: String,
     pub name: String,
     pub variants: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_variant: Option<String>,
     pub context: Option<u64>,
     pub image: bool,
 }
@@ -84,6 +94,29 @@ struct Sess {
     modes: Value,
     models: Value,
     exists: bool,
+    /// Hash blok konteks Zandor yang terakhir dikirim ke sesi ACP ini (dikirim ulang bila isinya berubah).
+    ctx_hash: Option<u64>,
+    /// Jumlah tool call (pemicu skill creator `tool-count`).
+    tool_calls: u32,
+    /// Pemicu skill creator yang belum disampaikan ke agent.
+    skill_hint: Option<&'static str>,
+    /// Bagian yang diputar balik (revert) dan masih bisa dikembalikan (unrevert) sampai prompt berikutnya.
+    reverted: Option<Reverted>,
+    /// Waktu ringkasan Zandor terakhir (`compact`): sesi ACP baru hanya diberi riwayat sejak ringkasan itu.
+    compact_at: f64,
+}
+
+/// Simpanan redo revert ACP (padanan `session.revert` OpenCode).
+#[derive(Serialize, Deserialize, Default, Clone)]
+#[serde(default, rename_all = "camelCase")]
+struct Reverted {
+    /// Pesan yang dipotong, urut waktu.
+    messages: Vec<Value>,
+    /// Sesi ACP yang masih memuat seluruh percakapan; dipakai lagi saat unrevert.
+    acp_session_id: Option<String>,
+    synced_at: f64,
+    /// Isi berkas sebelum dipulihkan (path absolut, `None` = berkas belum ada), ditulis lagi saat unrevert.
+    files: Vec<(String, Option<String>)>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -97,6 +130,8 @@ struct SessFile {
     todos: Option<Vec<Value>>,
     synced_at: f64,
     oc_synced_at: f64,
+    reverted: Option<Reverted>,
+    compact_at: f64,
 }
 
 struct Perm {
@@ -121,6 +156,10 @@ struct State {
     oneshot: HashMap<String, String>,
     loading: HashSet<String>,
     errors: HashMap<&'static str, String>,
+    /// Kartu pertanyaan `zandor_question` yang menunggu (id → permintaan).
+    questions: HashMap<String, QuestionRequest>,
+    /// Perintah garis miring per agent (`available_commands_update`), di-cache di `acp/commands.json`.
+    commands: BTreeMap<String, Vec<Value>>,
 }
 
 struct Inner {
@@ -178,11 +217,26 @@ fn config_by_category<'a>(config: &'a Value, cat: &str) -> Option<&'a Value> {
 /// Model yang ditawarkan agent di balasan `session/new`.
 pub fn extract_models(result: &Value) -> Vec<CachedModel> {
     let config = result.get("configOptions").cloned().unwrap_or(Value::Null);
-    let variants: Vec<String> = config_by_category(&config, "thought_level").map(config_values).unwrap_or_default().into_iter().map(|(v, _)| v).filter(|v| v != "default").collect();
+    let thought = config_by_category(&config, "thought_level");
+    let default_variant = thought
+        .and_then(|o| o.get("currentValue").and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "default")
+        .map(String::from);
+    let variants: Vec<String> = thought.map(config_values).unwrap_or_default().into_iter().map(|(v, _)| v).filter(|v| v != "default").collect();
     if let Some(m) = config_by_category(&config, "model") {
         let list = config_values(m);
         if !list.is_empty() {
-            return list.into_iter().map(|(id, name)| CachedModel { id, name, variants: variants.clone(), ..Default::default() }).collect();
+            return list
+                .into_iter()
+                .map(|(id, name)| CachedModel {
+                    id,
+                    name,
+                    variants: variants.clone(),
+                    default_variant: default_variant.clone(),
+                    ..Default::default()
+                })
+                .collect();
         }
     }
     result
@@ -192,7 +246,13 @@ pub fn extract_models(result: &Value) -> Vec<CachedModel> {
         .flatten()
         .filter_map(|m| {
             let id = m.get("modelId").and_then(Value::as_str)?.to_string();
-            Some(CachedModel { name: m.get("name").and_then(Value::as_str).unwrap_or(&id).to_string(), id, variants: variants.clone(), ..Default::default() })
+            Some(CachedModel {
+                name: m.get("name").and_then(Value::as_str).unwrap_or(&id).to_string(),
+                id,
+                variants: variants.clone(),
+                default_variant: default_variant.clone(),
+                ..Default::default()
+            })
         })
         .collect()
 }
@@ -230,7 +290,8 @@ impl AcpHost {
     pub fn new(root: PathBuf) -> Self {
         let config = AgentsConfig::load(&root.join("agents.json"));
         let models = std::fs::read_to_string(root.join("models.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        let st = State { config, models, permission_mode: "ask".into(), ..Default::default() };
+        let commands = std::fs::read_to_string(root.join("commands.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let st = State { config, models, commands, permission_mode: "ask".into(), ..Default::default() };
         AcpHost(Arc::new(Inner { root, st: Mutex::new(st), subs: Mutex::new(vec![]), spawn_lock: Mutex::new(()), epoch: AtomicU64::new(1), perm_seq: AtomicU64::new(1) }))
     }
 
@@ -242,6 +303,20 @@ impl AcpHost {
         let _ = std::fs::create_dir_all(&d);
         d
     }
+    /// Folder data Zandor (`<app_data>`): induk folder `acp`.
+    fn zandor_paths(&self) -> zandor::Paths {
+        zandor::Paths::new(self.0.root.parent().unwrap_or(&self.0.root))
+    }
+
+    /// Server MCP Zandor untuk sesi ini (alat yang sama dengan plugin OpenCode). Kosong bila dimatikan lewat
+    /// `ZANDOR_ACP_NO_MCP` (uji) atau exe tidak diketahui.
+    fn mcp_servers(&self, zsid: &str, dir: &str) -> Value {
+        if std::env::var_os("ZANDOR_ACP_NO_MCP").is_some() {
+            return json!([]);
+        }
+        json!(mcp::acp_server(&self.zandor_paths().data, zsid, dir).into_iter().collect::<Vec<_>>())
+    }
+
     fn sess_path(&self, zsid: &str) -> PathBuf {
         let safe: String = zsid.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect();
         self.0.root.join("sessions").join(format!("{safe}.json"))
@@ -325,6 +400,7 @@ impl AcpHost {
                     model_id: m.id.clone(),
                     name: m.name.clone(),
                     variants: m.variants.clone(),
+                    default_variant: m.default_variant.clone(),
                     context_limit: m.context,
                     output_limit: None,
                     reasoning: Some(!m.variants.is_empty()),
@@ -475,7 +551,7 @@ impl AcpHost {
         if !st.sessions.contains_key(zsid) {
             let file: Option<SessFile> = std::fs::read_to_string(self.sess_path(zsid)).ok().and_then(|t| serde_json::from_str(&t).ok());
             let s = match file {
-                Some(f) => Sess { dir: f.dir, agent: f.agent, acp_sid: f.acp_session_id, messages: f.messages, todos: f.todos, synced_at: f.synced_at, oc_synced_at: f.oc_synced_at, exists: true, ..Default::default() },
+                Some(f) => Sess { dir: f.dir, agent: f.agent, acp_sid: f.acp_session_id, messages: f.messages, todos: f.todos, synced_at: f.synced_at, oc_synced_at: f.oc_synced_at, reverted: f.reverted, compact_at: f.compact_at, exists: true, ..Default::default() },
                 None => Sess { dir: dir.unwrap_or_default().to_string(), ..Default::default() },
             };
             if let Some(a) = &s.acp_sid {
@@ -491,7 +567,7 @@ impl AcpHost {
     }
 
     fn save(&self, zsid: &str, s: &mut Sess) {
-        let f = SessFile { version: 1, dir: s.dir.clone(), agent: s.agent.clone(), acp_session_id: s.acp_sid.clone(), messages: s.messages.clone(), todos: s.todos.clone(), synced_at: s.synced_at, oc_synced_at: s.oc_synced_at };
+        let f = SessFile { version: 1, dir: s.dir.clone(), agent: s.agent.clone(), acp_session_id: s.acp_sid.clone(), messages: s.messages.clone(), todos: s.todos.clone(), synced_at: s.synced_at, oc_synced_at: s.oc_synced_at, reverted: s.reverted.clone(), compact_at: s.compact_at };
         let p = self.sess_path(zsid);
         if let Some(d) = p.parent() {
             let _ = std::fs::create_dir_all(d);
@@ -513,6 +589,85 @@ impl AcpHost {
         }
         let mut st = lock(&self.0.st);
         self.load_sess(&mut st, zsid, None).messages.iter().filter_map(to_message).collect()
+    }
+
+    /// Perubahan berkas dari tool edit/write agent ACP (OpenCode tidak melihatnya, jadi diff sesi engine kosong).
+    /// `turn` = id pesan pengguna pembuka giliran (hanya giliran itu); None = seluruh sesi. Satu entri per berkas,
+    /// path relatif terhadap `dir` bila di dalamnya (seperti diff engine).
+    pub fn file_changes(&self, zsid: &str, dir: &str, turn: Option<&str>) -> Vec<crate::core::engine::SessionFileDiff> {
+        let msgs = self.messages(zsid);
+        let (from, until) = match turn {
+            Some(t) => (t.to_string(), msgs.iter().filter(|m| m.info.role == Role::User && m.info.id.as_str() > t).map(|m| m.info.id.clone()).min()),
+            None => (String::new(), None),
+        };
+        let slice: Vec<ChatMessage> = msgs.into_iter().filter(|m| m.info.id >= from && until.as_ref().is_none_or(|u| m.info.id < *u)).collect();
+        let base = dir.replace('\\', "/").trim_end_matches('/').to_lowercase();
+        let mut out: Vec<crate::core::engine::SessionFileDiff> = vec![];
+        for mut d in crate::core::rewind::changes_from_messages(&slice, &from) {
+            let norm = d.file.replace('\\', "/");
+            if !base.is_empty() && norm.to_lowercase().starts_with(&format!("{base}/")) {
+                d.file = norm[base.len() + 1..].to_string();
+            }
+            match out.iter_mut().find(|o| o.file.eq_ignore_ascii_case(&d.file)) {
+                Some(o) => {
+                    o.additions += d.additions;
+                    o.deletions += d.deletions;
+                    if !d.patch.is_empty() {
+                        o.patch = if o.patch.is_empty() { d.patch } else { format!("{}\n{}", o.patch.trim_end(), d.patch) };
+                    }
+                }
+                None => out.push(d),
+            }
+        }
+        out
+    }
+
+    /// Tampilkan kartu pertanyaan dari tool `zandor_question` (server MCP) di sesi ini, lewat jalur event yang sama
+    /// dengan pertanyaan engine (panel Chat, dok "Menunggu Anda", notifikasi).
+    pub fn ask_question(&self, dir: &str, q: QuestionRequest) {
+        lock(&self.0.st).questions.insert(q.id.clone(), q.clone());
+        self.emit(dir, EngineEvent::QuestionAsked(q));
+    }
+
+    /// Kartu pertanyaan sesi ini yang belum dijawab saat giliran berakhir: tutup (tool di agent sudah berhenti).
+    fn close_questions(&self, zsid: &str, dir: &str) {
+        let ids: Vec<String> = {
+            let mut st = lock(&self.0.st);
+            let ids: Vec<String> = st.questions.iter().filter(|(_, q)| q.session_id == zsid).map(|(k, _)| k.clone()).collect();
+            for k in &ids {
+                st.questions.remove(k);
+            }
+            ids
+        };
+        for id in ids {
+            self.emit(dir, EngineEvent::QuestionClosed { session_id: zsid.into(), request_id: id, answered: false });
+        }
+    }
+
+    /// Kartu pertanyaan ACP yang masih menunggu (dimuat ulang bersama pertanyaan engine saat sesi dibuka).
+    pub fn questions(&self) -> Vec<QuestionRequest> {
+        lock(&self.0.st).questions.values().cloned().collect()
+    }
+
+    /// Pertanyaan sudah dijawab/dilewati pengguna.
+    pub fn question_done(&self, id: &str) {
+        lock(&self.0.st).questions.remove(id);
+    }
+
+    /// Perintah garis miring yang diiklankan agent ini (kosong sampai agent pernah mengirimnya).
+    pub fn commands(&self, provider_id: &str) -> Vec<crate::core::engine::EngineCommand> {
+        let Some(def) = agents::by_provider(provider_id) else { return vec![] };
+        let st = lock(&self.0.st);
+        st.commands
+            .get(def.id)
+            .into_iter()
+            .flatten()
+            .filter_map(|c| {
+                let name = c.get("name").and_then(Value::as_str)?.trim_start_matches('/').to_string();
+                let hint = c.pointer("/input/hint").and_then(Value::as_str).map(String::from);
+                Some(crate::core::engine::EngineCommand { name, description: c.get("description").and_then(Value::as_str).filter(|d| !d.is_empty()).map(String::from), source: Some(def.name.to_string()), hints: hint.into_iter().collect() })
+            })
+            .collect()
     }
 
     pub fn owns_message(&self, zsid: &str, mid: &str) -> bool {
@@ -562,11 +717,25 @@ impl AcpHost {
             }
         }
         let _ = std::fs::remove_file(self.sess_path(zsid));
+        let safe: String = zsid.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect();
+        if !safe.is_empty() {
+            let _ = std::fs::remove_dir_all(self.0.root.join("attachments").join(safe));
+        }
     }
 
     /// Buang pesan ACP sejak `cutoff` (waktu dibuat ≥ cutoff, atau id ≥ `from_id`). Konteks agent ikut tidak sah:
     /// giliran berikutnya membuka sesi ACP baru dengan riwayat yang tersisa.
     pub fn truncate(&self, zsid: &str, from_id: Option<&str>, cutoff: Option<f64>) -> usize {
+        self.cut(zsid, from_id, cutoff, false)
+    }
+
+    /// Seperti `truncate`, tetapi bagian yang dipotong disimpan sehingga bisa dikembalikan dengan `unrevert`
+    /// sampai prompt berikutnya (perilaku revert OpenCode). Revert berulang menumpuk ke simpanan yang sama.
+    pub fn revert(&self, zsid: &str, from_id: Option<&str>, cutoff: Option<f64>) -> usize {
+        self.cut(zsid, from_id, cutoff, true)
+    }
+
+    fn cut(&self, zsid: &str, from_id: Option<&str>, cutoff: Option<f64>, stash: bool) -> usize {
         if !self.has(zsid) {
             return 0;
         }
@@ -580,17 +749,25 @@ impl AcpHost {
             let created = m.pointer("/info/time/created").and_then(Value::as_f64).unwrap_or(0.);
             from_id.is_some_and(|f| id >= f) || cutoff.is_some_and(|c| created >= c)
         };
-        let removed: Vec<String> = s.messages.iter().filter(|m| cut(m)).filter_map(|m| m.pointer("/info/id").and_then(Value::as_str).map(String::from)).collect();
-        if removed.is_empty() {
+        let (gone, kept): (Vec<Value>, Vec<Value>) = std::mem::take(&mut s.messages).into_iter().partition(|m| cut(m));
+        s.messages = kept;
+        if gone.is_empty() {
             return 0;
         }
-        s.messages.retain(|m| !cut(m));
+        let removed: Vec<String> = gone.iter().filter_map(|m| m.pointer("/info/id").and_then(Value::as_str).map(String::from)).collect();
         let old = s.acp_sid.take();
+        if stash {
+            // Sesi ACP lama masih memuat seluruh percakapan: disimpan untuk unrevert, tidak dilepas dari indeks.
+            let r = s.reverted.get_or_insert_with(|| Reverted { acp_session_id: old.clone(), synced_at: s.synced_at, ..Default::default() });
+            r.messages.splice(0..0, gone);
+        } else {
+            s.reverted = None;
+        }
         s.live_gen = None;
         s.synced_at = 0.;
         let dir = s.dir.clone();
         self.save(zsid, s);
-        if let Some(a) = old {
+        if let Some(a) = old.filter(|_| !stash) {
             st.by_acp.remove(&a);
         }
         drop(st);
@@ -598,6 +775,78 @@ impl AcpHost {
             self.emit(&dir, EngineEvent::MessageRemoved { session_id: zsid.to_string(), message_id: mid.clone() });
         }
         removed.len()
+    }
+
+    /// Id pesan pertama yang sedang di-revert (penanda revert sesi untuk UI), bila ada.
+    pub fn reverted_from(&self, zsid: &str) -> Option<String> {
+        if !self.has(zsid) {
+            return None;
+        }
+        let mut st = lock(&self.0.st);
+        let s = self.load_sess(&mut st, zsid, None);
+        s.reverted.as_ref()?.messages.first()?.pointer("/info/id").and_then(Value::as_str).map(String::from)
+    }
+
+    /// Catat isi berkas sebelum revert memulihkannya (redo). Path yang sudah tercatat tidak ditimpa: redo kembali ke
+    /// keadaan sebelum revert pertama.
+    pub fn stash_files(&self, zsid: &str, files: Vec<(String, Option<String>)>) {
+        if !self.has(zsid) {
+            return;
+        }
+        let mut st = lock(&self.0.st);
+        let s = self.load_sess(&mut st, zsid, None);
+        let Some(r) = s.reverted.as_mut() else { return };
+        for (p, text) in files {
+            if !r.files.iter().any(|(q, _)| q.eq_ignore_ascii_case(&p)) {
+                r.files.push((p, text));
+            }
+        }
+        self.save(zsid, s);
+    }
+
+    /// Kembalikan bagian yang di-revert: berkas ditulis ulang ke isi sebelum revert, pesan muncul lagi, dan sesi ACP
+    /// lama dipakai lagi (agent masih memuat seluruh percakapan). false = tidak ada yang bisa dikembalikan.
+    pub fn unrevert(&self, zsid: &str) -> Result<bool, String> {
+        if !self.has(zsid) {
+            return Ok(false);
+        }
+        let mut st = lock(&self.0.st);
+        let s = self.load_sess(&mut st, zsid, None);
+        if s.turn.is_some() {
+            return Err("agent masih bekerja di sesi ini".into());
+        }
+        let Some(r) = s.reverted.take() else { return Ok(false) };
+        for (p, text) in &r.files {
+            let res = match text {
+                Some(t) => Path::new(p).parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(p, t)),
+                None if Path::new(p).exists() => std::fs::remove_file(p),
+                None => Ok(()),
+            };
+            if let Err(e) = res {
+                s.reverted = Some(r.clone());
+                return Err(format!("{p}: {e}"));
+            }
+        }
+        s.messages.extend(r.messages.iter().cloned());
+        s.messages.sort_by(|a, b| a.pointer("/info/id").and_then(Value::as_str).cmp(&b.pointer("/info/id").and_then(Value::as_str)));
+        // Tidak ada prompt sejak revert (prompt membuang simpanan), jadi belum ada sesi ACP pengganti.
+        let fresh_since = s.acp_sid.is_none();
+        if fresh_since {
+            s.acp_sid = r.acp_session_id.clone();
+            s.synced_at = r.synced_at;
+            s.live_gen = None;
+        }
+        let dir = s.dir.clone();
+        self.save(zsid, s);
+        if let Some(a) = r.acp_session_id.as_ref().filter(|_| fresh_since) {
+            st.by_acp.insert(a.clone(), zsid.to_string());
+        }
+        drop(st);
+        for m in &r.messages {
+            self.emit_message(&dir, m);
+        }
+        self.emit(&dir, EngineEvent::SessionUpdated { session_id: zsid.into(), revert: None, title: None, updated: Some(now()) });
+        Ok(true)
     }
 
     /// Salin pesan ACP sebelum `cutoff` ke sesi hasil cabang (id baru, tanpa sesi ACP: konteks dioper ulang).
@@ -636,8 +885,20 @@ impl AcpHost {
         self.save(dst, s);
     }
 
-    /// Catatan sintetis untuk model OpenCode: pesan ACP yang belum pernah dilihatnya (ganti dari agent ke OpenCode).
-    pub fn opencode_handoff(&self, zsid: &str) -> Option<String> {
+    /// Ada pesan ACP yang belum dilihat engine OpenCode (perlu `opencode_handoff`).
+    pub fn handoff_pending(&self, zsid: &str) -> bool {
+        if !self.has(zsid) {
+            return false;
+        }
+        let mut st = lock(&self.0.st);
+        let s = self.load_sess(&mut st, zsid, None);
+        let since = s.oc_synced_at;
+        s.messages.iter().any(|m| m.pointer("/info/time/created").and_then(Value::as_f64).unwrap_or(0.) > since)
+    }
+
+    /// Catatan sintetis untuk model OpenCode: pesan ACP yang belum pernah dilihatnya (ganti dari agent ke OpenCode),
+    /// maks `max_chars` (anggaran dari jendela model tujuan).
+    pub fn opencode_handoff(&self, zsid: &str, max_chars: usize) -> Option<String> {
         if !self.has(zsid) {
             return None;
         }
@@ -650,7 +911,7 @@ impl AcpHost {
         }
         s.oc_synced_at = now();
         self.save(zsid, s);
-        convert::history_text(&msgs.iter().collect::<Vec<_>>(), HISTORY_CHARS)
+        convert::history_text(&msgs.iter().collect::<Vec<_>>(), max_chars)
     }
 
     // ---------------- giliran ----------------
@@ -668,6 +929,8 @@ impl AcpHost {
         if s.turn.is_some() {
             return Err("agent masih bekerja di sesi ini".into());
         }
+        // Prompt baru mengesahkan revert: bagian yang dipotong tidak bisa dikembalikan lagi.
+        let stale = s.reverted.take().and_then(|r| r.acp_session_id);
         let t = now();
         let uid = ascending("msg");
         let mut parts = vec![convert::text_part(&ascending("prt"), &uid, zsid, "text", text, false)];
@@ -689,10 +952,16 @@ impl AcpHost {
         s.turn = Some(Turn { mid: aid.clone(), cur: None, tools: HashMap::new(), cancelled: false });
         let dir_s = s.dir.clone();
         self.save(zsid, s);
+        if let Some(a) = stale {
+            st.by_acp.remove(&a);
+        }
         drop(st);
         self.emit_message(&dir_s, &user);
         self.emit_message(&dir_s, &asst);
         self.emit(&dir_s, EngineEvent::SessionStatus { session_id: zsid.into(), status: SessionRunStatus::Busy });
+        if let Some(trigger) = zandor::skill_trigger(text) {
+            self.skill_trigger(zsid, &dir_s, trigger, Some(text), None);
+        }
 
         let me = self.clone();
         let (zsid, dir, model_id, variant, files, synthetic, text) = (zsid.to_string(), dir.to_string(), model_id.to_string(), variant.map(String::from), files.to_vec(), synthetic.to_vec(), text.to_string());
@@ -728,7 +997,8 @@ impl AcpHost {
         if let (Some(sid), true) = (&prev, live) {
             return Ok((sid.clone(), false));
         }
-        let params = |sid: &str| json!({ "sessionId": sid, "cwd": dir, "mcpServers": [] });
+        let mcp = self.mcp_servers(zsid, dir);
+        let params = |sid: &str| json!({ "sessionId": sid, "cwd": dir, "mcpServers": mcp });
         if let Some(sid) = prev {
             // Lanjutkan sesi ACP lama (aplikasi/agent sempat dimulai ulang). resume tidak memutar ulang riwayat;
             // load memutar ulang lewat session/update, yang diabaikan karena transkrip sudah tersimpan.
@@ -751,7 +1021,7 @@ impl AcpHost {
                 return Ok((sid, false));
             }
         }
-        let res = conn.request("session/new", json!({ "cwd": dir, "mcpServers": [] }), Some(Duration::from_secs(120))).map_err(|e| auth_hint(def, &e))?;
+        let res = conn.request("session/new", json!({ "cwd": dir, "mcpServers": mcp }), Some(Duration::from_secs(120))).map_err(|e| auth_hint(def, &e))?;
         let sid = res.get("sessionId").and_then(Value::as_str).ok_or("agent tidak memberi sessionId")?.to_string();
         self.record_models(def, &res, caps);
         let mut st = lock(&self.0.st);
@@ -764,6 +1034,7 @@ impl AcpHost {
         s.agent = Some(def.id.to_string());
         s.live_gen = Some(epoch);
         s.synced_at = 0.;
+        s.ctx_hash = None;
         Self::take_session_info(s, &res);
         Ok((sid, true))
     }
@@ -818,11 +1089,44 @@ impl AcpHost {
                 }
             }
         }
-        // tingkat penalaran (varian) — hanya bila agent menawarkannya; gagal tidak menghentikan giliran
+        // tingkat penalaran (varian) — bila pengguna kembali ke "Bawaan" (`variant == None`), pulihkan ke default agent.
         let config = lock(&self.0.st).sessions.get(zsid).map(|s| s.config.clone()).unwrap_or(config);
-        if let (Some(v), Some(opt)) = (variant, config_by_category(&config, "thought_level")) {
-            if current(opt) != v && config_values(opt).iter().any(|(x, _)| x == v) {
-                let _ = set_opt(opt, v);
+        if let Some(opt) = config_by_category(&config, "thought_level") {
+            let avail = config_values(opt);
+            let cur_val = current(opt);
+            let cached_def = {
+                let mut st = lock(&self.0.st);
+                let mut saved = None;
+                let mut changed = false;
+                if let Some(list) = st.models.get_mut(def.id) {
+                    if let Some(m) = list.iter_mut().find(|m| m.id == model_id) {
+                        if m.default_variant.is_none() && variant.is_none() && !cur_val.is_empty() && cur_val != "default" {
+                            m.default_variant = Some(cur_val.clone());
+                            changed = true;
+                        }
+                        saved = m.default_variant.clone();
+                    }
+                }
+                if changed {
+                    let _ = std::fs::create_dir_all(&self.0.root);
+                    let _ = std::fs::write(self.0.root.join("models.json"), serde_json::to_string(&st.models).unwrap_or_default());
+                }
+                saved
+            };
+            let target: Option<String> = match variant {
+                Some(v) => Some(v.to_string()),
+                None => {
+                    if avail.iter().any(|(x, _)| x == "default") {
+                        Some("default".into())
+                    } else {
+                        cached_def
+                    }
+                }
+            };
+            if let Some(v) = target {
+                if cur_val != v && avail.iter().any(|(x, _)| x == &v) {
+                    let _ = set_opt(opt, &v);
+                }
             }
         }
         // mode izin
@@ -846,8 +1150,11 @@ impl AcpHost {
         Ok(())
     }
 
-    fn prompt_blocks(text: &str, synthetic: &[String], files: &[FileAttachment], context: Option<String>, image: bool) -> Vec<Value> {
+    fn prompt_blocks(text: &str, synthetic: &[String], files: &[FileAttachment], context: Option<String>, image: bool, zandor_ctx: Option<String>) -> Vec<Value> {
         let mut blocks = vec![];
+        if let Some(z) = zandor_ctx {
+            blocks.push(json!({ "type": "text", "text": z }));
+        }
         if let Some(c) = context {
             blocks.push(json!({ "type": "text", "text": c }));
         }
@@ -873,17 +1180,74 @@ impl AcpHost {
         blocks
     }
 
+    /// Semua lampiran (upload, DnD, tempel `data:`) disalin ke folder kerja sesi (`dir`, cwd agent) agar terlihat di
+    /// struktur folder dan bisa dibaca agent lewat path relatif. Berkas yang sudah di dalam `dir` dan folder dibiarkan.
+    /// Gambar untuk agent yang mendukung blok gambar tetap dikirim sebagai data URI, tetapi salinannya ikut disimpan.
+    fn materialize(dir: &str, files: &[FileAttachment], image: bool) -> Vec<FileAttachment> {
+        crate::core::attachments::copy_into_dir(dir, files, |f| image && f.mime.starts_with("image/"))
+    }
+
+    /// Blok konteks Zandor (padanan system prompt plugin OpenCode) bila isinya berubah sejak terakhir dikirim.
+    fn zandor_context(&self, zsid: &str, dir: &str) -> Option<String> {
+        let paths = self.zandor_paths();
+        let (last, hint) = {
+            let mut st = lock(&self.0.st);
+            let s = st.sessions.get_mut(zsid)?;
+            (s.ctx_hash, s.skill_hint.take())
+        };
+        let tools = std::env::var_os("ZANDOR_ACP_NO_MCP").is_none();
+        let block = zandor::context_block(&paths, dir, zsid, tools, hint, 0);
+        let h = zandor::changed(&block, last)?;
+        if let Some(s) = lock(&self.0.st).sessions.get_mut(zsid) {
+            s.ctx_hash = Some(h);
+        }
+        // Panel Trajectory membaca rekaman "system prompt" per sesi (format sama dengan system-trace plugin).
+        let safe = !zsid.is_empty() && zsid.len() <= 128 && zsid.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+        if safe {
+            use std::io::Write;
+            let dir = paths.data.join(crate::core::system_prompts::DIR_NAME);
+            let line = json!({ "t": zandor::now_ms(), "system": [block] });
+            if std::fs::create_dir_all(&dir).is_ok() {
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join(format!("{zsid}.jsonl"))) {
+                    let _ = writeln!(f, "{line}");
+                }
+            }
+        }
+        Some(block)
+    }
+
+    /// Pemicu skill creator (koreksi, /reflect, banyak tool call): catat kandidat dan sampaikan petunjuk di giliran berikutnya.
+    fn skill_trigger(&self, zsid: &str, dir: &str, trigger: &'static str, excerpt: Option<&str>, count: Option<u32>) {
+        let paths = self.zandor_paths();
+        if !zandor::Memory::new(&paths, dir, zsid).skill_creator_on() {
+            return;
+        }
+        zandor::add_candidate(&paths, dir, zsid, trigger, excerpt, count);
+        if let Some(s) = lock(&self.0.st).sessions.get_mut(zsid) {
+            s.skill_hint = Some(trigger);
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn run_turn(&self, def: &'static AgentDef, dir: &str, zsid: &str, text: &str, model_id: &str, variant: Option<&str>, files: &[FileAttachment], synthetic: &[String], history: &[ChatMessage]) -> Result<Value, String> {
         let (conn, caps, epoch) = self.ensure_conn(def, Path::new(dir))?;
         let (sid, fresh) = self.ensure_session(def, &conn, &caps, epoch, zsid, dir)?;
         self.apply_settings(def, &conn, zsid, &sid, model_id, variant)?;
-        let since = if fresh { 0. } else { lock(&self.0.st).sessions.get(zsid).map(|s| s.synced_at).unwrap_or(0.) };
+        // Sesi baru: semua riwayat, atau sejak ringkasan Zandor terakhir (pesan ringkasan ikut terkirim).
+        let since = lock(&self.0.st).sessions.get(zsid).map(|s| if fresh { (s.compact_at - 0.001).max(0.) } else { s.synced_at }).unwrap_or(0.);
         // Pesan yang belum dilihat agent ini: semua (sesi baru) atau yang datang sejak giliran terakhirnya.
         let unseen: Vec<&ChatMessage> = history.iter().filter(|m| m.info.created > since).collect();
-        let context = convert::history_text(&unseen, HISTORY_CHARS);
+        let zandor_ctx = self.zandor_context(zsid, dir);
+        // Anggaran riwayat dari jendela model tujuan: dikurangi konteks yang sudah dipegang agent (sesi lanjutan),
+        // pesan ini, dan blok konteks Zandor.
+        use crate::core::context_policy::{estimate_tokens, handoff_budget, model_limit};
+        let native = if fresh { 0 } else { history.iter().rev().filter(|m| m.info.provider_id.as_deref() == Some(def.provider_id)).find_map(|m| m.info.tokens.as_ref().map(|t| t.input as u64)).unwrap_or(0) };
+        let current = estimate_tokens(text) + zandor_ctx.as_deref().map_or(0, estimate_tokens) + synthetic.iter().map(|t| estimate_tokens(t)).sum::<u64>();
+        let budget = handoff_budget(model_limit(def.provider_id, model_id), native, current);
+        let context = convert::history_text(&unseen, budget as usize * 4);
         let image = caps.pointer("/promptCapabilities/image").and_then(Value::as_bool).unwrap_or(false);
-        let blocks = Self::prompt_blocks(text, synthetic, files, context, image);
+        let files = Self::materialize(dir, files, image);
+        let blocks = Self::prompt_blocks(text, synthetic, &files, context, image, zandor_ctx);
         if lock(&self.0.st).sessions.get(zsid).and_then(|s| s.turn.as_ref()).is_some_and(|t| t.cancelled) {
             return Err("dibatalkan".into());
         }
@@ -958,6 +1322,7 @@ impl AcpHost {
         if let Some(e) = err_event {
             self.emit(&dir, EngineEvent::SessionError { session_id: Some(zsid.into()), error: e });
         }
+        self.close_questions(zsid, &dir);
         self.emit(&dir, EngineEvent::SessionStatus { session_id: zsid.into(), status: SessionRunStatus::Idle });
         self.emit(&dir, EngineEvent::SessionUpdated { session_id: zsid.into(), revert: None, title: None, updated: Some(t) });
     }
@@ -1061,6 +1426,7 @@ impl AcpHost {
         let msg = s.messages.iter_mut().find(|m| m.pointer("/info/id").and_then(Value::as_str) == Some(mid.as_str()))?;
         let part = msg["parts"].as_array_mut()?.iter_mut().find(|p| p.get("id").and_then(Value::as_str) == Some(pid.as_str()))?;
         convert::merge_tool(part, upd, t);
+        convert::resolve_paths(part, &s.dir);
         Some(part.clone())
     }
 
@@ -1082,12 +1448,23 @@ impl AcpHost {
         let Some(s) = st.sessions.get_mut(&zsid) else { return };
         let dir = s.dir.clone();
         let mut events = vec![];
+        let mut tool_count_hit = false;
         match kind {
             "plan" => {
                 let entries = upd.get("entries").and_then(Value::as_array).cloned().unwrap_or_default();
                 let todos = to_todos(Some(&Value::Array(entries.clone())));
                 s.todos = Some(entries);
                 events.push(EngineEvent::TodoUpdated { session_id: zsid.clone(), todos });
+            }
+            "available_commands_update" => {
+                let list = upd.get("availableCommands").and_then(Value::as_array).cloned().unwrap_or_default();
+                if let Some(agent) = s.agent.clone() {
+                    if st.commands.get(&agent) != Some(&list) {
+                        st.commands.insert(agent, list);
+                        let _ = std::fs::create_dir_all(&self.0.root);
+                        let _ = std::fs::write(self.0.root.join("commands.json"), serde_json::to_string(&st.commands).unwrap_or_default());
+                    }
+                }
             }
             "config_option_update" => {
                 if let Some(c) = upd.get("configOptions").filter(|c| c.is_array()) {
@@ -1100,13 +1477,21 @@ impl AcpHost {
                 }
             }
             "usage_update" => {
-                // ukuran jendela konteks model aktif (Claude/Codex melaporkannya)
+                // ukuran jendela konteks model aktif (Claude/Codex melaporkannya); simpan ke models.json bila berubah
                 let model = s.messages.last().and_then(|m| m.pointer("/info/modelID")).and_then(Value::as_str).map(String::from);
-                if let (Some(size), Some(agent), Some(model)) = (upd.get("size").and_then(Value::as_u64), s.agent.clone(), model) {
+                if let (Some(size), Some(agent), Some(model)) = (upd.get("size").and_then(Value::as_u64).filter(|&v| v > 0), s.agent.clone(), model) {
+                    let mut changed = false;
                     if let Some(list) = st.models.get_mut(&agent) {
                         if let Some(m) = list.iter_mut().find(|m| m.id == model) {
-                            m.context = Some(size);
+                            if m.context != Some(size) {
+                                m.context = Some(size);
+                                changed = true;
+                            }
                         }
+                    }
+                    if changed {
+                        let _ = std::fs::create_dir_all(&self.0.root);
+                        let _ = std::fs::write(self.0.root.join("models.json"), serde_json::to_string(&st.models).unwrap_or_default());
                     }
                 }
             }
@@ -1142,8 +1527,13 @@ impl AcpHost {
                 if s.turn.is_none() {
                     return;
                 }
+                let fresh = s.turn.as_ref().is_some_and(|t| !t.tools.contains_key(call));
                 if let Some(p) = Self::upsert_tool(s, &zsid, call, upd).and_then(|p| to_part(Some(&p))) {
                     events.push(EngineEvent::PartUpdated(p));
+                }
+                if fresh {
+                    s.tool_calls += 1;
+                    tool_count_hit = s.tool_calls == zandor::TOOL_COUNT_THRESHOLD;
                 }
             }
             _ => {}
@@ -1152,6 +1542,72 @@ impl AcpHost {
         for e in events {
             self.emit(&dir, e);
         }
+        if tool_count_hit {
+            self.skill_trigger(&zsid, &dir, "tool-count", None, Some(zandor::TOOL_COUNT_THRESHOLD));
+        }
+    }
+
+    /// Agent ini mengiklankan perintah `/compact` sendiri (Claude Code, Codex).
+    pub fn supports_compact(&self, provider_id: &str) -> bool {
+        self.commands(provider_id).iter().any(|c| c.name.trim_start_matches('/').eq_ignore_ascii_case("compact"))
+    }
+
+    /// Ringkas percakapan oleh Zandor untuk agent tanpa `/compact` (pola handoff t3code): model menulis ringkasan di
+    /// sesi sekali pakai, ringkasan disimpan sebagai pesan asisten, lalu sesi ACP diganti. Giliran berikutnya membuka
+    /// sesi agent baru yang hanya diberi ringkasan + pesan sesudahnya. Sinkron (panggil dari thread latar).
+    pub fn compact(&self, dir: &str, zsid: &str, provider_id: &str, model_id: &str, history: Vec<ChatMessage>) -> Result<(), String> {
+        {
+            let mut st = lock(&self.0.st);
+            let s = self.load_sess(&mut st, zsid, Some(dir));
+            if s.turn.is_some() {
+                return Err("agent masih bekerja di sesi ini".into());
+            }
+            let since = s.compact_at;
+            if history.iter().filter(|m| m.info.created >= since).all(|m| m.info.role != Role::User) {
+                return Err("belum ada percakapan untuk diringkas".into());
+            }
+        }
+        let since = lock(&self.0.st).sessions.get(zsid).map(|s| (s.compact_at - 0.001).max(0.)).unwrap_or(0.);
+        let msgs: Vec<&ChatMessage> = history.iter().filter(|m| m.info.created > since).collect();
+        let transcript = convert::history_text(&msgs, COMPACT_CHARS).ok_or("belum ada percakapan untuk diringkas")?;
+        self.emit(dir, EngineEvent::SessionStatus { session_id: zsid.into(), status: SessionRunStatus::Busy });
+        let prompt = format!("{COMPACT_PROMPT}\n\n<percakapan>\n{transcript}\n</percakapan>");
+        let summary = self.complete_once(provider_id, model_id, &prompt).and_then(|t| Some(t.trim().to_string()).filter(|t| !t.is_empty()).ok_or_else(|| "agent tidak memberi ringkasan".to_string()));
+        let summary = match summary {
+            Ok(t) => t,
+            Err(e) => {
+                self.emit(dir, EngineEvent::SessionStatus { session_id: zsid.into(), status: SessionRunStatus::Idle });
+                return Err(e);
+            }
+        };
+        let t = now();
+        let mid = ascending("msg");
+        let text = format!("{COMPACT_TITLE}\n\n{summary}");
+        let mut msg = json!({
+            "info": convert::message_info(&mid, zsid, Role::Assistant, t, None, Some(provider_id), Some(model_id)),
+            "parts": [convert::text_part(&ascending("prt"), &mid, zsid, "text", &text, false)],
+        });
+        let mut st = lock(&self.0.st);
+        let s = self.load_sess(&mut st, zsid, Some(dir));
+        msg["info"]["time"]["completed"] = json!(t);
+        msg["info"]["finish"] = json!("stop");
+        msg["info"]["summary"] = json!(true);
+        s.messages.push(msg.clone());
+        s.compact_at = t;
+        s.reverted = None;
+        let old = s.acp_sid.take();
+        s.live_gen = None;
+        s.synced_at = 0.;
+        s.ctx_hash = None;
+        self.save(zsid, s);
+        if let Some(a) = &old {
+            st.by_acp.remove(a);
+        }
+        drop(st);
+        self.emit_message(dir, &msg);
+        self.emit(dir, EngineEvent::SessionStatus { session_id: zsid.into(), status: SessionRunStatus::Idle });
+        self.emit(dir, EngineEvent::SessionUpdated { session_id: zsid.into(), revert: None, title: None, updated: Some(t) });
+        Ok(())
     }
 
     /// Satu jawaban teks sinkron dari agent (judul otomatis, ringkasan langkah berikutnya) di folder sementara.
@@ -1198,6 +1654,13 @@ mod tests {
         assert_eq!(m.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["default", "opus"]);
         assert_eq!(m[1].name, "Opus 5.5");
         assert_eq!(m[1].variants, vec!["high"]);
+        assert_eq!(m[1].default_variant, None);
+
+        let res_def = json!({"configOptions":[
+            {"id":"model","category":"model","type":"select","currentValue":"g4","options":[{"value":"g4","name":"Gemini 4"}]},
+            {"id":"effort","category":"thought_level","type":"select","currentValue":"medium","options":[{"value":"low","name":"Low"},{"value":"medium","name":"Medium"},{"value":"high","name":"High"}]}]});
+        let m2 = extract_models(&res_def);
+        assert_eq!(m2[0].default_variant.as_deref(), Some("medium"));
         let grouped = json!({"configOptions":[{"id":"m","category":"model","options":[{"group":"g","name":"G","options":[{"value":"a","name":"A"}]}]}]});
         assert_eq!(extract_models(&grouped)[0].id, "a");
         let legacy = json!({"models":{"availableModels":[{"modelId":"gemini-x","name":"Gemini X"}],"currentModelId":"gemini-x"}});
@@ -1265,8 +1728,8 @@ mod tests {
         assert!(!h2.busy("ses_1"));
         assert!(h2.owns_message("ses_1", &m.info.id));
         // handoff ke OpenCode hanya sekali
-        assert!(h2.opencode_handoff("ses_1").unwrap().contains("halo"));
-        assert!(h2.opencode_handoff("ses_1").is_none());
+        assert!(h2.opencode_handoff("ses_1", 24_000).unwrap().contains("halo"));
+        assert!(h2.opencode_handoff("ses_1", 24_000).is_none());
         // potong: pesan hilang, sesi ACP dilupakan
         assert_eq!(h2.truncate("ses_1", Some(&m.info.id), None), 1);
         assert!(h2.messages("ses_1").is_empty());
@@ -1277,10 +1740,108 @@ mod tests {
     }
 
     #[test]
+    fn revert_acp_bisa_dikembalikan_sampai_prompt_berikutnya() {
+        let root = tmp("revert");
+        let work = root.join("kerja");
+        std::fs::create_dir_all(&work).unwrap();
+        let file = work.join("a.txt");
+        let h = AcpHost::new(root.join("acp"));
+        let (u1, a1, u2, a2) = (ascending("msg"), ascending("msg"), ascending("msg"), ascending("msg"));
+        {
+            let mut st = lock(&h.0.st);
+            let s = h.load_sess(&mut st, "ses_r", Some(work.to_str().unwrap()));
+            for (i, (id, role)) in [(&u1, Role::User), (&a1, Role::Assistant), (&u2, Role::User), (&a2, Role::Assistant)].into_iter().enumerate() {
+                s.messages.push(json!({"info": convert::message_info(id, "ses_r", role, i as f64 + 1., None, Some("acp-claude"), Some("opus")), "parts": []}));
+            }
+            s.agent = Some("claude".into());
+            s.acp_sid = Some("acp-r".into());
+            s.synced_at = 4.;
+            st.by_acp.insert("acp-r".into(), "ses_r".into());
+            let s = st.sessions.get_mut("ses_r").unwrap();
+            h.save("ses_r", s);
+        }
+        // giliran kedua di-revert: pesan disimpan, berkas versi sesudah giliran dicatat untuk redo
+        std::fs::write(&file, "lama").unwrap();
+        assert_eq!(h.revert("ses_r", Some(&u2), None), 2);
+        h.stash_files("ses_r", vec![(file.to_string_lossy().into_owned(), Some("baru".into())), (work.join("b.txt").to_string_lossy().into_owned(), None)]);
+        assert_eq!(h.messages("ses_r").len(), 2);
+        assert_eq!(h.reverted_from("ses_r").as_deref(), Some(u2.as_str()));
+        // revert berulang menumpuk; redo kembali ke keadaan sebelum revert pertama
+        assert_eq!(h.revert("ses_r", Some(&u1), None), 2);
+        h.stash_files("ses_r", vec![(file.to_string_lossy().into_owned(), Some("lama".into()))]);
+        assert_eq!(h.reverted_from("ses_r").as_deref(), Some(u1.as_str()));
+        // simpanan bertahan setelah aplikasi dimulai ulang
+        let h2 = AcpHost::new(root.join("acp"));
+        std::fs::write(work.join("b.txt"), "sementara").unwrap();
+        assert_eq!(h2.unrevert("ses_r"), Ok(true));
+        assert_eq!(h2.messages("ses_r").iter().map(|m| m.info.id.clone()).collect::<Vec<_>>(), [u1.clone(), a1.clone(), u2.clone(), a2.clone()]);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "baru");
+        assert!(!work.join("b.txt").exists());
+        {
+            let st = lock(&h2.0.st);
+            let s = &st.sessions["ses_r"];
+            // sesi ACP lama (yang memuat seluruh percakapan) dipakai lagi
+            assert_eq!(s.acp_sid.as_deref(), Some("acp-r"));
+            assert_eq!(s.synced_at, 4.);
+            assert_eq!(st.by_acp.get("acp-r").map(String::as_str), Some("ses_r"));
+        }
+        assert_eq!(h2.unrevert("ses_r"), Ok(false));
+        assert!(h2.reverted_from("ses_r").is_none());
+        // truncate (hapus pesan) membuang simpanan; tidak bisa di-unrevert
+        assert_eq!(h2.revert("ses_r", Some(&u2), None), 2);
+        assert_eq!(h2.truncate("ses_r", Some(&u1), None), 2);
+        assert_eq!(h2.unrevert("ses_r"), Ok(false));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn compact_zandor_memotong_riwayat_sesi_baru() {
+        let h = AcpHost::new(tmp("compact"));
+        {
+            let mut st = lock(&h.0.st);
+            let s = h.load_sess(&mut st, "ses_c", Some("C:\\proj"));
+            s.compact_at = 50.;
+        }
+        // agent belum dikenal: tidak ada perintah /compact, dan prompt ditolak sebelum memanggil agent
+        assert!(!h.supports_compact("acp-claude"));
+        assert!(h.compact("C:\\proj", "ses_c", "acp-claude", "opus", vec![]).is_err());
+        let _ = std::fs::remove_dir_all(&h.0.root);
+    }
+
+    #[test]
+    fn diff_berkas_dan_perintah_agent_tercatat() {
+        let h = AcpHost::new(tmp("diff"));
+        let (uid, mid) = (ascending("msg"), ascending("msg"));
+        {
+            let mut st = lock(&h.0.st);
+            let s = h.load_sess(&mut st, "ses_d", Some(r"C:\proj"));
+            s.messages.push(json!({"info": convert::message_info(&uid, "ses_d", Role::User, 9., None, Some("acp-claude"), Some("opus")), "parts": []}));
+            s.messages.push(json!({"info": convert::message_info(&mid, "ses_d", Role::Assistant, 10., Some(&uid), Some("acp-claude"), Some("opus")), "parts": []}));
+            s.turn = Some(Turn { mid, cur: None, tools: HashMap::new(), cancelled: false });
+            s.agent = Some("claude".into());
+            s.acp_sid = Some("acp-d".into());
+            st.by_acp.insert("acp-d".into(), "ses_d".into());
+        }
+        h.on_update("acp-d", &json!({"sessionUpdate":"tool_call","toolCallId":"e1","kind":"edit","title":"Edit","status":"in_progress","content":[{"type":"diff","oldText":"a\n","newText":"b\n","path":"/C:/proj/src/a.txt"}]}));
+        h.on_update("acp-d", &json!({"sessionUpdate":"tool_call_update","toolCallId":"e1","status":"completed"}));
+        h.on_update("acp-d", &json!({"sessionUpdate":"available_commands_update","availableCommands":[{"name":"review","description":"Tinjau kode","input":{"hint":"berkas"}}]}));
+        h.finish("ses_d", Ok(json!({"stopReason":"end_turn"})));
+        let all = h.file_changes("ses_d", r"C:\proj", None);
+        assert_eq!(all.len(), 1, "{all:?}");
+        assert_eq!(all[0].file, "src/a.txt");
+        assert_eq!((all[0].additions, all[0].deletions), (1, 1));
+        assert_eq!(h.file_changes("ses_d", r"C:\proj", Some(&uid)).len(), 1);
+        let c = AcpHost::new(h.0.root.clone()).commands("acp-claude");
+        assert_eq!(c.len(), 1);
+        assert_eq!((c[0].name.as_str(), c[0].hints.clone()), ("review", vec!["berkas".to_string()]));
+        assert!(h.commands("acp-codex").is_empty());
+    }
+
+    #[test]
     fn sesi_tanpa_transkrip_tidak_membuat_berkas() {
         let h = AcpHost::new(tmp("none"));
         assert!(h.messages("ses_x").is_empty());
-        assert!(h.opencode_handoff("ses_x").is_none());
+        assert!(h.opencode_handoff("ses_x", 24_000).is_none());
         assert!(!h.owns_message("ses_x", "msg_1"));
         assert!(!h.sess_path("ses_x").exists());
         assert!(!h.cancel("ses_x"));
@@ -1352,6 +1913,33 @@ mod tests {
         let answer = crate::core::chat::message_text(msgs.last().unwrap());
         println!("jawaban: {answer}");
         assert!(answer.to_lowercase().contains("halo"));
+        // Compact Zandor (agent tanpa /compact): ringkasan jadi pesan, sesi agent diganti, konteks tetap tersambung.
+        println!("perintah agent: {:?} (compact sendiri: {})", h.commands(def.provider_id).iter().map(|c| c.name.clone()).collect::<Vec<_>>(), h.supports_compact(def.provider_id));
+        {
+            let before = lock(&h.0.st).sessions["ses_live"].acp_sid.clone();
+            h.compact(&dir, "ses_live", def.provider_id, &model, h.messages("ses_live")).expect("compact");
+            while rx.try_recv().is_ok() {}
+            let summary = crate::core::chat::message_text(h.messages("ses_live").last().unwrap());
+            println!("ringkasan: {summary}");
+            assert!(summary.starts_with(COMPACT_TITLE) && summary.to_lowercase().contains("halo"));
+            run("Sebutkan lagi nama berkas yang kamu buat di awal percakapan. Jawab nama berkasnya saja.");
+            let s = lock(&h.0.st).sessions["ses_live"].acp_sid.clone();
+            assert!(s.is_some() && s != before, "sesi agent baru sesudah compact");
+            let answer = crate::core::chat::message_text(h.messages("ses_live").last().unwrap());
+            println!("jawaban sesudah compact: {answer}");
+            assert!(answer.to_lowercase().contains("halo"));
+        }
+        // Alat Zandor lewat server MCP (butuh ZANDOR_MCP_EXE = exe aplikasi hasil build).
+        if std::env::var_os("ZANDOR_MCP_EXE").is_some() {
+            run("Panggil tool job_start dari server MCP zandor dengan command `echo siap di http://localhost:4567`, lalu balas port yang terdeteksi.");
+            let msgs = h.messages("ses_live");
+            let answer = crate::core::chat::message_text(msgs.last().unwrap());
+            println!("jawaban mcp: {answer}");
+            let jobs = root.parent().unwrap().join("jobs");
+            let found = std::fs::read_dir(&jobs).into_iter().flatten().flatten().any(|e| std::fs::read_to_string(e.path()).is_ok_and(|t| t.contains("localhost:4567") && t.contains("\"sessionID\":\"ses_live\"")));
+            assert!(found, "job dibuat lewat MCP Zandor di {jobs:?}");
+            assert!(answer.contains("4567"));
+        }
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -1361,7 +1949,7 @@ mod tests {
             FileAttachment { mime: "image/png".into(), url: "data:image/png;base64,QUJD".into(), filename: Some("a.png".into()) },
             FileAttachment { mime: "text/plain".into(), url: "file:///C:/w/b.txt".into(), filename: Some("b.txt".into()) },
         ];
-        let b = AcpHost::prompt_blocks("tanya", &["catatan".into()], &files, Some("riwayat".into()), true);
+        let b = AcpHost::prompt_blocks("tanya", &["catatan".into()], &files, Some("riwayat".into()), true, None);
         assert_eq!(b[0]["text"], "riwayat");
         assert_eq!(b[1]["text"], "tanya");
         assert_eq!(b[2]["text"], "catatan");
@@ -1370,7 +1958,7 @@ mod tests {
         assert_eq!(b[4]["type"], "resource_link");
         assert!(b[5]["text"].as_str().unwrap().contains("b.txt"));
         // tanpa dukungan gambar: gambar data-URL jadi catatan
-        let b = AcpHost::prompt_blocks("x", &[], &files[..1], None, false);
+        let b = AcpHost::prompt_blocks("x", &[], &files[..1], None, false, None);
         assert!(b.last().unwrap()["text"].as_str().unwrap().contains("a.png"));
     }
 }

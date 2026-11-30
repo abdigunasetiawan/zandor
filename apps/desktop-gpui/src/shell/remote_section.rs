@@ -94,7 +94,7 @@ impl RemoteSection {
                 .p(t.space(3))
                 .rounded(t.rem(rem::RADIUS_LG))
                 .border_1()
-                .border_color(t.colors.focus)
+                .border_color(t.colors.border_soft)
                 .bg(t.colors.raised)
                 .child(div().typo(t, crate::theme::H4).child(i.t(if f.id.is_some() { "remote.editTitle" } else { "remote.addTitle" })))
                 .child(div().small(t).text_color(t.colors.fg_muted).child(i.t("remote.formBody")))

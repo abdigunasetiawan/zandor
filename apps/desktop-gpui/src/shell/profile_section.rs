@@ -102,21 +102,37 @@ impl Render for ProfileSection {
                 grid = grid.child(
                     div()
                         .id(SharedString::from(format!("prof-ill-{n}")))
+                        .relative()
                         .size(t.rem(4.))
                         .rounded(t.rem(rem::RADIUS_LG))
                         .overflow_hidden()
-                        .border_2()
-                        .border_color(if on { t.colors.focus } else { t.colors.border_soft })
-                        .bg(t.colors.surface)
+                        .border_1()
+                        .border_color(t.colors.border_soft)
+                        .bg(if on { t.colors.active } else { t.colors.surface })
                         .cursor_pointer()
-                        .hover(|s| s.border_color(t.colors.border_strong))
+                        .hover(|s| s.bg(t.colors.hover))
                         .tooltip(crate::ui::tooltip::text_tooltip(i.tp("profile.pick", &[("n", &(n + 1).to_string())]).into()))
                         .on_click(cx.listener(move |s, _, _, cx| {
                             if let Err(e) = s.profile.update(cx, |p, cx| p.set_illustration(&st, &sd, cx)) {
                                 fail(cx, "profile.error", e);
                             }
                         }))
-                        .children(image(&self.style, seed).map(|img| gpui::img(img).size_full())),
+                        .children(image(&self.style, seed).map(|img| gpui::img(img).size_full()))
+                        .when(on, |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .right(t.space(1))
+                                    .bottom(t.space(1))
+                                    .size(t.space(4))
+                                    .rounded_full()
+                                    .bg(t.colors.accent)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(crate::ui::icon("check").size(crate::ui::IconSize::Sm).color(t.colors.on_accent)),
+                            )
+                        }),
                 );
             }
             let c = credit(&self.style);

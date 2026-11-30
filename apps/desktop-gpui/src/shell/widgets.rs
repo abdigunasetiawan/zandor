@@ -74,6 +74,16 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// Buka berkas lokal (path atau `file:///`) di panel Dokumen; peringatan bila tidak ada di disk.
+pub fn open_local_file(url: &str, cx: &mut App) {
+    let p = crate::core::acp::convert::absolute_path(url, "");
+    if std::path::Path::new(&p).is_file() {
+        crate::shell::docs_panel::DocsState::global(cx).update(cx, |d, cx| d.open_file(p, cx));
+    } else {
+        warn(cx, "doc.outside");
+    }
+}
+
 fn warn(cx: &mut App, key: &str) {
     let title = cx.global::<I18n>().t(key);
     Toasts::show(ToastInput { title: title.into(), description: None, tone: ToastTone::Warning, timeout_ms: None, action: None }, cx);

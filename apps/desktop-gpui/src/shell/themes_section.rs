@@ -376,8 +376,8 @@ impl Render for ThemesSection {
                     .p(t.space(2))
                     .rounded(t.rem(rem::RADIUS_LG))
                     .border_1()
-                    .border_color(if on { t.colors.focus } else { t.colors.border_soft })
-                    .bg(t.colors.raised)
+                    .border_color(t.colors.border_soft)
+                    .bg(if on { t.colors.hover } else { t.colors.raised })
                     .child(preview)
                     .child(
                         div()
@@ -421,7 +421,7 @@ impl Render for ThemesSection {
                                         .flex_none()
                                         .rounded(px(4.))
                                         .border_1()
-                                        .border_color(if is_open { t.colors.focus } else { t.colors.border })
+                                        .border_color(t.colors.border)
                                         .bg(swc)
                                         .cursor_pointer()
                                         .on_click(move |_, _, cx| {

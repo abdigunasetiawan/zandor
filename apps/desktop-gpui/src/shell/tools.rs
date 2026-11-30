@@ -13,6 +13,7 @@ use gpui::{div, prelude::*, AnyElement, Context, Entity, FontWeight, IntoElement
 pub struct ToolsHost {
     pub tool: ToolId,
     session_files: Option<Entity<super::session_tools::SessionFiles>>,
+    explorer: Option<Entity<super::files_tree::FilesTree>>,
     session_activity: Option<Entity<super::session_tools::SessionActivity>>,
     info_panel: Option<Entity<super::overview_panel::OverviewPanel>>,
     git_panel: Option<Entity<super::git_panel::GitPanel>>,
@@ -66,6 +67,7 @@ impl ToolsHost {
         let mut me = Self {
             tool: ToolId::Terminal,
             session_files: None,
+            explorer: None,
             session_activity: None,
             info_panel: None,
             git_panel: None,
@@ -163,6 +165,10 @@ impl ToolsHost {
 
     fn render_files(&mut self, cx: &mut Context<Self>) -> AnyElement {
         self.session_files.get_or_insert_with(|| cx.new(super::session_tools::SessionFiles::new)).clone().into_any_element()
+    }
+
+    fn render_explorer(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        self.explorer.get_or_insert_with(|| cx.new(super::files_tree::FilesTree::new)).clone().into_any_element()
     }
 
     fn render_changes(&mut self, t: &Theme, i: &I18n, cx: &mut Context<Self>) -> AnyElement {
@@ -476,6 +482,7 @@ impl Render for ToolsHost {
         let body = match self.tool {
             ToolId::Git => self.render_git(cx),
             ToolId::Files => self.render_files(cx),
+            ToolId::Explorer => self.render_explorer(cx),
             ToolId::Changes => self.render_changes(&t, &i, cx),
             ToolId::Jobs => self.render_jobs(cx),
             ToolId::Info => self.info_panel.get_or_insert_with(|| cx.new(super::overview_panel::OverviewPanel::new)).clone().into_any_element(),

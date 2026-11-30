@@ -1,8 +1,10 @@
 //! Tab Files — port FilesTree.tsx: pohon berkas nyata dari folder kerja aktif (project atau folder sesi Chat), dimuat
 //! malas per folder lewat engine (GET /file?path=). Kepala: nama project (ganti project), berkas/folder baru, tutup/buka
 //! semua, muat ulang; kolom cari (membuka semua folder sekali, dibatasi MAX_EXPAND). Klik berkas membukanya di Panel 3.
+use crate::core::chat_store::ChatStore;
 use crate::core::engine::FileNode;
 use crate::core::projects::ProjectStore;
+use crate::core::types::{PartKind, SessionRunStatus, ToolStatus};
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
 use crate::ui::{
@@ -93,6 +95,24 @@ pub struct FilesTree {
     /// Menu klik-kanan terbuka di posisi ini; menu unggah (tombol kepala).
     ctx: Option<Point<Pixels>>,
     upload_menu: bool,
+    /// Pelacak perubahan dari agent: (session_id, jumlah tool berkas selesai, jumlah pesan, idle?).
+    chat_sig: Option<(String, usize, usize, bool, bool)>,
+}
+
+fn is_fs_tool(tool: &str) -> bool {
+    let t = tool.to_ascii_lowercase();
+    matches!(t.as_str(), "write" | "edit" | "multiedit" | "apply_patch" | "patch" | "bash" | "shell" | "delete" | "remove" | "move" | "rename" | "mkdir" | "copy")
+        || t.contains("write")
+        || t.contains("edit")
+        || t.contains("patch")
+        || t.contains("bash")
+        || t.contains("shell")
+        || t.contains("create")
+        || t.contains("delete")
+        || t.contains("remove")
+        || t.contains("rename")
+        || t.contains("move")
+        || t.contains("mkdir")
 }
 
 impl FilesTree {
@@ -124,9 +144,47 @@ impl FilesTree {
         .detach();
         let store = ProjectStore::global(cx);
         cx.observe(&store, |s, _, cx| s.sync(cx)).detach();
-        let mut me = Self { root: None, engine_ready: false, listings: HashMap::new(), open: HashSet::new(), query, searched: false, capped: false, creating: None, name, project_menu: false, selected: None, focus: cx.focus_handle(), clip: None, ctx: None, upload_menu: false };
+        cx.observe(&ChatStore::global(cx), |s, _, cx| s.check_agent_changes(cx)).detach();
+        let mut me = Self { root: None, engine_ready: false, listings: HashMap::new(), open: HashSet::new(), query, searched: false, capped: false, creating: None, name, project_menu: false, selected: None, focus: cx.focus_handle(), clip: None, ctx: None, upload_menu: false, chat_sig: None };
         me.sync(cx);
         me
+    }
+
+    fn check_agent_changes(&mut self, cx: &mut Context<Self>) {
+        if self.root.is_none() || !self.engine_ready {
+            return;
+        }
+        let Some(sid) = ProjectStore::global(cx).read(cx).selection.session_id.clone() else {
+            self.chat_sig = None;
+            return;
+        };
+        let Some(chat) = ChatStore::global(cx).read(cx).sessions.get(&sid).cloned() else {
+            return;
+        };
+        let mut fs_done = 0usize;
+        for m in &chat.messages {
+            for p in &m.parts {
+                if let PartKind::Tool { tool, state, .. } = &p.kind {
+                    if state.status == ToolStatus::Completed && is_fs_tool(tool) {
+                        fs_done += 1;
+                    }
+                }
+            }
+        }
+        let is_idle = chat.status == SessionRunStatus::Idle;
+        // Jawaban mulai mengalir = giliran sudah terkirim ke agent; lampiran (ACP) sudah disalin ke folder sesi.
+        let started = chat.messages.last().is_some_and(|m| !m.parts.is_empty());
+        let next = (sid.clone(), fs_done, chat.messages.len(), is_idle, started);
+        let should_refresh = match &self.chat_sig {
+            Some((prev_sid, prev_done, prev_len, prev_idle, prev_started)) if prev_sid == &sid => {
+                fs_done > *prev_done || (is_idle && !*prev_idle) || chat.messages.len() > *prev_len || (started && !*prev_started)
+            }
+            _ => false,
+        };
+        self.chat_sig = Some(next);
+        if should_refresh {
+            self.refresh(cx);
+        }
     }
 
     /// Folder kerja aktif: sesi terpilih → direktorinya; atau project terpilih.
@@ -666,6 +724,7 @@ impl Render for FilesTree {
                     button("ftree-project")
                         .size(ControlSize::Sm)
                         .variant(ButtonVariant::Ghost)
+                        .align_start(true)
                         .tooltip_text(i.t("files.switchProject"))
                         .child(icon("folder").size(IconSize::Sm))
                         .child(div().min_w_0().truncate().child(cur_name.unwrap_or_else(|| i.t("files.pickProject"))))

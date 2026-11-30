@@ -1314,20 +1314,24 @@ impl Render for TextInput {
             }));
         }
         let t = cx.global::<Theme>().clone();
-        let focused = self.focus_handle.is_focused(window);
+        // Tanpa border/ring fokus (kursor menandai fokus); hanya invalid yang memakai warna danger.
         let border = if self.invalid {
             t.colors.danger
-        } else if focused {
-            t.colors.border_strong
         } else {
-            t.colors.border
+            t.colors.border_soft
         };
         let el = div()
             .flex()
             .items_center()
             .w_full()
-            .when(!self.multiline, |d| d.h(t.rem(self.size.height_rem())))
-            .when(self.multiline, |d| d.min_h(t.rem(self.min_height_rem.unwrap_or_else(|| self.size.height_rem()))).py(t.space(2)).items_start())
+            .when(!self.multiline, |d| {
+                if self.bare {
+                    d.h(t.rem(self.size.height_rem()))
+                } else {
+                    d.h(t.rem(self.size.input_height_rem()))
+                }
+            })
+            .when(self.multiline, |d| d.min_h(t.rem(self.min_height_rem.unwrap_or_else(|| self.size.input_height_rem()))).py(t.space(2)).items_start())
             .when(!self.bare, |d| d.px(t.space(3)).border_1().border_color(border).rounded(t.rem(crate::theme::rem::RADIUS_MD)).bg(t.colors.surface))
             .when(self.bare && self.multiline, |d| d.py_0().min_h(t.rem(crate::theme::rem::CONTROL_LG * 1.2)))
             .text_color(if self.lang.is_some() { t.colors.code_fg.unwrap_or(t.colors.fg) } else { t.colors.fg })

@@ -141,7 +141,7 @@ impl ChatPanel {
         self.chat.update(cx, |c, cx| {
             c.switch_model(sid.as_deref(), r, cx);
         });
-        self.close_picker(cx);
+        cx.notify();
     }
 
     /// Baris model (ModelRow): pilih, status ping, uji, sematkan.
@@ -219,8 +219,9 @@ impl ChatPanel {
         let open = !self.picker.folded.contains(id);
         let key = id.to_string();
         div()
-                    .pt(t.space(1))
-                    .child(div()
+            .pt(t.space(1))
+            .child(
+                div()
                     .id(SharedString::from(format!("msec-{id}")))
                     .flex()
                     .items_center()
@@ -237,7 +238,7 @@ impl ChatPanel {
                         }
                         cx.notify();
                     }))
-                    .child(icon(if open { "chevron_down" } else { "chevron_right" }).size(IconSize::Sm))
+                    .child(div().flex().flex_none().items_center().justify_center().pb(gpui::px(1.)).child(icon(if open { "chevron_down" } else { "chevron_right" }).size(IconSize::Sm)))
                     .child(title)
                     .child(div().text_color(t.colors.fg_subtle).font_weight(FontWeight::NORMAL).child(format!("({count})"))),
             )
@@ -251,7 +252,7 @@ impl ChatPanel {
             .flex()
             .items_center()
             .gap(t.space(2))
-            .px(t.space(1))
+            .px(t.space(2))
             .py(t.space(1))
             .rounded(t.rem(rem::RADIUS_MD))
             .cursor_pointer()
@@ -262,11 +263,18 @@ impl ChatPanel {
                 }
                 cx.notify();
             }))
-            .child(icon(if is_open { "chevron_down" } else { "chevron_right" }).size(IconSize::Sm))
+            .child(div().flex().flex_none().items_center().justify_center().pb(gpui::px(1.)).child(icon(if is_open { "chevron_down" } else { "chevron_right" }).size(IconSize::Sm)))
             .child(model_logo_sized(t, cx, Some(id), None, name, false, &format!("mgl-{id}"), rem::ICON_SM))
-            .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(name.to_string()))
-            .child(div().small(t).text_color(t.colors.fg_subtle).child(format!("({n})")))
-            .child(div().flex_1())
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap(t.space(1))
+                    .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(name.to_string()))
+                    .child(div().flex_none().small(t).text_color(t.colors.fg_subtle).child(format!("({n})"))),
+            )
             .into_any_element()
     }
 
@@ -287,16 +295,16 @@ impl ChatPanel {
             entries.push(MpEntry::Empty);
         }
         let open = |id: &str| !self.picker.folded.contains(id);
-        if !recent.is_empty() {
-            entries.push(MpEntry::Sec("recent", i.t("mp.recent"), recent.len()));
-            if open("recent") {
-                entries.extend(recent.into_iter().map(|m| MpEntry::Row(m, true, "recent", false)));
-            }
-        }
         if !pinned.is_empty() {
             entries.push(MpEntry::Sec("pinned", i.t("mp.pinned"), pinned.len()));
             if open("pinned") {
                 entries.extend(pinned.into_iter().map(|m| MpEntry::Row(m, true, "pin", false)));
+            }
+        }
+        if !recent.is_empty() {
+            entries.push(MpEntry::Sec("recent", i.t("mp.recent"), recent.len()));
+            if open("recent") {
+                entries.extend(recent.into_iter().map(|m| MpEntry::Row(m, true, "recent", false)));
             }
         }
         if !shown.is_empty() {
@@ -337,7 +345,7 @@ impl ChatPanel {
                     MpEntry::Empty => crate::ui::empty_state("bot", "", i.t("mp.none")).compact(true).into_any_element(),
                     MpEntry::Sec(id, title, n) => this.section_head(&t, id, title, n, cx),
                     MpEntry::Group(id, name, n, o) => this.group_head(&t, &id, &name, n, o, cx),
-                    MpEntry::Row(m, prov, scope, indent) => div().pb(t.space(1)).when(indent, |d| d.pl(t.space(4))).child(this.model_row(&t, &i, &m, prov, scope, cx)).into_any_element(),
+                    MpEntry::Row(m, prov, scope, indent) => div().pb(t.space(1)).when(indent, |d| d.pl(t.space(5))).child(this.model_row(&t, &i, &m, prov, scope, cx)).into_any_element(),
                 }
             })
         })
@@ -652,24 +660,116 @@ impl ChatPanel {
             .into_any_element()
     }
 
+    /// Kolom 3 popover: pemilih tingkat reasoning (varian) untuk model aktif.
+    fn picker_reasoning_col(&self, t: &Theme, i: &I18n, current: Option<&ModelOption>, cx: &mut Context<Self>) -> AnyElement {
+        let active_var = self.chat.read(cx).variant.clone().unwrap_or_default();
+        let vars = current.map(|m| m.variants.clone()).unwrap_or_default();
+        let def_var = current.and_then(|m| m.default_variant.clone());
+        // Tanpa pilihan eksplisit, yang terpilih = bawaan provider (bila ada).
+        let effective = if active_var.is_empty() { def_var.clone().unwrap_or_default() } else { active_var.clone() };
+        let header = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(t.space(2))
+            .pb(t.space(2))
+            .border_b_1()
+            .border_color(t.colors.border)
+            .child(div().flex_none().typo(t, crate::theme::LABEL).text_color(t.colors.fg_muted).child(i.t("chat.variant")))
+            .children(current.map(|m| div().min_w_0().small(t).text_color(t.colors.fg_subtle).truncate().child(m.name.clone())));
+
+        let body: AnyElement = if vars.is_empty() {
+            div()
+                .pt(t.space(2))
+                .small(t)
+                .text_color(t.colors.fg_subtle)
+                .child(match def_var.as_deref() {
+                    Some(v) => i.tp("chat.variant.defaultOf", &[("value", v)]),
+                    None => i.t("chat.variant.default"),
+                })
+                .into_any_element()
+        } else {
+            let def_tag = i.t("chat.variant.default");
+            div()
+                .id("mp-reasoning-list")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .gap(t.space(1))
+                .pt(t.space(2))
+                .children(vars.into_iter().map(|val| {
+                    let selected = effective == val;
+                    let is_def = def_var.as_deref() == Some(val.as_str());
+                    // Memilih bawaan provider = tanpa override.
+                    let v_click = if is_def { String::new() } else { val.clone() };
+                    let row_id = format!("mpr-{val}");
+                    let label = val.clone();
+                    let def_tag = def_tag.clone();
+                    div()
+                        .id(SharedString::from(row_id))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(t.space(2))
+                        .px(t.space(2))
+                        .py(t.space(1))
+                        .rounded(t.rem(rem::RADIUS_MD))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(t.colors.hover))
+                        .when(selected, |d| d.bg(t.colors.active).font_weight(FontWeight::MEDIUM))
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.chat.update(cx, |c, cx| c.set_variant((!v_click.is_empty()).then(|| v_click.clone()), cx));
+                            s.close_picker(cx);
+                        }))
+                        .child(div().min_w_0().truncate().child(label))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap(t.space(1))
+                                .when(is_def, |d| d.child(div().small(t).text_color(t.colors.fg_subtle).child(def_tag)))
+                                .when(selected, |d| d.child(icon("check").size(IconSize::Sm).color(t.colors.fg))),
+                        )
+                }))
+                .into_any_element()
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(t.rem(11.))
+            .h_full()
+            .pl(t.space(2))
+            .border_l_1()
+            .border_color(t.colors.border)
+            .child(header)
+            .child(body)
+            .into_any_element()
+    }
+
     /// Pemicu + popover pemilih model.
-    /// `joined`: ada kontrol yang menyambung di kanan (pemilih varian) → sudut kanan tombol siku.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn model_picker(&mut self, t: &Theme, i: &I18n, joined: bool, compact: bool, max_w_rem: f32, viewport_h: gpui::Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn model_picker(&mut self, t: &Theme, i: &I18n, compact: bool, max_w_rem: f32, viewport_h: gpui::Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.models.is_empty() {
             return None;
         }
         let cur_ref = self.chat.read(cx).model.clone();
         let current = cur_ref.as_ref().and_then(|r| self.models.iter().find(|m| m.provider_id == r.provider_id && m.model_id == r.model_id)).cloned();
         let cur_name = current.as_ref().map(|m| m.name.clone()).unwrap_or_else(|| i.t("chat.model"));
+        // Varian penalaran efektif: pilihan pengguna, atau bawaan provider.
+        let reasoning = self.chat.read(cx).variant.clone().filter(|v| !v.is_empty()).or_else(|| current.as_ref().and_then(|m| m.default_variant.clone()));
         let trigger = crate::ui::button("chat-model")
             .size(ControlSize::Sm)
             .variant(ButtonVariant::Ghost)
             .round(true)
-            .square_right(joined)
             .tooltip_text(i.tp("mp.open", &[("name", &cur_name)]))
             .child(model_logo(t, cx, current.as_ref().map(|m| m.provider_id.as_str()), current.as_ref().map(|m| m.model_id.as_str()), current.as_ref().map(|m| m.provider_name.as_str()).unwrap_or(""), false, "mp-trigger"))
             .when(!compact, |b| b.child(div().max_w(t.rem(max_w_rem)).truncate().font_family(t.font_code.clone()).child(cur_name)))
+            .when_some(reasoning.filter(|_| !compact), |b, v| b.child(div().flex_none().text_color(t.colors.fg_subtle).child(v)))
             .on_click(cx.listener(|s, _, w, cx| {
                 if s.picker.open {
                     s.close_picker(cx);
@@ -694,14 +794,7 @@ impl ChatPanel {
                 }
             }
             groups.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
-            let mut items = vec![
-                crate::ui::TabItem { value: "models".into(), label: i.t("mp.tab.models").into(), icon: Some("bot"), disabled: false },
-                crate::ui::TabItem { value: "ping".into(), label: i.t("mp.tab.ping").into(), icon: Some("ping"), disabled: false },
-            ];
-            for (id, name, _) in &groups {
-                items.push(crate::ui::TabItem { value: format!("p:{id}").into(), label: name.clone().into(), icon: None, disabled: false });
-            }
-            let tab = self.picker.tab.clone();
+            let tab = if self.picker.tab.is_empty() { "models".to_string() } else { self.picker.tab.clone() };
             let panel = if tab == "ping" {
                 self.picker_ping_tab(t, i, &visible, cx)
             } else if let Some((id, name, ms)) = tab.strip_prefix("p:").and_then(|p| groups.iter().find(|g| g.0 == p)) {
@@ -709,24 +802,79 @@ impl ChatPanel {
             } else {
                 self.picker_models_tab(t, i, &visible, &groups, cx)
             };
+            let show_reasoning = tab != "ping";
+            let reasoning_col = show_reasoning.then(|| self.picker_reasoning_col(t, i, current.as_ref(), cx));
             let me = cx.entity().downgrade();
             let me2 = me.clone();
             let me3 = me.clone();
-            let tabs = crate::ui::tabs("mp-tabs", items, if tab.is_empty() { "models".to_string() } else { tab }).vertical(true).nav(true).leads({
-                let logos: std::collections::HashMap<String, AnyElement> = groups.iter().map(|(id, name, _)| (format!("p:{id}"), model_logo_sized(t, cx, Some(id), None, name, false, &format!("mtl-{id}"), rem::ICON_SM))).collect();
-                let logos = std::cell::RefCell::new(logos);
-                move |v| logos.borrow_mut().remove(v)
-            }).on_change(move |v, w, cx| {
-                me.update(cx, |s, cx| {
-                    s.picker.tab = v.to_string();
-                    let fh = gpui::Focusable::focus_handle(s.mp_search.read(cx), cx);
-                    fh.focus(w, cx);
-                    cx.notify();
-                })
-                .ok();
-            });
+            let rail_btn = |id: String, val: String, tip: String, active: bool, glyph: AnyElement| {
+                let me = me.clone();
+                div()
+                    .id(SharedString::from(id))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(t.rem(rem::CONTROL_MD))
+                    .rounded(t.rem(rem::RADIUS_MD))
+                    .cursor_pointer()
+                    .text_color(if active { t.colors.fg } else { t.colors.fg_muted })
+                    .hover(|s| s.bg(t.colors.hover).text_color(t.colors.fg))
+                    .when(active, |d| d.bg(t.colors.active))
+                    .tooltip(crate::ui::tooltip::text_tooltip(tip.into()))
+                    .on_click(move |_, w, cx| {
+                        let v = val.clone();
+                        me.update(cx, |s, cx| {
+                            s.picker.tab = v;
+                            let fh = gpui::Focusable::focus_handle(s.mp_search.read(cx), cx);
+                            fh.focus(w, cx);
+                            cx.notify();
+                        })
+                        .ok();
+                    })
+                    .child(glyph)
+            };
+            let mut rail = div()
+                .id("mp-tablist")
+                .flex()
+                .flex_col()
+                .items_center()
+                .flex_none()
+                .w(t.rem(2.75))
+                .h_full()
+                .pr(t.space(2))
+                .border_r_1()
+                .border_color(t.colors.border)
+                .gap(t.space(1))
+                .overflow_y_scroll()
+                .child(rail_btn(
+                    "mpt-models".into(),
+                    "models".into(),
+                    i.t("mp.tab.models"),
+                    tab == "models",
+                    icon("star").size(IconSize::Md).into_any_element(),
+                ))
+                .child(rail_btn(
+                    "mpt-ping".into(),
+                    "ping".into(),
+                    i.t("mp.tab.ping"),
+                    tab == "ping",
+                    icon("ping").size(IconSize::Md).into_any_element(),
+                ));
+            if !groups.is_empty() {
+                rail = rail.child(div().w_full().py(t.space(1)).child(crate::ui::divider(t)));
+                for (id, name, _) in &groups {
+                    let v = format!("p:{id}");
+                    rail = rail.child(rail_btn(
+                        format!("mpt-p-{id}"),
+                        v.clone(),
+                        name.clone(),
+                        tab == v,
+                        model_logo_sized(t, cx, Some(id), None, name, false, &format!("mtl-{id}"), rem::ICON_MD),
+                    ));
+                }
+            }
             let pop = crate::ui::popup(t)
-                .w(t.rem(rem::SPACE[7] * 14.))
+                .w(t.rem(34.))
                 // tinggi tetap min(28rem, 50vh): tidak berubah antar tab, isi tab menggulir di dalamnya
                 .h(t.rem(28.))
                 .max_h(viewport_h * 0.5)
@@ -742,8 +890,9 @@ impl ChatPanel {
                         .flex_1()
                         .min_h_0()
                         .gap(t.space(2))
-                        .child(div().id("mp-tablist").flex_none().w(t.rem(9.)).h_full().overflow_y_scroll().child(tabs))
-                        .child(div().flex_1().min_w_0().min_h_0().child(panel)),
+                        .child(rail)
+                        .child(div().flex_1().min_w_0().min_h_0().child(panel))
+                        .children(reasoning_col),
                 )
                 .child(
                     div().flex().justify_end().pt(t.space(1)).border_t_1().border_color(t.colors.border).child(
@@ -771,7 +920,7 @@ mod picker_tests {
     use super::*;
     use crate::netprobe::ProbeResult;
     fn m(p: &str, id: &str, name: &str) -> ModelOption {
-        ModelOption { provider_id: p.into(), provider_name: p.to_uppercase(), model_id: id.into(), name: name.into(), variants: vec![], context_limit: None, output_limit: None, reasoning: None, tool_call: None, attachment: None, inputs: vec![] }
+        ModelOption { provider_id: p.into(), provider_name: p.to_uppercase(), model_id: id.into(), name: name.into(), variants: vec![], default_variant: None, context_limit: None, output_limit: None, reasoning: None, tool_call: None, attachment: None, inputs: vec![] }
     }
     fn done(ok: bool, kind: &str, ms: u64) -> Option<PingState> {
         Some(PingState::Done(ProbeResult { ok, status: Some(200), latency_ms: ms, models: vec![], info: Default::default(), kind: kind.into(), error: None }))

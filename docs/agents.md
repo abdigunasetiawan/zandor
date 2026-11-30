@@ -26,13 +26,27 @@ Kerjakan di branch pengembangan aktif (saat ini **`zandor/release`**, atau branc
 - **Zandor Dev terpisah penuh:** build debug (`dev.cmd`) memakai nama jendela `"Zandor Dev"`, mutex tunggal `Local\Zandor-GPUI-dev-single-instance`,
   folder data `%APPDATA%\ZandorDev`, dan proses `apps/desktop-gpui/target/run/zandor-gpui.exe`. `scripts/dev-watch.ps1` hanya
   mengelola proses di dalam folder repo.
-- **Iterasi build cepat (tanpa menunggu build rilis lama):** `scripts/dev-watch.ps1` mendeteksi otomatis `rust-lld.exe` (`lld-link`)
-  dari `rustc --print sysroot` lewat `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER`, `[profile.dev]` memakai
-  `opt-level = 0, debug = 0` (dependensi tetap `opt-level = 3`), dan `dev-watch.ps1` memakai `CARGO_INCREMENTAL=1`.
-  Saat menyelesaikan fitur/perbaikan harian:
-  1. Verifikasi dengan `cargo test --offline` (atau filter tes terkait, lalu `cargo test --offline` penuh).
-  2. **Jangan** menjalankan `cargo build --release --offline` di setiap perubahan kecil bila tidak sedang mengaudit performa
-     atau menyiapkan rilis — biarkan `dev.cmd` melakukan build debug inkremental.
+- **Iterasi build cepat & alur banyak sesi (anti-lambat & anti-lock):**
+  - `[profile.dev]` memakai `opt-level = 0, debug = 0`, sedangkan `[profile.dev.package."*"]` memakai `opt-level = 3` (agar UI GPUI mulus). Karena ~500 dependensi (`windows`, `gpui`, `webview2-com-sys`, `whisper-rs-sys`) dikompilasi `opt-level = 3`, **semua proses Cargo wajib memakai konfigurasi linker yang persis sama** lewat `%USERPROFILE%\.cargo\config.toml`:
+    ```toml
+    [build]
+    incremental = true
+
+    [target.x86_64-pc-windows-msvc]
+    linker = "<sysroot>/lib/rustlib/x86_64-pc-windows-msvc/bin/rust-lld.exe"
+    ```
+    (Perbarui path bila versi di `rust-toolchain.toml` naik.) **Dilarang** menyetel `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER` atau `RUSTFLAGS` ad-hoc di terminal agen karena mengubah hash fingerprint Cargo dan memicu rebuild ulang seluruh dependensi (3–5 menit) setiap kali bergantian dengan `dev.cmd`.
+  - **Alur verifikasi cepat harian:**
+    1. Saat masih mengedit: pakai `cargo check --offline --tests` (tanpa tahap linking, selesai dalam beberapa detik).
+    2. Saat verifikasi fitur: pakai filter modul terkait dulu, misalnya `cargo test --offline <nama_modul>`. Jalankan `cargo test --offline` penuh sekali saja saat finalisasi/gabungan (bukan berulang-ulang di setiap edit kecil).
+    3. **Jangan** menjalankan `cargo build --release --offline` di setiap perubahan kecil bila tidak sedang mengaudit performa atau menyiapkan rilis — biarkan `dev.cmd` melakukan build debug inkremental.
+  - **Jalankan `cargo` di foreground, tunggu sampai selesai (anti-macet):** panggil `cargo check`/`cargo test` sebagai perintah biasa dengan timeout alat ≥ 600 detik, lalu baca hasilnya langsung. **Dilarang** melepasnya ke latar belakang lalu menunggu lewat jadwal/polling ("cek lagi nanti", *Run schedule*, `sleep`): pada beberapa penyedia (terutama antigravity/gemini) notifikasi selesai tidak pernah datang sehingga sesi diam puluhan menit dengan status "running" padahal proses Cargo sudah hilang. Bila alat memaksa latar belakang, segera tunggu hasilnya dengan alat tunggu milik penyedia (mis. `t3_background_wait`), bukan jadwal.
+  - **Koordinasi bila banyak sesi AI berjalan paralel:**
+    - **Satu sesi verifikator:** pada satu waktu hanya **satu** sesi yang menjalankan `cargo` di satu checkout. Sesi lain cukup menyelesaikan edit kode lalu menyerahkan verifikasi ke sesi tersebut (atau ke pemilik); jangan antre menunggu `.cargo-lock` sambil polling.
+    - **Jangan menjalankan beberapa `cargo test --offline` bersamaan di 1 checkout:** Cargo mengunci `apps/desktop-gpui/target/.cargo-lock` secara eksklusif sehingga sesi lain tetap dipaksa antre serial, dan edit yang belum selesai dari sesi lain bisa menggagalkan compile. Cek dulu apakah ada proses `cargo`/`rustc` aktif sebelum menjalankan build/test.
+    - **Pola 1 (banyak sesi di 1 checkout):** tiap sesi menyelesaikan edit kode (+ `cargo check --offline --tests` bila tidak ada proses Cargo lain yang aktif). Bila muncul error kompilasi di file yang sedang dikerjakan sesi lain, jangan ubah file tersebut; laporkan jujur, lalu jalankan **1× `cargo test --offline` gabungan** dan `bun scripts/bump-dev-build.ts` setelah seluruh sesi selesai.
+    - **Pola 2 (banyak sesi di git worktree terpisah):** lebih aman dari bentrok kode, tetapi tiap worktree baru memiliki folder `target/` sendiri (build awal dependensi ~3–5 menit, bisa dipercepat dengan `sccache` jika dipasang). Tetap hindari menjalankan 3+ kompilasi berat serentak agar CPU/disk tidak jenuh.
+    - **Tips `dev.cmd`:** saat menjalankan 3+ sesi edit berat bersamaan di 1 checkout, menutup/menjeda sementara `dev.cmd` mencegah rebutan `.cargo-lock` di sela-sela simpanan file; nyalakan lagi saat ingin menguji hasil di Zandor Dev.
 - **Penanda versi build dev (wajib di akhir pesan):** di panel Sidebar di bawah username, build dev menampilkan
   `v<ZANDOR_VERSION> · <ZANDOR_DEV_BUILD>` (dari `apps/desktop-gpui/dev-build.txt`, di-gitignore). Setiap kali selesai
   menyelesaikan fitur atau perbaikan pada masa development:
@@ -66,10 +80,12 @@ Kerjakan di branch pengembangan aktif (saat ini **`zandor/release`**, atau branc
 
 ## Cek sebelum menyerahkan pekerjaan
 
-**Rust GPUI (utama)** — jalankan dari `apps/desktop-gpui`:
+**Rust GPUI (utama)** — jalankan dari `apps/desktop-gpui` (pastikan tidak ada proses `cargo`/`rustc` lain yang sedang memegang lock):
 
 ```
-cargo test --offline
+cargo check --offline --tests           # cepat untuk iterasi (tanpa linking)
+cargo test --offline <filter_modul>     # verifikasi fitur terkait
+cargo test --offline                    # jalankan 1× saja untuk verifikasi akhir/gabungan
 bun ../../scripts/bump-dev-build.ts     # wajib di akhir fitur dev; cantumkan hasilnya di akhir pesan
 # hanya bila mengaudit performa/visual akhir atau menyiapkan rilis:
 CARGO_INCREMENTAL=0 cargo build --release --offline

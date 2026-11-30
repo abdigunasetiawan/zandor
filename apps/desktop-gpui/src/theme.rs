@@ -237,6 +237,10 @@ pub mod rem {
     pub const CONTROL_SM: f32 = 1.5;
     pub const CONTROL_MD: f32 = 2.0;
     pub const CONTROL_LG: f32 = 2.5;
+    /// Tinggi nyaman khusus elemen input teks & kotak pencarian (tidak pernah sekecil `CONTROL_SM` 24px).
+    pub const INPUT_SM: f32 = 2.0;
+    pub const INPUT_MD: f32 = 2.25;
+    pub const INPUT_LG: f32 = 2.5;
     pub const ICON_SM: f32 = 0.875;
     pub const ICON_MD: f32 = 1.0;
     pub const ICON_LG: f32 = 1.25;

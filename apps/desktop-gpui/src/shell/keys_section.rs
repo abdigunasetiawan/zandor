@@ -82,8 +82,8 @@ impl Render for KeysSection {
                     .p(t.space(3))
                     .rounded(t.rem(rem::RADIUS_LG))
                     .border_1()
-                    .border_color(if capturing { t.colors.focus } else { t.colors.border_soft })
-                    .bg(t.colors.raised)
+                    .border_color(t.colors.border_soft)
+                    .bg(if capturing { t.colors.hover } else { t.colors.raised })
                     .child(
                         div()
                             .flex()

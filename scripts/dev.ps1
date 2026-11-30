@@ -1,6 +1,6 @@
 # Skrip tunggal development: monitor CPU/RAM di jendela samping + dev-watch (rebuild/restart) di jendela ini.
 # Pakai lewat dev.cmd di root. Parameter: -Auto (restart otomatis), -NoMonitor, -DebounceMs.
-param([switch]$Auto, [switch]$NoMonitor, [int]$DebounceMs = 600)
+param([switch]$Auto, [switch]$NoMonitor, [int]$DebounceMs = 1500)
 
 $ErrorActionPreference = 'Stop'
 $monitor = $null

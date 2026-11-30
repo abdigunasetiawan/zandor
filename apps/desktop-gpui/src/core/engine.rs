@@ -50,6 +50,7 @@ pub struct ModelOption {
     pub model_id: String,
     pub name: String,
     pub variants: Vec<String>,
+    pub default_variant: Option<String>,
     pub context_limit: Option<u64>,
     pub output_limit: Option<u64>,
     pub reasoning: Option<bool>,
@@ -372,6 +373,7 @@ impl EngineApi {
                     model_id: sv(m, "id"),
                     name: sv(m, "name"),
                     variants: m.get("variants").and_then(Value::as_object).map(|o| o.keys().cloned().collect()).unwrap_or_default(),
+                    default_variant: None,
                     context_limit: limit.and_then(|l| l.get("context")).and_then(Value::as_u64).filter(|v| *v > 0),
                     output_limit: limit.and_then(|l| l.get("output")).and_then(Value::as_u64).filter(|v| *v > 0),
                     reasoning: caps.map(|c| c.get("reasoning").and_then(Value::as_bool).unwrap_or(false)),
@@ -405,7 +407,9 @@ impl EngineApi {
         Ok(v)
     }
     pub fn list_questions(&self, dir: &str) -> Result<Vec<QuestionRequest>> {
-        Ok(arr(self.get("/question", Some(dir), &[])?).iter().filter_map(to_question).collect())
+        let mut v: Vec<QuestionRequest> = arr(self.get("/question", Some(dir), &[])?).iter().filter_map(to_question).collect();
+        v.extend(super::acp::host().questions());
+        Ok(v)
     }
     /// Status jalan sesi menurut engine (`GET /session/status`: hanya sesi yang sedang jalan yang tercantum).
     /// Ini sumber kebenaran: pesan asisten tanpa `completed` bisa saja yatim karena engine sempat dimatikan.
@@ -423,9 +427,18 @@ impl EngineApi {
         Ok(to_todos(Some(&self.get(&format!("/session/{id}/todo"), Some(dir), &[])?)))
     }
     pub fn reply_question(&self, dir: &str, req: &str, answers: Vec<Vec<String>>) -> Result<()> {
+        // Pertanyaan dari agent ACP (`zandor_question`): jawaban dikirim ke server MCP lewat folder kontrol.
+        if let Some(ctl) = req.strip_prefix(crate::shell::agent_control::QUESTION_PREFIX) {
+            super::acp::host().question_done(req);
+            return crate::control::reply(&crate::shell::agent_control::control_dir(), ctl, &json!({ "ok": true, "result": answers })).map_err(EngineError);
+        }
         self.post(&format!("/question/{req}/reply"), Some(dir), json!({ "answers": answers })).map(|_| ())
     }
     pub fn reject_question(&self, dir: &str, req: &str) -> Result<()> {
+        if let Some(ctl) = req.strip_prefix(crate::shell::agent_control::QUESTION_PREFIX) {
+            super::acp::host().question_done(req);
+            return crate::control::reply(&crate::shell::agent_control::control_dir(), ctl, &json!({ "ok": true, "result": "Pengguna melewati pertanyaan ini; lanjutkan dengan asumsi yang wajar atau tanyakan lewat teks." })).map_err(EngineError);
+        }
         self.post(&format!("/question/{req}/reject"), Some(dir), json!({})).map(|_| ())
     }
     pub fn send_prompt(
@@ -453,6 +466,10 @@ impl EngineApi {
     ) -> Result<()> {
         let acp = super::acp::host();
         if let Some(m) = model.filter(|m| super::acp::is_acp_provider(&m.provider_id)) {
+            // Agent CLI berjalan di komputer ini; folder project remote ada di mesin lain.
+            if self.target(Some(dir)).0 != self.info.url.trim_end_matches('/') {
+                return Err(EngineError("Agent CLI (Claude Code, Codex, Antigravity) berjalan di komputer ini dan tidak bisa bekerja di project remote. Pilih model lain untuk project ini.".into()));
+            }
             // Agent ACP: riwayat sesi (engine + ACP) dioper bila agent belum melihatnya.
             let history = self.list_messages(dir, id).unwrap_or_default();
             // OpenCode tidak melihat giliran ACP, jadi tidak membuat judul dari pesan pertama. Beri judul sementara
@@ -471,12 +488,28 @@ impl EngineApi {
             }
             return acp.prompt(dir, id, text, &m.provider_id, &m.model_id, variant, files, synthetic, history).map_err(EngineError);
         }
+        // Lampiran disalin ke folder sesi (tampil di struktur folder); `data:` tetap dikirim apa adanya.
+        let files = &super::attachments::copy_into_dir(dir, files, |_| true);
         let mut parts = vec![json!({ "type": "text", "text": text })];
         parts.extend(attachment_parts(files));
         parts.extend(synthetic.iter().map(|s| json!({ "type": "text", "synthetic": true, "text": s })));
         // Kembali dari agent ACP ke model engine: giliran ACP yang belum dilihat engine dioper sebagai catatan.
-        if let Some(note) = acp.opencode_handoff(id) {
-            parts.push(json!({ "type": "text", "synthetic": true, "text": note }));
+        if acp.handoff_pending(id) {
+            // Anggaran dari jendela model tujuan, dikurangi konteks engine yang sudah ada (giliran engine terakhir).
+            use super::context_policy::{estimate_tokens, handoff_budget, model_limit};
+            let native = self
+                .list_messages(dir, id)
+                .unwrap_or_default()
+                .iter()
+                .rev()
+                .filter(|m| !m.info.provider_id.as_deref().is_some_and(super::acp::is_acp_provider))
+                .find_map(|m| m.info.tokens.as_ref().map(|t| t.input as u64))
+                .unwrap_or(0);
+            let window = model.and_then(|m| model_limit(&m.provider_id, &m.model_id));
+            let budget = handoff_budget(window, native, estimate_tokens(text));
+            if let Some(note) = acp.opencode_handoff(id, budget as usize * 4) {
+                parts.push(json!({ "type": "text", "synthetic": true, "text": note }));
+            }
         }
         let mut body = json!({ "parts": parts });
         if let Some(m) = model {
@@ -492,6 +525,24 @@ impl EngineApi {
     }
     /// Diff satu giliran (`message_id` = pesan pengguna pembuka giliran); None = seluruh sesi.
     pub fn session_diff_for(&self, dir: &str, id: &str, message_id: Option<&str>) -> Result<Vec<SessionFileDiff>> {
+        let acp = super::acp::host();
+        // Giliran agent ACP: engine tidak mengenal pesannya; diff disusun dari tool edit/write di transkrip ACP.
+        if let Some(m) = message_id.filter(|m| acp.owns_message(id, m)) {
+            return Ok(acp.file_changes(id, dir, Some(m)));
+        }
+        let mut out = self.engine_diff(dir, id, message_id)?;
+        if message_id.is_none() {
+            // Sesi campuran/murni ACP: tambahkan berkas yang diubah agent ACP dan tidak tercatat engine.
+            for d in acp.file_changes(id, dir, None) {
+                let f = d.file.replace('\\', "/").to_lowercase();
+                if !out.iter().any(|o| o.file.replace('\\', "/").to_lowercase() == f) {
+                    out.push(d);
+                }
+            }
+        }
+        Ok(out)
+    }
+    fn engine_diff(&self, dir: &str, id: &str, message_id: Option<&str>) -> Result<Vec<SessionFileDiff>> {
         let extra: Vec<(&str, String)> = message_id.map(|m| ("messageID", m.to_string())).into_iter().collect();
         Ok(arr(self.get(&format!("/session/{id}/diff"), Some(dir), &extra)?)
             .iter()
@@ -506,7 +557,9 @@ impl EngineApi {
     }
     pub fn get_revert(&self, dir: &str, id: &str) -> Result<Option<String>> {
         let r = self.get(&format!("/session/{id}"), Some(dir), &[])?;
-        Ok(r.get("revert").and_then(|x| x.get("messageID")).and_then(Value::as_str).map(String::from))
+        let engine = r.get("revert").and_then(|x| x.get("messageID")).and_then(Value::as_str).map(String::from);
+        // Revert yang hanya mengenai pesan agent ACP disimpan host ACP (bisa di-unrevert).
+        Ok(engine.or_else(|| super::acp::host().reverted_from(id)))
     }
     /// Waktu dibuat pesan engine pertama yang dibuat sejak `t` (untuk memotong bagian engine di sesi campuran).
     fn engine_message_from(&self, dir: &str, id: &str, t: f64) -> Option<String> {
@@ -515,9 +568,9 @@ impl EngineApi {
     pub fn revert(&self, dir: &str, id: &str, message_id: &str) -> Result<()> {
         let acp = super::acp::host();
         if acp.owns_message(id, message_id) {
-            // Pesan agent ACP: potong transkrip lokal (tidak bisa di-unrevert) dan bagian engine sesudahnya.
+            // Pesan agent ACP: potong transkrip lokal (disimpan untuk unrevert) dan bagian engine sesudahnya.
             let t = acp.message_created(id, message_id).unwrap_or(0.);
-            acp.truncate(id, Some(message_id), None);
+            acp.revert(id, Some(message_id), None);
             if let Some(m) = self.engine_message_from(dir, id, t) {
                 self.post(&format!("/session/{id}/revert"), Some(dir), json!({ "messageID": m }))?;
             }
@@ -526,9 +579,13 @@ impl EngineApi {
         self.post(&format!("/session/{id}/revert"), Some(dir), json!({ "messageID": message_id }))?;
         // Giliran ACP sesudah pesan ini ikut dibuang.
         if let Some(t) = self.list_messages(dir, id).ok().and_then(|v| v.into_iter().find(|m| m.info.id == message_id)).map(|m| m.info.created) {
-            acp.truncate(id, None, Some(t));
+            acp.revert(id, None, Some(t));
         }
         Ok(())
+    }
+    /// Catat isi berkas sebelum rewind memulihkannya, agar unrevert sesi ACP bisa menulisnya kembali.
+    pub fn stash_redo_files(&self, id: &str, files: Vec<(String, Option<String>)>) {
+        super::acp::host().stash_files(id, files);
     }
     pub fn delete_message(&self, dir: &str, id: &str, message_id: &str) -> Result<()> {
         let acp = super::acp::host();
@@ -541,7 +598,13 @@ impl EngineApi {
         self.call("DELETE", &self.url(&format!("/session/{id}/message/{message_id}"), Some(dir), &[]), None).map(|_| ())
     }
     pub fn unrevert(&self, dir: &str, id: &str) -> Result<()> {
-        self.post(&format!("/session/{id}/unrevert"), Some(dir), json!({})).map(|_| ())
+        let acp = super::acp::host().unrevert(id).map_err(EngineError)?;
+        match self.post(&format!("/session/{id}/unrevert"), Some(dir), json!({})) {
+            Ok(_) => Ok(()),
+            // sesi yang hanya berisi pesan agent ACP: engine tidak punya apa-apa untuk dikembalikan
+            Err(_) if acp => Ok(()),
+            Err(e) => Err(e),
+        }
     }
     pub fn fork(&self, dir: &str, id: &str, message_id: Option<&str>) -> Result<SessionInfo> {
         let acp = super::acp::host();
@@ -586,6 +649,7 @@ impl EngineApi {
             let text = if arguments.trim().is_empty() { format!("/{command}") } else { format!("/{command} {arguments}") };
             return self.send_prompt(dir, id, &text, model, variant, files);
         }
+        let files = &super::attachments::copy_into_dir(dir, files, |_| true);
         let all = attachment_parts(files);
         let file_parts: Vec<Value> = all.iter().filter(|p| p["type"] == "file").cloned().collect();
         let notes: Vec<String> = all.iter().filter(|p| p["type"] == "text").filter_map(|p| p["text"].as_str().map(String::from)).collect();
@@ -622,10 +686,25 @@ impl EngineApi {
         let _ = self.delete_session(dir, &s.id);
         out
     }
+    /// Ringkas sebelum riwayat dioper ke engine/agent lain: ringkasannya harus terlihat di transkrip Zandor, jadi agent
+    /// ACP diringkas Zandor walau punya `/compact` (ringkasan bawaan agent hanya ada di dalam agent itu).
+    pub fn summarize_for_handoff(&self, dir: &str, id: &str, model: &ModelRef) -> Result<()> {
+        if super::acp::is_acp_provider(&model.provider_id) {
+            let history = self.list_messages(dir, id).unwrap_or_default();
+            return super::acp::host().compact(dir, id, &model.provider_id, &model.model_id, history).map_err(EngineError);
+        }
+        self.summarize(dir, id, model)
+    }
     pub fn summarize(&self, dir: &str, id: &str, model: &ModelRef) -> Result<()> {
         if super::acp::is_acp_provider(&model.provider_id) {
-            // Agent ACP mengelola konteksnya sendiri (Claude Code/Codex meringkas otomatis, atau perintah /compact).
-            return self.send_prompt(dir, id, "/compact", Some(model), None, &[]);
+            let acp = super::acp::host();
+            // Agent yang mengiklankan /compact (Claude Code, Codex) meringkas konteksnya sendiri; agent lain diringkas
+            // Zandor lalu dilanjutkan di sesi agent baru (ADR-085).
+            if acp.supports_compact(&model.provider_id) {
+                return self.send_prompt(dir, id, "/compact", Some(model), None, &[]);
+            }
+            let history = self.list_messages(dir, id).unwrap_or_default();
+            return acp.compact(dir, id, &model.provider_id, &model.model_id, history).map_err(EngineError);
         }
         self.post(&format!("/session/{id}/summarize"), Some(dir), json!({ "providerID": model.provider_id, "modelID": model.model_id })).map(|_| ())
     }

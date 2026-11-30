@@ -63,9 +63,6 @@ mod control;
 #[path = "../../desktop/src-tauri/src/netprobe.rs"]
 mod netprobe;
 #[allow(dead_code)]
-#[path = "../../desktop/src-tauri/src/openwork.rs"]
-mod openwork;
-#[allow(dead_code)]
 #[path = "../../desktop/src-tauri/src/liveserver.rs"]
 mod liveserver;
 #[allow(dead_code)]
@@ -106,6 +103,12 @@ use theme::{Theme, ThemeMode};
 mod single_instance;
 
 fn main() {
+    // Server MCP Zandor untuk agent ACP (Claude Code, Codex, Antigravity): proses stdio tanpa jendela, dijalankan
+    // oleh agent itu sendiri. Harus diperiksa sebelum kunci instance tunggal (aplikasi utama sedang berjalan).
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some(core::acp::zandor::MCP_FLAG) {
+        std::process::exit(core::acp::mcp::run(&args[1..]));
+    }
     if !single_instance::acquire_or_activate() {
         return;
     }

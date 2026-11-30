@@ -178,7 +178,8 @@ pub fn permission_risk(req: &PermissionRequest) -> Option<&'static str> {
         "external_directory" => Some("outside"),
         "doom_loop" => Some("loop"),
         "edit" | "write" | "read" | "list" | "glob" | "grep" => texts(req).iter().any(|p| is_secret_path(p)).then_some("secret"),
-        "webfetch" | "websearch" | "codesearch" | "todowrite" | "todoread" | "task" | "skill" | "lsp" => None,
+        // "zandor": tool Zandor milik agent ACP (padanan tool plugin OpenCode yang tidak pernah meminta izin).
+        "webfetch" | "websearch" | "codesearch" | "todowrite" | "todoread" | "task" | "skill" | "lsp" | "zandor" => None,
         "bash" => {
             let cmds = texts(req);
             if cmds.iter().any(|c| env_in_bash(c)) {
@@ -192,6 +193,11 @@ pub fn permission_risk(req: &PermissionRequest) -> Option<&'static str> {
 
 /// Apakah permintaan dijawab otomatis menurut mode.
 pub fn auto_allowed(mode: &str, req: &PermissionRequest) -> bool {
+    // Tool Zandor (agent ACP) disetujui di semua mode, sama seperti tool plugin di OpenCode: aplikasi memvalidasi
+    // aksinya, dan browser punya izin per domain sendiri.
+    if req.permission == "zandor" {
+        return true;
+    }
     match mode {
         "auto-all" => true,
         "auto-edit" => req.permission == "edit",

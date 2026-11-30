@@ -403,8 +403,8 @@ impl RenderOnce for SearchBox {
             .items_center()
             .gap(t.space(2))
             .w_full()
-            .h(t.rem(if self.compact { rem::CONTROL_SM } else { rem::CONTROL_MD }))
-            .px(t.space(2))
+            .h(t.rem(if self.compact { rem::INPUT_SM } else { rem::INPUT_MD }))
+            .px(if self.compact { t.rem(0.625) } else { t.space(3) })
             .border_1()
             .border_color(c.border_soft)
             .rounded(t.rem(self.radius_rem))
@@ -502,7 +502,7 @@ impl RenderOnce for Chip {
             ChipTone::Neutral => (c.surface, c.border_soft, c.fg, c.hover),
             ChipTone::Outline => (gpui::transparent_black(), c.border, c.fg, c.hover),
             ChipTone::Subtle => (c.hover, gpui::transparent_black(), c.fg_muted, c.active),
-            ChipTone::Active => (c.active, c.border_strong, c.fg, c.active),
+            ChipTone::Active => (c.active, c.border_soft, c.fg, c.active),
             ChipTone::Success => (c.success.opacity(0.14), c.success.opacity(0.28), c.success, c.success.opacity(0.22)),
             ChipTone::Warning => (c.warning.opacity(0.14), c.warning.opacity(0.28), c.warning, c.warning.opacity(0.22)),
             ChipTone::Danger => (c.danger.opacity(0.14), c.danger.opacity(0.28), c.danger, c.danger.opacity(0.22)),

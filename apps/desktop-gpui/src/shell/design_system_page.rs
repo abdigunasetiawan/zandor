@@ -246,7 +246,7 @@ impl DesignSystemPage {
                     .p(t.space(2))
                     .rounded(t.rem(rem::RADIUS_LG))
                     .border_1()
-                    .border_color(if on { c.focus } else { c.border_soft })
+                    .border_color(c.border_soft)
                     .bg(if on { c.raised } else { c.surface })
                     .cursor_pointer()
                     .hover(|s| s.bg(c.hover))
@@ -554,7 +554,7 @@ impl DesignSystemPage {
                     .flex_col()
                     .gap(t.space(2))
                     .w(t.rem(22.))
-                    .child(search_box(self.search_demo.clone()).compact(true))
+                    .child(search_box(self.search_demo.clone()))
                     .child(self.input.clone()),
             ))
             .child(demo(

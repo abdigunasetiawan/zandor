@@ -74,6 +74,17 @@ pub fn tokens_from_usage(u: &Value) -> Option<Value> {
 }
 
 /// Nama tool Zandor untuk `kind` ACP (read, edit, delete, move, search, execute, think, fetch, switch_mode, other).
+/// Nama dasar tool Zandor dari nama/judul tool MCP agent: `mcp__zandor__job_start` (Claude), `mcp_zandor_job_start`
+/// (Antigravity), `zandor.job_start` / `zandor/job_start` (Codex), atau nama polos.
+pub fn zandor_tool(name: &str) -> Option<&'static str> {
+    // Judul bisa berupa "Tool: zandor/job_start" atau "Run mcp_zandor_job_start": coba tiap kata.
+    name.split(|c: char| c.is_whitespace() || c == '(' || c == ')').filter(|w| !w.is_empty()).find_map(|w| {
+        let w = w.trim_end_matches(':');
+        let base = ["mcp__zandor__", "mcp_zandor_", "zandor__", "zandor/", "zandor.", "zandor:"].iter().find_map(|p| w.strip_prefix(p))?;
+        super::zandor::TOOL_NAMES.iter().find(|t| **t == base).copied()
+    })
+}
+
 fn tool_name(kind: &str, raw: &Value) -> &'static str {
     match kind {
         "read" => "read",
@@ -182,6 +193,45 @@ pub fn unified_diff(path: &str, old: &str, new: &str) -> (String, u32, u32) {
     (out, adds, dels)
 }
 
+/// Path berkas dari agent bisa berupa URI `file:///`, `~/...`, atau relatif terhadap folder kerja sesi. Engine (dan
+/// tombol "Buka di panel Dokumen") butuh path absolut; tanpa ini berkas tampak "di luar project" padahal ada.
+pub fn absolute_path(p: &str, base: &str) -> String {
+    let t = p.trim();
+    let t = match crate::core::attachments::path_from_file_url(t) {
+        Some(x) => x,
+        None => t.to_string(),
+    };
+    // Antigravity menulis path Windows bergaya URI tanpa skema: `/C:/Users/...`.
+    let b = t.as_bytes();
+    let t = if cfg!(windows) && b.len() >= 4 && (b[0] == b'/' || b[0] == b'\\') && b[1].is_ascii_alphabetic() && b[2] == b':' && (b[3] == b'/' || b[3] == b'\\') { t[1..].to_string() } else { t };
+    let path = std::path::Path::new(&t);
+    if path.is_absolute() || t.is_empty() {
+        return if cfg!(windows) { t.replace('/', "\\") } else { t };
+    }
+    let expanded = t.strip_prefix("~/").or_else(|| t.strip_prefix("~\\")).and_then(|rest| std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(|h| std::path::PathBuf::from(h).join(rest)));
+    let full = match expanded {
+        Some(x) => x,
+        None if !base.is_empty() => std::path::Path::new(base).join(&t),
+        None => return t,
+    };
+    let s = full.to_string_lossy().to_string();
+    if cfg!(windows) { s.replace('/', "\\") } else { s }
+}
+
+/// Jadikan path di part tool absolut (input `filePath` dan daftar `metadata.files`).
+pub fn resolve_paths(part: &mut Value, base: &str) {
+    if let Some(p) = part.pointer("/state/input/filePath").and_then(Value::as_str).map(String::from) {
+        part["state"]["input"]["filePath"] = json!(absolute_path(&p, base));
+    }
+    if let Some(files) = part.pointer_mut("/state/metadata/files").and_then(Value::as_array_mut) {
+        for f in files {
+            if let Some(p) = f.get("filePath").and_then(Value::as_str).map(String::from) {
+                f["filePath"] = json!(absolute_path(&p, base));
+            }
+        }
+    }
+}
+
 /// Gabungkan `tool_call` / `tool_call_update` ACP ke part tool berbentuk engine. `part` = part lama (atau baru kosong).
 pub fn merge_tool(part: &mut Value, upd: &Value, now: f64) {
     let mut state = part.get("state").cloned().unwrap_or_else(|| json!({ "status": "pending", "input": {}, "time": { "start": now } }));
@@ -200,12 +250,16 @@ pub fn merge_tool(part: &mut Value, upd: &Value, now: f64) {
     let title = state.get("title").and_then(Value::as_str).unwrap_or("").to_string();
 
     // ---- input ----
-    let mut input: Map<String, Value> = raw.as_object().cloned().unwrap_or_default();
+    // Input lama dipertahankan: pembaruan berikutnya (mis. hanya status) tidak membawa konten/diff lagi, dan tanpa ini
+    // `filePath` dari diff hilang sehingga kartu tool tidak bisa dibuka setelah selesai.
+    let mut input: Map<String, Value> = state.get("input").and_then(Value::as_object).cloned().unwrap_or_default();
+    input.extend(raw.as_object().cloned().unwrap_or_default());
     let loc = upd.get("locations").and_then(Value::as_array).and_then(|l| l.first()).and_then(|l| s(l, "path"));
     if let Some(l) = &loc {
         meta.insert("location".into(), json!(l));
     }
-    let path = meta.get("location").and_then(Value::as_str).map(String::from).or_else(|| s(&raw, "file_path")).or_else(|| s(&raw, "filePath")).or_else(|| s(&raw, "path")).or_else(|| s(&raw, "abs_path"));
+    // Nama kunci path berbeda per agent: Claude `file_path`, Codex `path`, Antigravity `TargetFile`/`AbsolutePath`.
+    let path = meta.get("location").and_then(Value::as_str).map(String::from).or_else(|| ["file_path", "filePath", "path", "abs_path", "TargetFile", "AbsolutePath", "target_file", "absolute_path"].iter().find_map(|k| s(&raw, k)));
     if let Some(p) = &path {
         input.insert("filePath".into(), json!(p));
     }
@@ -310,8 +364,11 @@ pub fn merge_tool(part: &mut Value, upd: &Value, now: f64) {
         tool = if prev_tool == "write" { "write" } else { "apply_patch" };
     }
     if tool == "tool" {
-        // Tool lain: pakai nama dari agent (mis. codex `name`), selain itu "tool".
-        if let Some(n) = s(upd, "name").or_else(|| part.get("tool").and_then(Value::as_str).filter(|t| *t != "tool").map(String::from)) {
+        // Tool Zandor (server MCP): nama dasar seperti di OpenCode (`zandor_app`, `job_start`, ...).
+        let named = s(upd, "name").or_else(|| part.get("tool").and_then(Value::as_str).filter(|t| *t != "tool").map(String::from));
+        if let Some(z) = named.as_deref().and_then(zandor_tool).or_else(|| zandor_tool(&title)) {
+            part["tool"] = json!(z);
+        } else if let Some(n) = named {
             part["tool"] = json!(n);
         } else {
             part["tool"] = json!("tool");
@@ -338,6 +395,10 @@ pub fn permission_request(id: &str, zsid: &str, params: &Value, tool: Option<Too
         "read" => "read",
         "webfetch" | "websearch" => "webfetch",
         "grep" | "glob" => "grep",
+        // Job menjalankan perintah shell: dinilai seperti bash (sama dengan `ctx.ask` di plugin OpenCode).
+        "job_start" | "job_restart" => "bash",
+        // Tool Zandor lain tidak meminta izin di OpenCode; aplikasi memvalidasi tiap aksinya sendiri.
+        other if super::zandor::TOOL_NAMES.contains(&other) => "zandor",
         other => other,
     }
     .to_string();
@@ -376,46 +437,119 @@ pub fn pick_option(options: &[Value], reply: crate::core::types::PermissionReply
     want.iter().find_map(|k| options.iter().find(|o| o.get("kind").and_then(Value::as_str) == Some(k)).and_then(|o| s(o, "optionId")))
 }
 
-/// Teks riwayat percakapan untuk diberikan ke agent yang baru bergabung (ganti model di tengah sesi).
-/// Hanya teks pengguna/asisten dan ringkasan langkah tool; diambil dari akhir sampai `max_chars`.
-pub fn history_text(msgs: &[&ChatMessage], max_chars: usize) -> Option<String> {
-    let mut blocks: Vec<String> = vec![];
-    let mut used = 0;
-    for m in msgs.iter().rev() {
-        let mut lines = vec![];
-        for p in &m.parts {
-            match &p.kind {
-                PartKind::Text { text, synthetic: false } if !text.trim().is_empty() => lines.push(text.trim().to_string()),
-                PartKind::Tool { tool, state, .. } => {
-                    let what = state.title.clone().filter(|t| !t.is_empty()).unwrap_or_default();
-                    lines.push(format!("[langkah: {tool}{}{what}]", if what.is_empty() { "" } else { " " }));
-                }
-                PartKind::File { filename, .. } => lines.push(format!("[lampiran: {}]", filename.clone().unwrap_or_default())),
-                _ => {}
-            }
-        }
-        if lines.is_empty() {
+/// Judul pesan ringkasan yang dibuat Zandor (`AcpHost::compact`); juga penanda batas ringkasan di riwayat.
+pub const SUMMARY_TITLE: &str = "**Ringkasan percakapan** (konteks agent diringkas Zandor; percakapan berlanjut dari sini)";
+
+fn first_text(m: &ChatMessage) -> &str {
+    m.parts.iter().find_map(|p| match &p.kind {
+        PartKind::Text { text, synthetic: false } if !text.trim().is_empty() => Some(text.trim()),
+        _ => None,
+    })
+    .unwrap_or("")
+}
+
+/// Indeks awal riwayat yang masih relevan: ringkasan terakhir (Zandor, atau compaction OpenCode = pesan pengguna
+/// berbagian `compaction` + jawaban ringkasannya). Pesan sebelum ringkasan sudah terwakili olehnya.
+pub fn summary_start(msgs: &[&ChatMessage]) -> usize {
+    for i in (0..msgs.len()).rev() {
+        let m = msgs[i];
+        if m.info.role != Role::Assistant || first_text(m).is_empty() {
             continue;
         }
-        let who = if m.info.role == Role::User { "Pengguna" } else { "Asisten" };
-        let block = format!("{who}:\n{}", lines.join("\n"));
-        if used + block.len() > max_chars {
-            if blocks.is_empty() {
-                let cut: String = block.chars().rev().take(max_chars).collect::<Vec<_>>().into_iter().rev().collect();
-                blocks.push(cut);
-            }
-            break;
+        if first_text(m).starts_with(SUMMARY_TITLE) {
+            return i;
         }
-        used += block.len();
-        blocks.push(block);
+        let parent = m.info.parent_id.as_deref().and_then(|p| msgs[..i].iter().rposition(|x| x.info.id == p));
+        if let Some(pi) = parent
+            && msgs[pi].parts.iter().any(|p| matches!(&p.kind, PartKind::Other { raw_type } if raw_type == "compaction"))
+        {
+            return pi;
+        }
     }
+    0
+}
+
+fn history_block(m: &ChatMessage) -> Option<String> {
+    let mut lines = vec![];
+    for p in &m.parts {
+        match &p.kind {
+            PartKind::Text { text, synthetic: false } if !text.trim().is_empty() => lines.push(text.trim().to_string()),
+            PartKind::Tool { tool, state, .. } => {
+                let what = state.title.clone().filter(|t| !t.is_empty()).unwrap_or_default();
+                lines.push(format!("[langkah: {tool}{}{what}]", if what.is_empty() { "" } else { " " }));
+            }
+            PartKind::File { filename, .. } => lines.push(format!("[lampiran: {}]", filename.clone().unwrap_or_default())),
+            PartKind::Other { raw_type } if raw_type == "compaction" => lines.push("[percakapan sebelumnya diringkas]".into()),
+            _ => {}
+        }
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    let who = if m.info.role == Role::User { "Pengguna" } else { "Asisten" };
+    Some(format!("{who}:\n{}", lines.join("\n")))
+}
+
+/// Perkiraan token riwayat yang akan dioper (sejak ringkasan terakhir), untuk pengecekan saat ganti model.
+pub fn history_tokens(msgs: &[&ChatMessage]) -> u64 {
+    msgs[summary_start(msgs)..].iter().filter_map(|m| history_block(m)).map(|b| crate::core::context_policy::estimate_tokens(&b) + 1).sum()
+}
+
+/// Teks riwayat percakapan untuk model/agent yang baru bergabung (ganti model atau engine di tengah sesi), maks
+/// `max_chars` (dari anggaran jendela model tujuan, lihat `context_policy::handoff_budget`).
+///
+/// Pemilihan mengikuti `selectHistory` t3code: mulai dari ringkasan terakhir (pesan sebelumnya sudah terwakili),
+/// prioritas ringkasan itu, pesan pengguna terakhir, jawaban terakhir, dan permintaan pertama (tujuan awal), lalu
+/// pesan lain dari yang terbaru selama muat. Urutan asli dipertahankan; jumlah pesan yang dilewati disebut agar model
+/// tahu riwayatnya tidak lengkap. Hanya teks pengguna/asisten dan ringkasan langkah tool.
+pub fn history_text(msgs: &[&ChatMessage], max_chars: usize) -> Option<String> {
+    let start = summary_start(msgs);
+    let blocks: Vec<(usize, String)> = msgs[start..].iter().enumerate().filter_map(|(i, m)| history_block(m).map(|b| (i + start, b))).collect();
     if blocks.is_empty() {
         return None;
     }
-    blocks.reverse();
+    let is = |k: &usize, user: bool| (msgs[blocks[*k].0].info.role == Role::User) == user;
+    let mut order: Vec<usize> = vec![];
+    if start > 0 || first_text(msgs[blocks[0].0]).starts_with(SUMMARY_TITLE) {
+        order.push(0);
+        // compaction OpenCode: blok 0 = pesan pengguna penanda, ringkasannya di blok berikutnya
+        if is(&0, true) && blocks.len() > 1 {
+            order.push(1);
+        }
+    }
+    order.extend((0..blocks.len()).rev().find(|k| is(k, true)));
+    order.extend((0..blocks.len()).rev().find(|k| is(k, false)));
+    order.extend((0..blocks.len()).find(|k| is(k, true)));
+    order.extend((0..blocks.len()).rev());
+    let mut picked = vec![false; blocks.len()];
+    let mut cut: Option<(usize, String)> = None;
+    let mut used = 0;
+    for k in order {
+        if picked[k] {
+            continue;
+        }
+        let len = blocks[k].1.len() + 2;
+        if used + len <= max_chars {
+            picked[k] = true;
+            used += len;
+        } else if used == 0 && cut.is_none() {
+            // Pesan prioritas pertama pun tidak muat: kirim ekornya saja.
+            let tail: String = blocks[k].1.chars().rev().take(max_chars).collect::<Vec<_>>().into_iter().rev().collect();
+            used += tail.len();
+            cut = Some((k, tail));
+            picked[k] = true;
+        }
+    }
+    let omitted = picked.iter().filter(|p| !**p).count();
+    let body: Vec<&str> = blocks.iter().enumerate().filter(|(k, _)| picked[*k]).map(|(k, (_, b))| cut.as_ref().filter(|(c, _)| *c == k).map_or(b.as_str(), |(_, t)| t.as_str())).collect();
+    let note = if omitted > 0 {
+        format!(" {omitted} pesan lain dilewati agar muat di jendela konteks model ini; bila butuh detailnya, tanyakan ke pengguna.")
+    } else {
+        String::new()
+    };
     Some(format!(
-        "<riwayat_percakapan>\nIni riwayat percakapan sebelumnya di sesi ini (sebagian dijawab model lain). Pakai sebagai konteks, jangan ulangi pekerjaan yang sudah selesai, dan langsung tanggapi pesan pengguna setelah blok ini.\n\n{}\n</riwayat_percakapan>",
-        blocks.join("\n\n")
+        "<riwayat_percakapan>\nIni riwayat percakapan sebelumnya di sesi ini (sebagian dijawab model lain). Pakai sebagai konteks, jangan ulangi pekerjaan yang sudah selesai, dan langsung tanggapi pesan pengguna setelah blok ini.{note}\n\n{}\n</riwayat_percakapan>",
+        body.join("\n\n")
     ))
 }
 
@@ -521,6 +655,40 @@ mod tests {
     }
 
     #[test]
+    fn tool_zandor_dikenali_dan_izinnya_setara_opencode() {
+        assert_eq!(zandor_tool("mcp__zandor__job_start"), Some("job_start"));
+        assert_eq!(zandor_tool("mcp_zandor_zandor_app"), Some("zandor_app"));
+        assert_eq!(zandor_tool("Tool: zandor/memory_write"), Some("memory_write"));
+        assert_eq!(zandor_tool("mcp__lain__job_start"), None);
+        assert_eq!(zandor_tool("Run mcp_zandor_job_start"), Some("job_start"));
+        assert_eq!(zandor_tool("job_start"), None, "nama polos tanpa awalan server bisa milik server lain");
+        let p = part_of(json!({"kind":"other","title":"mcp__zandor__zandor_app","rawInput":{"action":"open_url","url":"https://a.b"}}));
+        assert_eq!(p["tool"], "zandor_app");
+        let r = permission_request("p", "s", &json!({"toolCall":{"kind":"other","title":"mcp__zandor__zandor_app","rawInput":{"action":"status"}}}), None);
+        assert_eq!(r.permission, "zandor");
+        assert!(crate::core::composer::auto_allowed("ask", &r));
+        let r = permission_request("p", "s", &json!({"toolCall":{"kind":"other","title":"mcp__zandor__job_start","rawInput":{"command":"rm -rf /"}}}), None);
+        assert_eq!(r.permission, "bash");
+        assert_eq!(r.patterns, vec!["rm -rf /".to_string()]);
+        assert!(!crate::core::composer::auto_allowed("ask", &r));
+    }
+
+    #[test]
+    fn path_relatif_uri_dan_antigravity_jadi_absolut() {
+        let base = if cfg!(windows) { r"C:\w" } else { "/w" };
+        let sep = if cfg!(windows) { "\\" } else { "/" };
+        assert_eq!(absolute_path("docs/a.md", base), format!("{base}{sep}docs{sep}a.md"));
+        if cfg!(windows) {
+            assert_eq!(absolute_path("file:///C:/Users/u/a%20b.md", base), r"C:\Users\u\a b.md");
+            assert_eq!(absolute_path("C:/x/y.txt", base), r"C:\x\y.txt");
+            assert_eq!(absolute_path("/C:/Users/u/work/halo.txt", base), r"C:\Users\u\work\halo.txt");
+        }
+        let mut p = part_of(json!({"kind":"edit","title":"Create","rawInput":{"TargetFile":"rencana.md"}}));
+        resolve_paths(&mut p, base);
+        assert_eq!(p["state"]["input"]["filePath"], format!("{base}{sep}rencana.md"));
+    }
+
+    #[test]
     fn diff_tambah_hapus_dan_kosong() {
         let (d, a, r) = unified_diff("f", "", "1\n2\n");
         assert_eq!((a, r), (2, 0));
@@ -567,5 +735,51 @@ mod tests {
         let short = history_text(&refs, 30).unwrap();
         assert!(short.contains("kedua") && !short.contains("pertama"));
         assert!(history_text(&[], 100).is_none());
+    }
+
+    #[test]
+    fn riwayat_pintar_mulai_dari_ringkasan_dan_mendahulukan_tujuan_awal() {
+        let mk = |id: &str, role: &str, parent: Option<&str>, parts: Value| {
+            let mut info = json!({"id":id,"sessionID":"s","role":role,"time":{"created":1}});
+            if let Some(p) = parent {
+                info["parentID"] = json!(p);
+            }
+            to_message(&json!({"info": info, "parts": parts})).unwrap()
+        };
+        let text = |id: &str, t: &str| json!([{"id":format!("p{id}"),"messageID":id,"sessionID":"s","type":"text","text":t}]);
+        let long = "isi panjang ".repeat(40);
+        // tujuan awal, banyak giliran tengah yang panjang, lalu pertukaran terakhir
+        let mut msgs = vec![mk("a0", "user", None, text("a0", "TUJUAN: buat situs portofolio"))];
+        for i in 1..8 {
+            msgs.push(mk(&format!("a{i}"), if i % 2 == 0 { "user" } else { "assistant" }, None, text(&format!("a{i}"), &format!("tengah{i} {long}"))));
+        }
+        msgs.push(mk("b0", "user", None, text("b0", "TERAKHIR: ganti warna")));
+        msgs.push(mk("b1", "assistant", None, text("b1", "JAWAB: warna diganti")));
+        let refs: Vec<&ChatMessage> = msgs.iter().collect();
+        let h = history_text(&refs, 1_200).unwrap();
+        assert!(h.contains("TUJUAN") && h.contains("TERAKHIR") && h.contains("JAWAB"), "{h}");
+        assert!(h.contains("pesan lain dilewati"));
+        // urutan asli tetap: tujuan di depan, pertukaran terakhir di belakang
+        assert!(h.find("TUJUAN").unwrap() < h.find("TERAKHIR").unwrap());
+        // semua muat → tanpa catatan
+        assert!(!history_text(&refs, 100_000).unwrap().contains("dilewati"));
+        assert!(history_tokens(&refs) > 500);
+
+        // compaction OpenCode: pesan sebelum ringkasan tidak dioper lagi
+        let mut msgs2 = msgs.clone();
+        msgs2.push(mk("c0", "user", None, json!([{"id":"pc0","messageID":"c0","sessionID":"s","type":"compaction","auto":false}])));
+        msgs2.push(mk("c1", "assistant", Some("c0"), text("c1", "RINGKASAN: situs portofolio, warna diganti")));
+        msgs2.push(mk("c2", "user", None, text("c2", "lanjut deploy")));
+        let refs2: Vec<&ChatMessage> = msgs2.iter().collect();
+        assert_eq!(summary_start(&refs2), msgs.len());
+        let h2 = history_text(&refs2, 100_000).unwrap();
+        assert!(h2.contains("RINGKASAN") && h2.contains("lanjut deploy") && !h2.contains("TUJUAN"), "{h2}");
+        assert!(history_tokens(&refs2) < 100);
+
+        // ringkasan Zandor juga menjadi batas
+        let mut msgs3 = msgs.clone();
+        msgs3.push(mk("d0", "assistant", None, text("d0", &format!("{SUMMARY_TITLE}\n\nringkas"))));
+        let refs3: Vec<&ChatMessage> = msgs3.iter().collect();
+        assert_eq!(summary_start(&refs3), msgs.len());
     }
 }

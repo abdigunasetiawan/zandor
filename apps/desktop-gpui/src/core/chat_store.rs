@@ -561,19 +561,37 @@ impl ChatStore {
         let used = sid.and_then(|s| self.context_used(s));
         let new_limit = super::context_policy::effective_limit(self.ctx.limits.get(&model_key(&m)).copied(), max);
         let same = self.model.as_ref().is_some_and(|c| c.provider_id == m.provider_id && c.model_id == m.model_id);
-        let fit = if same { SwitchFit::Unknown } else { switch_fit(used, new_limit, thr) };
+        // Pindah engine/agent (OpenCode ↔ agent ACP, atau antar agent ACP): konteks asli model lama tidak ikut; yang
+        // dioper adalah teks riwayat sejak ringkasan terakhir. Ukur riwayat itu terhadap anggaran serah terima model
+        // tujuan; sesi ACP yang sama (ganti model di agent yang sama) tetap diukur dari konteks asli.
+        let cross = self.model.as_ref().is_some_and(|c| context_home(&c.provider_id) != context_home(&m.provider_id));
+        let (fit, used) = match (same, cross, sid.and_then(|s| self.sessions.get(s))) {
+            (true, _, _) => (SwitchFit::Unknown, used),
+            (false, true, Some(st)) => {
+                let need = super::acp::convert::history_tokens(&st.messages.iter().collect::<Vec<_>>());
+                let budget = super::context_policy::handoff_budget(new_limit, 0, 0);
+                (if need == 0 { SwitchFit::Unknown } else if need > budget { SwitchFit::NeedsCompact } else { SwitchFit::Fits }, Some(need as f64))
+            }
+            _ => (switch_fit(used, new_limit, thr), used),
+        };
         if let (SwitchFit::NeedsCompact, Some(sid)) = (fit, sid) {
             let busy = self.sessions.get(sid).is_some_and(|s| s.busy());
             if auto && !busy {
-                // compact() menangkap self.model (lama) sebelum diganti di bawah.
-                self.compact(sid, cx);
+                // compact menangkap self.model (lama) sebelum diganti di bawah.
+                if cross {
+                    self.compact_for_handoff(sid, cx);
+                } else {
+                    self.compact(sid, cx);
+                }
                 let i = cx.global::<crate::i18n::I18n>().clone();
-                let (u, l) = (used.unwrap_or(0.), new_limit.unwrap_or(0));
-                notify(cx, i.tp("context.switchCompact", &[("used", &super::usage::format_tokens(u, false)), ("limit", &super::usage::format_tokens(l as f64, false))]), crate::ui::ToastTone::Warning);
+                let (u, l) = (used.unwrap_or(0.), if cross { super::context_policy::handoff_budget(new_limit, 0, 0) } else { new_limit.unwrap_or(0) });
+                let key = if cross { "context.handoffCompact" } else { "context.switchCompact" };
+                notify(cx, i.tp(key, &[("used", &super::usage::format_tokens(u, false)), ("limit", &super::usage::format_tokens(l as f64, false))]), crate::ui::ToastTone::Warning);
             } else {
                 let i = cx.global::<crate::i18n::I18n>().clone();
-                let (u, l) = (used.unwrap_or(0.), new_limit.unwrap_or(0));
-                notify(cx, i.tp("context.switchTight", &[("used", &super::usage::format_tokens(u, false)), ("limit", &super::usage::format_tokens(l as f64, false))]), crate::ui::ToastTone::Warning);
+                let (u, l) = (used.unwrap_or(0.), if cross { super::context_policy::handoff_budget(new_limit, 0, 0) } else { new_limit.unwrap_or(0) });
+                let key = if cross { "context.handoffTight" } else { "context.switchTight" };
+                notify(cx, i.tp(key, &[("used", &super::usage::format_tokens(u, false)), ("limit", &super::usage::format_tokens(l as f64, false))]), crate::ui::ToastTone::Warning);
             }
         }
         self.select_model(m, cx);
@@ -582,6 +600,7 @@ impl ChatStore {
 
     /// Daftar batas jendela asli per model, dari daftar model engine.
     pub fn set_context_limits(&mut self, limits: HashMap<String, u64>) {
+        super::context_policy::set_model_limits(limits.clone());
         self.ctx.limits = limits;
     }
 
@@ -656,6 +675,10 @@ impl ChatStore {
     }
 
     pub fn list_commands(&self, dir: &str, cx: &App) -> gpui::Task<Vec<super::engine::EngineCommand>> {
+        // Model agent ACP: perintah garis miring milik agent itu (Claude Code, Codex, Antigravity), bukan milik OpenCode.
+        if let Some(m) = self.model.as_ref().filter(|m| super::acp::is_acp_provider(&m.provider_id)) {
+            return gpui::Task::ready(super::acp::host().commands(&m.provider_id));
+        }
         let Some(api) = self.api.clone() else { return gpui::Task::ready(vec![]) };
         let d = dir.to_string();
         cx.background_spawn(async move { api.list_commands(&d).unwrap_or_default() })
@@ -696,6 +719,14 @@ impl ChatStore {
         // idle setelah ringkasan jangan memicu auto compact lagi (lihat ContextState)
         self.ctx.skip_idle.insert(sid.clone());
         self.bg(id, cx, move |api, dir| api.summarize(dir, &sid, &model));
+    }
+
+    /// Ringkas dengan model aktif sebelum riwayat dioper ke engine/agent lain (ringkasan terlihat di transkrip).
+    fn compact_for_handoff(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(model) = self.model.clone() else { return };
+        let sid = id.to_string();
+        self.ctx.skip_idle.insert(sid.clone());
+        self.bg(id, cx, move |api, dir| api.summarize_for_handoff(dir, &sid, &model));
     }
 
     pub fn toggle_message_pin(&mut self, sid: &str, mid: &str, cx: &mut Context<Self>) {
@@ -769,6 +800,36 @@ impl ChatStore {
     }
 
     pub fn revert_to(&mut self, id: &str, message_id: &str, cx: &mut Context<Self>) {
+        // Giliran agent ACP: engine tidak punya snapshot berkasnya, jadi /undo memulihkan berkas lewat jalur rewind
+        // (patch dari transkrip) seperti OpenCode memulihkan dari snapshot.
+        let acp_turns = self.sessions.get(id).is_some_and(|st| {
+            st.messages.iter().filter(|m| m.info.id.as_str() >= message_id).any(|m| m.info.provider_id.as_deref().is_some_and(super::acp::is_acp_provider))
+        });
+        if acp_turns {
+            let preview = self.rewind_preview(id, message_id, cx);
+            let (sid, mid) = (id.to_string(), message_id.to_string());
+            if let Some(st) = self.sessions.get_mut(id) {
+                st.revert = Some(mid.clone());
+            }
+            cx.spawn(async move |this, cx| {
+                let changes = preview.await.unwrap_or_default();
+                let task = this.update(cx, |s, cx| s.rewind(&sid, &mid, super::rewind::RewindMode::Both, changes, cx));
+                if let Ok(task) = task
+                    && let Err(e) = task.await
+                {
+                    this.update(cx, |s, cx| {
+                        if let Some(st) = s.sessions.get_mut(&sid) {
+                            st.error = Some(e);
+                        }
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            })
+            .detach();
+            cx.notify();
+            return;
+        }
         if let Some(st) = self.sessions.get_mut(id) {
             st.revert = Some(message_id.to_string());
         }
@@ -821,8 +882,11 @@ impl ChatStore {
                     // Pulihkan berkas sendiri lebih dulu (gagal = berhenti sebelum percakapan disentuh).
                     // Berkas tanpa patch dilewati di sini: bila ada snapshot git, revert engine yang memulihkannya.
                     let with_patch: Vec<_> = changes.iter().filter(|c| !c.patches.is_empty()).cloned().collect();
+                    // Isi sekarang dicatat lebih dulu supaya unrevert giliran agent ACP bisa menulisnya kembali.
+                    let redo = snapshot_files(std::path::Path::new(&dir), &changes);
                     restore_files(std::path::Path::new(&dir), &with_patch)?;
-                    api.revert(&dir, &sid, &mid).map_err(|e| e.0)?
+                    api.revert(&dir, &sid, &mid).map_err(|e| e.0)?;
+                    api.stash_redo_files(&sid, redo);
                 }
                 RewindMode::ConversationOnly => {
                     for m in cut.iter().rev() {
@@ -1020,6 +1084,28 @@ mod keys_tests {
         assert!(super::parse_keys(Some("{rusak")).is_empty());
         assert!(super::parse_keys(None).is_empty());
     }
+}
+
+/// Pemilik konteks asli sebuah model: engine OpenCode (semua provider engine berbagi sesi) atau satu agent ACP.
+fn context_home(provider_id: &str) -> &str {
+    if super::acp::is_acp_provider(provider_id) { provider_id } else { "engine" }
+}
+
+/// Isi berkas sekarang (path absolut; `None` = belum ada) untuk redo sesudah rewind.
+fn snapshot_files(dir: &std::path::Path, changes: &[super::rewind::FileChange]) -> Vec<(String, Option<String>)> {
+    changes
+        .iter()
+        .filter_map(|c| {
+            let path = if std::path::Path::new(&c.file).is_absolute() { std::path::PathBuf::from(&c.file) } else { dir.join(&c.file) };
+            // Berkas ada tetapi bukan teks: dilewati (jangan sampai unrevert menghapusnya).
+            let text = match std::fs::read_to_string(&path) {
+                Ok(t) => Some(t),
+                Err(_) if path.exists() => return None,
+                Err(_) => None,
+            };
+            Some((path.to_string_lossy().into_owned(), text))
+        })
+        .collect()
 }
 
 /// Pulihkan berkas dari patch (mode "Hanya kode"). Semua berkas dihitung dulu; bila ada yang gagal tidak ada yang ditulis.

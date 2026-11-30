@@ -32,6 +32,14 @@ impl ControlSize {
             ControlSize::Lg => rem::CONTROL_LG,
         }
     }
+    /// Tinggi nyaman khusus elemen input teks/pencarian (`Sm` 32px, `Md` 36px, `Lg` 40px).
+    pub fn input_height_rem(self) -> f32 {
+        match self {
+            ControlSize::Sm => rem::INPUT_SM,
+            ControlSize::Md => rem::INPUT_MD,
+            ControlSize::Lg => rem::INPUT_LG,
+        }
+    }
     fn pad_space(self) -> usize {
         match self {
             ControlSize::Sm => 2,

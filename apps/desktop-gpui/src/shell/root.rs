@@ -149,6 +149,7 @@ impl Root {
                     }
                     match out {
                         super::agent_control::Outcome::Done(res) => super::agent_control::finish(&req, res, cx),
+                        super::agent_control::Outcome::Deferred => {}
                         super::agent_control::Outcome::Browser(job) => {
                             let req = req.clone();
                             cx.spawn_in(w, async move |_, cx| {

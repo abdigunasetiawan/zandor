@@ -82,6 +82,48 @@ pub fn split_path(path: &str) -> SplitPath {
     SplitPath { dir, name, full: path.to_string() }
 }
 
+/// Bersihkan path mentah dari judul/argumen ACP (mis. `"File /C:/Users/..."`, `"file:///C:/..."`, `"/C:/..."`).
+pub fn clean_path(raw: &str) -> String {
+    let mut s = raw.trim();
+    if let Some(rest) = s.strip_prefix("File ").or_else(|| s.strip_prefix("file ")) {
+        s = rest.trim_start();
+    }
+    if let Some(rest) = s.strip_prefix("file://").or_else(|| s.strip_prefix("FILE://")) {
+        s = rest;
+    }
+    let norm = s.replace('\\', "/");
+    let bytes = norm.as_bytes();
+    if bytes.len() >= 4 && bytes[0] == b'/' && bytes[1].is_ascii_alphabetic() && bytes[2] == b':' && bytes[3] == b'/' {
+        norm[1..].to_string()
+    } else {
+        norm
+    }
+}
+
+/// Pisahkan path relatif terhadap `base_dir` (bila berada di dalamnya) lalu ringkas maksimal 2 folder induk.
+pub fn split_path_in(path: &str, base_dir: &str) -> SplitPath {
+    let cleaned = clean_path(path);
+    let shown = if !base_dir.is_empty() {
+        let base = clean_path(base_dir);
+        let base = base.trim_end_matches('/');
+        if !base.is_empty()
+            && cleaned.len() > base.len()
+            && cleaned.is_char_boundary(base.len())
+            && cleaned[..base.len()].eq_ignore_ascii_case(base)
+            && cleaned.as_bytes()[base.len()] == b'/'
+        {
+            &cleaned[base.len() + 1..]
+        } else {
+            cleaned.as_str()
+        }
+    } else {
+        cleaned.as_str()
+    };
+    let mut sp = split_path(shown);
+    sp.full = cleaned;
+    sp
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowKind {
     Hunk,
@@ -256,7 +298,11 @@ pub fn describe_tool(tool: &str, state: &ToolState) -> ToolView {
     let meta = state.metadata.clone().unwrap_or_default();
     let kind = tool_kind(tool);
     let title = state.title.clone().unwrap_or_default();
-    let file_path = nz(s(input, "filePath")).or_else(|| nz(s(input, "path"))).or_else(|| nz(s(&meta, "filepath"))).unwrap_or_default();
+    let file_path = nz(s(input, "filePath"))
+        .or_else(|| nz(s(input, "path")))
+        .or_else(|| nz(s(&meta, "filepath")))
+        .or_else(|| matches!(kind, ToolKind::Read | ToolKind::Edit | ToolKind::Write).then(|| clean_path(&title)).filter(|x| !x.is_empty()))
+        .unwrap_or_default();
     let mut v = ToolView {
         kind,
         target: String::new(),
@@ -404,11 +450,15 @@ pub fn tool_summary(tool: &str, input: &Obj, title: Option<&str>) -> String {
     let pick = |keys: &[&str]| keys.iter().map(|k| s(input, k)).find(|x| !x.is_empty()).unwrap_or_default();
     let title = title.unwrap_or("").to_string();
     let or = |x: String| if x.is_empty() { title.clone() } else { x };
-    match tool {
+    match tool.to_lowercase().as_str() {
         "websearch" | "codesearch" => or(pick(&["query"])),
         "webfetch" => or(pick(&["url"])),
         "bash" => or(pick(&["command", "description"])),
         "glob" | "grep" => or(pick(&["pattern"])),
+        "read" | "write" | "edit" | "multiedit" | "patch" | "apply_patch" => {
+            let raw = or(pick(&["filePath", "path"]));
+            if raw.is_empty() { raw } else { clean_path(&raw) }
+        }
         _ => {
             if !title.is_empty() {
                 return title;
@@ -426,14 +476,29 @@ pub fn tool_summary(tool: &str, input: &Obj, title: Option<&str>) -> String {
 pub struct Step {
     pub key: &'static str,
     pub detail: String,
+    pub path: Option<SplitPath>,
+    pub icon: &'static str,
     pub tool: Option<String>,
 }
 
 pub fn step_of(p: &MessagePart) -> Option<Step> {
+    step_of_in(p, "")
+}
+
+pub fn step_of_in(p: &MessagePart, base_dir: &str) -> Option<Step> {
     match &p.kind {
-        PartKind::Reasoning { .. } => Some(Step { key: "step.thinking", detail: String::new(), tool: None }),
+        PartKind::Reasoning { .. } => Some(Step { key: "step.thinking", detail: String::new(), path: None, icon: "brain", tool: None }),
         PartKind::Tool { tool, state, .. } => {
-            let detail = tool_summary(tool, &state.input, state.title.as_deref());
+            let kind = tool_kind(tool);
+            let icon = kind_icon(kind);
+            let mut detail = tool_summary(tool, &state.input, state.title.as_deref());
+            let path = if matches!(kind, ToolKind::Read | ToolKind::Edit | ToolKind::Write) && !detail.is_empty() {
+                let sp = split_path_in(&detail, base_dir);
+                detail = format!("{}{}", sp.dir, sp.name);
+                Some(sp)
+            } else {
+                None
+            };
             let t = tool.to_lowercase();
             let key = if t == "skill" {
                 "step.skill"
@@ -445,7 +510,7 @@ pub fn step_of(p: &MessagePart) -> Option<Step> {
                     "webfetch" => "step.webfetch",
                     "read" => "step.read",
                     "write" => "step.write",
-                    "edit" | "multiedit" | "patch" => "step.edit",
+                    "edit" | "multiedit" | "patch" | "apply_patch" => "step.edit",
                     "bash" => "step.shell",
                     "grep" | "glob" | "list" => "step.search",
                     "todowrite" | "todoread" => "step.plan",
@@ -454,7 +519,7 @@ pub fn step_of(p: &MessagePart) -> Option<Step> {
                     _ => "step.tool",
                 }
             };
-            Some(Step { key, detail, tool: Some(tool.clone()) })
+            Some(Step { key, detail, path, icon, tool: Some(tool.clone()) })
         }
         _ => None,
     }
@@ -685,5 +750,13 @@ mod tests {
         let w = part("w", "write", st(json!({"filePath": "x.md"}), None, None));
         assert_eq!(created_documents(&[&w, &w]), vec!["x.md".to_string()]);
         assert_eq!(tool_summary("bash", &json!({"description": "d"}).as_object().unwrap().clone(), None), "d");
+        assert_eq!(clean_path("File /C:/Users/Abdi/Documents/website-portfolio/index.html"), "C:/Users/Abdi/Documents/website-portfolio/index.html");
+        assert_eq!(clean_path("file:///C:/Users/Abdi/index.html"), "C:/Users/Abdi/index.html");
+        let sp = split_path_in("File /C:/Users/Abdi/Documents/Zandor Projects/website-portfolio/index.html", "C:\\Users\\Abdi\\Documents\\Zandor Projects");
+        assert_eq!((sp.dir.as_str(), sp.name.as_str()), ("website-portfolio/", "index.html"));
+        let w_acp = part("w2", "write", st(json!({}), None, Some("File /C:/Users/Abdi/Documents/Zandor Projects/website-portfolio/index.html")));
+        let step = step_of_in(&w_acp, "C:\\Users\\Abdi\\Documents\\Zandor Projects").unwrap();
+        assert_eq!((step.key, step.icon, step.detail.as_str()), ("step.write", "file_plus", "website-portfolio/index.html"));
+        assert_eq!(step.path.unwrap().name, "index.html");
     }
 }

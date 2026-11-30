@@ -186,7 +186,7 @@ impl ProjectStyleDialog {
                         .size(t.rem(rem::CONTROL_SM))
                         .rounded(t.rem(rem::RADIUS_SM))
                         .border_1()
-                        .border_color(if open { t.colors.focus } else { t.colors.border })
+                        .border_color(t.colors.border)
                         .cursor_pointer()
                         .when_some(swatch, |d, c| d.bg(c))
                         .on_click(cx.listener(move |s, _, _, cx| s.toggle_picker(&k_sw, cx))),

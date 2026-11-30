@@ -91,6 +91,7 @@ fn models_of(row: &ProviderRow) -> Vec<ModelOption> {
             model_id: m.id.clone(),
             name: m.name.clone().unwrap_or_else(|| m.id.clone()),
             variants: vec![],
+            default_variant: None,
             context_limit: m.context,
             output_limit: m.output,
             reasoning: m.reasoning,
@@ -803,7 +804,7 @@ mod tests {
         assert_eq!(compact_tokens(1_000_000), "1M");
         assert_eq!(compact_tokens(1_500_000), "1.5M");
         assert_eq!(compact_tokens(512), "512");
-        let mut m = ModelOption { provider_id: "p".into(), provider_name: "P".into(), model_id: "m".into(), name: "M".into(), variants: vec![], context_limit: None, output_limit: None, reasoning: None, tool_call: Some(true), attachment: None, inputs: vec![] };
+        let mut m = ModelOption { provider_id: "p".into(), provider_name: "P".into(), model_id: "m".into(), name: "M".into(), variants: vec![], default_variant: None, context_limit: None, output_limit: None, reasoning: None, tool_call: Some(true), attachment: None, inputs: vec![] };
         assert_eq!(capability_group(&m), "tools");
         m.reasoning = Some(true);
         assert_eq!(capability_group(&m), "reasoning");

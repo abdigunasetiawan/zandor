@@ -377,7 +377,7 @@ impl Render for ColorPicker {
             .py(t.space(1))
             .rounded(inner_r)
             .border_1()
-            .border_color(t.colors.border)
+            .border_color(t.colors.border_soft)
             .bg(t.colors.bg)
             .child(
                 div()
