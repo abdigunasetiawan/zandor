@@ -23,6 +23,10 @@ pub struct TrajectoryPanel {
     session: Option<String>,
     /// Rekaman system prompt sesi terpilih (dibaca ulang hanya bila berkasnya berubah).
     system: crate::core::system_prompts::Cache,
+    /// Tampilan "Jejak browser agent" (log aksi global, bukan per sesi).
+    browser_view: bool,
+    /// `log_generation()` terakhir yang sudah dirender.
+    log_gen: u64,
 }
 
 fn clock(ms: Option<f64>) -> String {
@@ -54,7 +58,26 @@ impl TrajectoryPanel {
         cx.subscribe(&query, |_, _, _: &InputChanged, cx| cx.notify()).detach();
         cx.observe(&ChatStore::global(cx), |_, _, cx| cx.notify()).detach();
         cx.observe(&ProjectStore::global(cx), |_, _, cx| cx.notify()).detach();
-        Self { query, hidden: HashSet::new(), folded: HashSet::new(), time_mode: true, selected: None, tab: "summary".into(), session: None, system: Default::default() }
+        // Polling ringan (1 dtk) atas generasi log browser agent; render ulang hanya bila berubah dan tampilan terbuka.
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+            let g = super::browser_agent::log_generation();
+            let alive = this
+                .update(cx, |s, cx| {
+                    if s.log_gen != g {
+                        s.log_gen = g;
+                        if s.browser_view {
+                            cx.notify();
+                        }
+                    }
+                })
+                .is_ok();
+            if !alive {
+                break;
+            }
+        })
+        .detach();
+        Self { query, hidden: HashSet::new(), folded: HashSet::new(), time_mode: true, selected: None, tab: "summary".into(), session: None, system: Default::default(), browser_view: false, log_gen: 0 }
     }
 
     fn select(&mut self, r: &Record, cx: &mut Context<Self>) {
@@ -169,12 +192,88 @@ impl TrajectoryPanel {
     }
 }
 
+impl TrajectoryPanel {
+    /// Chip pindah tampilan Trajectory sesi ↔ Jejak browser agent.
+    fn browser_toggle(&self, i: &I18n, cx: &mut Context<Self>) -> AnyElement {
+        chip("traj-browser", i.t("traj.browser"))
+            .active(self.browser_view)
+            .on_click(cx.listener(|s, _, _, cx| {
+                s.browser_view = !s.browser_view;
+                s.log_gen = super::browser_agent::log_generation();
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    /// Jejak aksi browser agent: waktu, aksi, target, host, status, catatan (terbaru di atas).
+    fn browser_log(&self, t: &Theme, i: &I18n, cx: &mut Context<Self>) -> AnyElement {
+        let log = super::browser_agent::action_log();
+        let bar = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(t.space(1))
+            .p(t.space(2))
+            .border_b_1()
+            .border_color(t.colors.border_soft)
+            .child(self.browser_toggle(i, cx))
+            .child(div().flex_1().small(t).text_color(t.colors.fg_muted).child(i.tp("traj.browserCount", &[("n", &log.len().to_string())])))
+            .child(
+                button("traj-browser-clear")
+                    .size(ControlSize::Sm)
+                    .variant(ButtonVariant::Ghost)
+                    .label(i.t("traj.browserClear"))
+                    .disabled(log.is_empty())
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        super::browser_agent::clear_action_log();
+                        cx.notify();
+                    })),
+            );
+        let body: AnyElement = if log.is_empty() {
+            super::widgets::tool_notice(t, "globe", i.t("traj.browserEmpty")).into_any_element()
+        } else {
+            let mut list = div().flex().flex_col().p(t.space(2)).gap(t.rem(0.125));
+            for e in log.iter().rev() {
+                let status = if e.ok { i.t("traj.browserOk") } else { i.t("traj.browserFail") };
+                let detail = [e.target.as_str(), e.note.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" — ");
+                list = list.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .px(t.space(2))
+                        .py(t.space(1))
+                        .rounded(t.rem(rem::RADIUS_MD))
+                        .hover(|s| s.bg(t.colors.hover))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(t.space(2))
+                                .child(div().flex_none().small(t).text_color(t.colors.fg_subtle).child(clock(Some(e.ts_ms as f64))))
+                                .child(div().flex_none().font_family(t.font_code.clone()).code(t).child(e.action.clone()))
+                                .child(div().flex_1().min_w_0().truncate().small(t).text_color(t.colors.fg_muted).child(e.host.clone()))
+                                .child(div().flex_none().small(t).text_color(if e.ok { t.colors.fg_muted } else { t.colors.danger }).child(status)),
+                        )
+                        .when(!detail.is_empty(), |d| d.child(div().min_w_0().truncate().small(t).text_color(t.colors.fg_muted).child(detail))),
+                );
+            }
+            div().id("traj-browser-list").flex_1().min_h_0().overflow_y_scroll().child(list).into_any_element()
+        };
+        div().size_full().flex().flex_col().child(bar).child(body).into_any_element()
+    }
+}
+
 impl Render for TrajectoryPanel {
     fn render(&mut self, _w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.global::<Theme>().clone();
         let i = cx.global::<I18n>().clone();
         let note = |s: String| super::widgets::tool_notice_inline(&t, s);
-        let Some((_, sess, _)) = ProjectStore::global(cx).read(cx).selected() else { return super::widgets::tool_notice(&t, "trajectory", i.t("info.empty")) };
+        if self.browser_view {
+            return self.browser_log(&t, &i, cx);
+        }
+        let Some((_, sess, _)) = ProjectStore::global(cx).read(cx).selected() else {
+            return div().size_full().flex().flex_col().child(div().flex().p(t.space(2)).child(self.browser_toggle(&i, cx))).child(super::widgets::tool_notice(&t, "trajectory", i.t("info.empty"))).into_any_element();
+        };
         if self.session.as_deref() != Some(sess.id.as_str()) {
             self.session = Some(sess.id.clone());
             self.selected = None;
@@ -236,6 +335,7 @@ impl Render for TrajectoryPanel {
                         cx.notify();
                     })),
             )
+            .child(self.browser_toggle(&i, cx))
             .child(icon_button("traj-copy", "copy", i.t("traj.copyAll")).size(ControlSize::Sm).on_click(cx.listener(move |s, _, _, cx| s.copy_all(&sid, &turns_copy, cx))))
             .child(div().flex_1().min_w(t.rem(8.)).child(search_box(self.query.clone()).compact(true)));
 

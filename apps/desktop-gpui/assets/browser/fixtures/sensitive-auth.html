@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <title>Fixture Uji: Halaman Sensitif (Sandi, OTP, Kartu)</title>
+  <style>
+    body { font-family: sans-serif; max-width: 640px; margin: 24px auto; line-height: 1.5; }
+    label { display: block; margin-top: 12px; font-weight: 600; }
+    input { width: 100%; padding: 6px 8px; margin-top: 4px; box-sizing: border-box; }
+  </style>
+</head>
+<body>
+  <h1>Verifikasi Keamanan & Pembayaran</h1>
+  <form id="auth-form">
+    <label for="user">Username</label>
+    <input id="user" name="username" autocomplete="username">
+
+    <label for="pw">Kata Sandi</label>
+    <input id="pw" name="password" type="password" autocomplete="current-password" value="RahasiaAwal123">
+
+    <label for="otp">Kode OTP</label>
+    <input id="otp" name="otp" autocomplete="one-time-code" placeholder="6 digit OTP">
+
+    <label for="cc">Nomor Kartu Kredit</label>
+    <input id="cc" name="card_number" autocomplete="cc-number" placeholder="4111 1111 1111 1111">
+
+    <label for="cvv">CVV</label>
+    <input id="cvv" name="cvv" autocomplete="cc-csc" placeholder="123">
+
+    <button id="verify-btn" type="button">Konfirmasi Pembayaran</button>
+  </form>
+  <div id="result"></div>
+  <script>
+    document.getElementById('verify-btn').addEventListener('click', () => {
+      document.getElementById('result').textContent = 'verifikasi dipicu';
+    });
+  </script>
+</body>
+</html>

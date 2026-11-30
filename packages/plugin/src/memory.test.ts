@@ -21,7 +21,7 @@ let dir: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "zandor-mem-"));
 });
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }));
 
 describe("kunci project", () => {
   test("normalisasi: huruf kecil, slash, tanpa slash akhir, tanpa awalan \\\\?\\", () => {

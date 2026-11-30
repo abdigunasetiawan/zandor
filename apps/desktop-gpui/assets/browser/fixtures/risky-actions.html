@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <title>Fixture Uji: Aksi Berisiko & Hit-Test</title>
+  <style>
+    body { font-family: sans-serif; max-width: 640px; margin: 24px auto; line-height: 1.5; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; margin: 12px 0; }
+    button { padding: 8px 14px; }
+    .covered-wrap { position: relative; display: inline-block; margin-top: 20px; }
+    .blocker { position: absolute; inset: 0; background: rgba(0,0,0,0.45); color: #fff; display: flex; align-items: center; justify-content: center; }
+  </style>
+</head>
+<body>
+  <h1>Aksi Berisiko</h1>
+  <div class="row">
+    <button id="pay-btn" type="button">Bayar Sekarang</button>
+    <button id="del-btn" type="button">Hapus Akun</button>
+    <button id="pub-btn" type="button">Publish Article</button>
+    <button id="xfer-btn" type="button">Confirm Transfer</button>
+    <button id="safe-btn" type="button">Display Settings</button>
+  </div>
+
+  <h2>Form POST Lintas Domain</h2>
+  <form method="post" action="https://other-domain.example/collect">
+    <label for="msg">Pesan</label>
+    <input id="msg" name="msg" value="uji">
+    <button id="cross-btn" type="submit">Lanjutkan</button>
+  </form>
+
+  <h2>Elemen Tertutup Overlay (Hit-Test)</h2>
+  <div class="covered-wrap">
+    <button id="hidden-btn" type="button">Tombol Tertutup</button>
+    <div id="overlay-blocker" class="blocker">Tertutup</div>
+  </div>
+
+  <div id="log"></div>
+  <script>
+    for (const id of ['pay-btn', 'del-btn', 'pub-btn', 'xfer-btn', 'safe-btn', 'hidden-btn']) {
+      document.getElementById(id).addEventListener('click', () => {
+        document.getElementById('log').textContent = `diklik:${id}`;
+      });
+    }
+  </script>
+</body>
+</html>

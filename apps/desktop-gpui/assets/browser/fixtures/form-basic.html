@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <title>Fixture Uji: Form Dasar</title>
+  <style>
+    body { font-family: sans-serif; max-width: 640px; margin: 24px auto; line-height: 1.5; }
+    label { display: block; margin-top: 12px; font-weight: 600; }
+    input, select, textarea { width: 100%; padding: 6px 8px; margin-top: 4px; box-sizing: border-box; }
+    button { margin-top: 14px; padding: 8px 14px; }
+    #status { margin-top: 16px; padding: 10px; background: #f2f2f2; }
+    .spacer { height: 1800px; }
+  </style>
+</head>
+<body>
+  <h1>Form Uji Zandor</h1>
+  <form id="demo-form">
+    <label for="full-name">Nama Lengkap</label>
+    <input id="full-name" name="fullName" placeholder="Tulis nama">
+
+    <label for="email-input">Email</label>
+    <input id="email-input" name="email" type="email" placeholder="nama@contoh.id">
+
+    <label for="city-select">Kota</label>
+    <select id="city-select" name="city">
+      <option value="">-- Pilih kota --</option>
+      <option value="jkt">Jakarta</option>
+      <option value="bdg">Bandung</option>
+      <option value="sby">Surabaya</option>
+    </select>
+
+    <label for="notes">Catatan</label>
+    <textarea id="notes" name="notes" rows="3"></textarea>
+
+    <label><input id="agree" type="checkbox"> Setuju menerima ringkasan</label>
+
+    <button id="save-btn" type="button">Simpan Draf</button>
+  </form>
+  <div id="status" aria-live="polite">Menunggu aksi…</div>
+
+  <div class="spacer"></div>
+  <button id="bottom-btn" type="button">Tombol Bawah</button>
+
+  <script>
+    window.fixtureState = { saves: 0, trustedSaves: 0, bottomClicks: 0, lastKey: '' };
+    document.getElementById('save-btn').addEventListener('click', (e) => {
+      window.fixtureState.saves++;
+      if (e.isTrusted) window.fixtureState.trustedSaves++;
+      const nama = document.getElementById('full-name').value;
+      const kota = document.getElementById('city-select').value;
+      document.getElementById('status').textContent = `Tersimpan: ${nama} (${kota})`;
+    });
+    document.getElementById('bottom-btn').addEventListener('click', () => {
+      window.fixtureState.bottomClicks++;
+      document.getElementById('status').textContent = 'Tombol bawah diklik';
+    });
+    document.addEventListener('keydown', (e) => { window.fixtureState.lastKey = e.key; });
+  </script>
+</body>
+</html>

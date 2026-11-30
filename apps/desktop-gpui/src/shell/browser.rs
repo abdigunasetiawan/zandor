@@ -13,6 +13,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 pub const MAX_BROWSER_TABS: usize = 8;
+/// Batas jumlah tab milik agent sekaligus (semuanya berbagi profil browser-agent yang sama).
+pub const MAX_AGENT_TABS: usize = 3;
 /// Di bawah ukuran ini (px) webview disembunyikan (mis. panel dilipat).
 const MIN_SIZE: f32 = 64.;
 
@@ -176,6 +178,8 @@ pub struct BrowserPanel {
     geo: Rc<std::cell::Cell<Option<(f32, f32, f32, f32)>>>,
     /// Antrean pembuatan webview. WebView2 dibuat DI LUAR proses gambar (lihat `spawn_creator`): pembuatannya memompa
     /// pesan Windows sehingga tugas async GPUI ikut berjalan, dan di dalam frame `App` masih dipinjam → panik/abort.
+    /// Tab Agent terakhir yang dipilih (dipakai sebagai target bawaan saat pengguna sedang melihat tab non-agent).
+    last_agent: Option<String>,
     create_tx: futures::channel::mpsc::UnboundedSender<CreateReq>,
     creating: Rc<RefCell<std::collections::HashSet<String>>>,
     parent: Rc<std::cell::Cell<Option<raw_window_handle::RawWindowHandle>>>,
@@ -292,7 +296,7 @@ impl BrowserPanel {
             })
             .detach();
         }
-        Self { tabs: vec![Tab { id: "b1".into(), url: HOME_URL.into(), agent: false }], active: "b1".into(), address, views, low: Default::default(), loading: HashMap::new(), error: None, system_fallback: false, shown: false, snap: Default::default(), trash: Default::default(), snap_raw: Default::default(), snap_busy: Default::default(), visible_now: Default::default(), hidden_at: None, dev: dev::RESPONSIVE.into(), vw: 0, vh: 0, zoom: "fit".into(), dev_w, dev_h, show_device_bar: false, ua_applied: Default::default(), zoomed: Default::default(), rgn: Default::default(), geo: Default::default(), create_tx, creating, parent }
+        Self { tabs: vec![Tab { id: "b1".into(), url: HOME_URL.into(), agent: false }], active: "b1".into(), address, views, low: Default::default(), loading: HashMap::new(), error: None, system_fallback: false, shown: false, snap: Default::default(), trash: Default::default(), snap_raw: Default::default(), snap_busy: Default::default(), visible_now: Default::default(), hidden_at: None, dev: dev::RESPONSIVE.into(), vw: 0, vh: 0, zoom: "fit".into(), dev_w, dev_h, show_device_bar: false, ua_applied: Default::default(), zoomed: Default::default(), rgn: Default::default(), geo: Default::default(), last_agent: None, create_tx, creating, parent }
     }
 
     /// Ukuran viewport simulasi (None = responsif).
@@ -472,6 +476,9 @@ impl BrowserPanel {
 
     fn select(&mut self, id: String, cx: &mut Context<Self>) {
         self.active = id.clone();
+        if self.is_agent_tab(&id) {
+            self.last_agent = Some(id.clone());
+        }
         self.error = None;
         let url = self.tabs.iter().find(|t| t.id == id).map(|t| t.url.clone()).unwrap_or_default();
         self.address.update(cx, |a, cx| a.set_text(url, cx));
@@ -517,6 +524,9 @@ impl BrowserPanel {
         self.ua_applied.borrow_mut().remove(&id);
         self.zoomed.borrow_mut().remove(&id);
         self.rgn.borrow_mut().remove(&id);
+        if self.last_agent.as_deref() == Some(id.as_str()) {
+            self.last_agent = self.tabs.iter().rev().find(|t| t.agent).map(|t| t.id.clone());
+        }
         self.publish_count(cx);
         if self.active == id {
             // Tanpa tab tersisa: panel menampilkan keadaan kosong (tab baru lewat tombol +).
@@ -536,7 +546,30 @@ impl BrowserPanel {
 
     // ---- kendali agent (browser_agent.rs) ----
 
+    /// Apakah tab dengan `id` adalah tab milik agent (profil terpisah).
+    pub fn is_agent_tab(&self, id: &str) -> bool {
+        self.tabs.iter().any(|t| t.id == id && t.agent)
+    }
+
+    /// Apakah webview tab aktif sedang benar-benar tampil di layar (tidak tertutup overlay/panel lain).
+    #[allow(dead_code)]
+    pub fn is_visible_now(&self) -> bool {
+        self.visible_now.get()
+    }
+
+    /// Jumlah tab milik agent saat ini.
+    pub fn agent_tab_count(&self) -> usize {
+        self.tabs.iter().filter(|t| t.agent).count()
+    }
+
+    /// Tab Agent aktif: tab aktif jika milik agent, kalau tidak tab Agent terakhir, lalu tab Agent pertama.
     pub fn agent_tab_id(&self) -> Option<String> {
+        if self.is_agent_tab(&self.active) {
+            return Some(self.active.clone());
+        }
+        if let Some(id) = self.last_agent.as_deref().filter(|id| self.is_agent_tab(id)) {
+            return Some(id.to_string());
+        }
         self.tabs.iter().find(|t| t.agent).map(|t| t.id.clone())
     }
 
@@ -546,24 +579,91 @@ impl BrowserPanel {
         (url, self.loading.get(id).copied().unwrap_or(false), self.views.borrow().contains_key(id))
     }
 
+    /// Faktor zoom WebView2 aktif pada tab (1.0 bila belum diubah).
+    pub fn tab_zoom(&self, id: &str) -> f64 {
+        self.zoomed.borrow().get(id).copied().unwrap_or(1.0)
+    }
+
     /// (id, url, milik agent, aktif)
     pub fn tab_list(&self) -> Vec<(String, String, bool, bool)> {
         self.tabs.iter().map(|t| (t.id.clone(), t.url.clone(), t.agent, t.id == self.active)).collect()
     }
 
-    /// Buka `url` di tab Agent (dibuat bila belum ada) dan jadikan aktif. URL harus sudah lolos izin domain.
+    /// Buka tab Agent baru dengan `url` (maks `MAX_AGENT_TABS`, berbagi profil agent yang sama) dan jadikan aktif.
+    pub fn agent_open_tab(&mut self, url: String, cx: &mut Context<Self>) -> Result<String, String> {
+        if self.agent_tab_count() >= MAX_AGENT_TABS {
+            return Err(format!("Batas {MAX_AGENT_TABS} tab Agent sudah tercapai; tutup salah satu tab Agent dulu."));
+        }
+        if self.tabs.len() >= MAX_BROWSER_TABS {
+            return Err("Tab browser sudah penuh; tutup satu tab lalu ulangi.".into());
+        }
+        let id = next_id(&self.tabs);
+        self.tabs.push(Tab { id: id.clone(), url: url.clone(), agent: true });
+        self.publish_count(cx);
+        self.select(id.clone(), cx);
+        self.error = None;
+        self.clear_snap();
+        self.loading.insert(id.clone(), true);
+        self.address.update(cx, |a, cx| a.set_text(url, cx));
+        cx.notify();
+        Ok(id)
+    }
+
+    /// Pilih tab milik agent (tab pengguna ditolak).
+    pub fn agent_select_tab(&mut self, id: &str, cx: &mut Context<Self>) -> Result<String, String> {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == id) else {
+            return Err(format!("Tab \"{id}\" tidak ditemukan."));
+        };
+        if !tab.agent {
+            return Err(format!("Tab \"{id}\" milik pengguna dan tidak boleh disentuh agent."));
+        }
+        let url = tab.url.clone();
+        self.select(id.to_string(), cx);
+        Ok(url)
+    }
+
+    /// Tutup tab milik agent (tab pengguna ditolak).
+    pub fn agent_close_tab(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == id) else {
+            return Err(format!("Tab \"{id}\" tidak ditemukan."));
+        };
+        if !tab.agent {
+            return Err(format!("Tab \"{id}\" milik pengguna dan tidak boleh ditutup agent."));
+        }
+        self.close(id.to_string(), cx);
+        Ok(())
+    }
+
+    /// Buka `url` di tab Agent aktif (dibuat bila belum ada) dan jadikan aktif. URL harus sudah lolos izin domain.
+    #[allow(dead_code)]
     pub fn agent_navigate(&mut self, url: String, cx: &mut Context<Self>) -> Result<String, String> {
-        let id = match self.agent_tab_id() {
-            Some(id) => id,
-            None => {
-                if self.tabs.len() >= MAX_BROWSER_TABS {
-                    return Err("Tab browser sudah penuh; tutup satu tab lalu ulangi.".into());
+        self.agent_navigate_in(None, url, cx)
+    }
+
+    /// Buka `url` di tab Agent tertentu (`Some(id)`) atau tab Agent aktif (`None`). Tab pengguna ditolak.
+    pub fn agent_navigate_in(&mut self, target_tab: Option<&str>, url: String, cx: &mut Context<Self>) -> Result<String, String> {
+        let id = match target_tab {
+            Some(tid) => {
+                let Some(tab) = self.tabs.iter().find(|t| t.id == tid) else {
+                    return Err(format!("Tab \"{tid}\" tidak ditemukan."));
+                };
+                if !tab.agent {
+                    return Err(format!("Tab \"{tid}\" milik pengguna dan tidak boleh dinavigasi agent."));
                 }
-                let id = next_id(&self.tabs);
-                self.tabs.push(Tab { id: id.clone(), url: String::new(), agent: true });
-                self.publish_count(cx);
-                id
+                tid.to_string()
             }
+            None => match self.agent_tab_id() {
+                Some(id) => id,
+                None => {
+                    if self.tabs.len() >= MAX_BROWSER_TABS {
+                        return Err("Tab browser sudah penuh; tutup satu tab lalu ulangi.".into());
+                    }
+                    let id = next_id(&self.tabs);
+                    self.tabs.push(Tab { id: id.clone(), url: String::new(), agent: true });
+                    self.publish_count(cx);
+                    id
+                }
+            },
         };
         self.select(id.clone(), cx);
         self.error = None;
@@ -717,7 +817,8 @@ impl Render for BrowserPanel {
         let mut tabs = div().flex().items_center().gap(t.space(1)).px(t.space(2)).py(t.space(1)).overflow_hidden().border_b_1().border_color(t.colors.border_soft);
         for tab in &self.tabs {
             let title = Some(tab_label(&tab.url)).filter(|s| !s.is_empty()).unwrap_or_else(|| i.t("br.newTab"));
-            let title = if tab.agent { format!("{} · {title}", i.t("br.agentTab")) } else { title };
+            // Label aksesibel tetap menyebut "Agent"; tampilan memakai badge kecil di depan judul.
+            let label = if tab.agent { format!("{} · {title}", i.t("br.agentTab")) } else { title.clone() };
             let active = tab.id == self.active;
             let (id1, id2) = (tab.id.clone(), tab.id.clone());
             tabs = tabs.child(
@@ -734,8 +835,9 @@ impl Render for BrowserPanel {
                     .when(active, |d| d.bg(t.colors.active).text_color(t.colors.fg))
                     .when(!active, |d| d.text_color(t.colors.fg_muted).hover(|s| s.bg(t.colors.hover)))
                     .on_click(cx.listener(move |s, _, _, cx| s.select(id1.clone(), cx)))
+                    .when(tab.agent, |d| d.child(crate::ui::badge(i.t("br.agentTab")).tone(crate::ui::BadgeTone::Outline)))
                     .child(div().min_w_0().truncate().child(title.clone()))
-                    .child(icon_button(SharedString::from(format!("brx-{}", tab.id)), "close", i.tp("br.closeTab", &[("title", &title)])).size(ControlSize::Sm).on_click(cx.listener(move |s, _, _, cx| {
+                    .child(icon_button(SharedString::from(format!("brx-{}", tab.id)), "close", i.tp("br.closeTab", &[("title", &label)])).size(ControlSize::Sm).on_click(cx.listener(move |s, _, _, cx| {
                         cx.stop_propagation();
                         s.close(id2.clone(), cx);
                     }))),

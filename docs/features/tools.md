@@ -42,7 +42,7 @@
 
 ## Browser untuk agent (ADR-079)
 
-Tab Agent di Panel 4 dikendalikan agent lewat `zandor_browser` (F1 baca saja): lihat [`browser-agent.md`](browser-agent.md).
+Tab Agent di panel Browser (maks 3 tab Agent dengan profil terpisah) dikendalikan agent lewat `zandor_browser` (F1–F4 bagian logika: navigasi, multi-tab, snapshot `text|full|hybrid`, klik/ketik/isi form/pilih opsi/tombol/hover/scroll/tunggu via CDP + cadangan DOM sintetis, konfirmasi aksi berisiko, deteksi halaman sensitif, placeholder rahasia `{{nama}}`, dan screenshot penuh/per-elemen): lihat [`browser-agent.md`](browser-agent.md).
 
 ## Belum / terbatas
 

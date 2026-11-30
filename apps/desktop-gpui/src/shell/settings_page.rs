@@ -52,6 +52,7 @@ pub struct SettingsPage {
     editor: Entity<super::editor_section::EditorSection>,
     remote: Entity<super::remote_section::RemoteSection>,
     docs_style: Entity<super::doc_style_section::DocStyleControls>,
+    browser_agent: Entity<super::browser_agent_ui::BrowserAgentSection>,
     memory: Entity<super::memory_page::MemoryPage>,
     automation: Entity<super::automation_page::AutomationPage>,
     show_json: bool,
@@ -103,6 +104,7 @@ impl SettingsPage {
         let docs_style = cx.new(|cx| super::doc_style_section::DocStyleControls::new(super::doc_style_section::GROUPS.to_vec(), cx));
         let models_sec = cx.new(super::models_section::ModelsSection::new);
         let notif = cx.new(super::notification_section::NotificationSection::new);
+        let browser_agent = cx.new(super::browser_agent_ui::BrowserAgentSection::new);
         let memory = cx.new({
             let app = app.clone();
             move |cx| {
@@ -119,7 +121,7 @@ impl SettingsPage {
                 a
             }
         });
-        let mut me = Self { memory, automation, app, settings, search, active: "general", ap_tab: "themes", scroll: ScrollHandle::new(), models: None, show_json: false, on_reset_layout: None, providers, agents, update, models_sec, notif, profile, voice, themes, typography, chat_style, keys, pstyles, editor, remote, docs_style };
+        let mut me = Self { memory, automation, app, settings, search, active: "general", ap_tab: "themes", scroll: ScrollHandle::new(), models: None, show_json: false, on_reset_layout: None, providers, agents, update, models_sec, notif, profile, voice, themes, typography, chat_style, keys, pstyles, editor, remote, docs_style, browser_agent };
         me.load_models(cx);
         me
     }
@@ -311,6 +313,9 @@ impl Render for SettingsPage {
             }
             if g == "chat" && matches_q(&q, &[&i.t("voice.vocabulary"), &i.t("voice.corrections"), &i.t("settings.voiceLanguage")]) {
                 rows.push(div().px(t.space(4)).child(self.voice.clone()).into_any_element());
+            }
+            if g == "general" && matches_q(&q, &[&i.t("bset.domains"), &i.t("bset.secrets"), &i.t("settings.browserAgent")]) {
+                rows.push(div().px(t.space(4)).py(t.space(3)).child(self.browser_agent.clone()).into_any_element());
             }
             if g == "general" && matches_q(&q, &[&i.t("update.title"), &i.t("update.keywords")]) {
                 rows.push(div().px(t.space(4)).child(self.update.clone()).into_any_element());

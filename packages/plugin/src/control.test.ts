@@ -45,9 +45,29 @@ describe("kontrol aplikasi (ADR-077)", () => {
     expect(readdirSync(join(dir, "requests"))).toEqual([]);
   });
 
-  test("zandor_browser mengirim aksi sebagai browser_<aksi> dan hanya aksi baca-saja F1", async () => {
+  test("zandor_browser mengirim aksi F1–F4 sebagai browser_<aksi> dan memuat aturan keamanan", async () => {
     const dir = mkdtempSync(join(tmpdir(), "zctl-"));
-    expect([...BROWSER_ACTIONS]).toEqual(["navigate", "tabs", "snapshot", "screenshot", "back", "forward", "reload"]);
+    expect([...BROWSER_ACTIONS]).toEqual([
+      "navigate",
+      "open",
+      "close_tab",
+      "select_tab",
+      "tabs",
+      "snapshot",
+      "screenshot",
+      "back",
+      "forward",
+      "reload",
+      "click",
+      "type",
+      "fill_form",
+      "select_option",
+      "press_key",
+      "hover",
+      "scroll",
+      "wait",
+      "stop",
+    ]);
     const seen: { action: string; args: Record<string, unknown> }[] = [];
     const app = setInterval(() => {
       const reqDir = join(dir, "requests");
@@ -65,9 +85,23 @@ describe("kontrol aplikasi (ADR-077)", () => {
       const ctx = { sessionID: "s", directory: "D", worktree: "D", abort: new AbortController().signal } as never;
       const out = await tools.zandor_browser.execute({ action: "navigate", url: "https://x.test/" }, ctx);
       expect(out).toBe("ok");
-      expect(seen).toEqual([{ action: "browser_navigate", args: { url: "https://x.test/" } }]);
+      const out2 = await tools.zandor_browser.execute({ action: "click", ref: "e4", double: true }, ctx);
+      expect(out2).toBe("ok");
+      const out3 = await tools.zandor_browser.execute(
+        { action: "fill_form", fields: [{ ref: "e1", value: "Budi" }, { ref: "e2", value: "{{sandi}}" }] },
+        ctx,
+      );
+      expect(out3).toBe("ok");
+      expect(seen).toEqual([
+        { action: "browser_navigate", args: { url: "https://x.test/" } },
+        { action: "browser_click", args: { ref: "e4", double: true } },
+        {
+          action: "browser_fill_form",
+          args: { fields: [{ ref: "e1", value: "Budi" }, { ref: "e2", value: "{{sandi}}" }] },
+        },
+      ]);
       expect(tools.zandor_browser.description).toMatch(/halaman_tidak_tepercaya/);
-      expect(tools.zandor_browser.description).toMatch(/baca-saja/);
+      expect(tools.zandor_browser.description).not.toMatch(/baca-saja/i);
     } finally {
       clearInterval(app);
     }

@@ -44,6 +44,7 @@ const TASK_HINT =
 type SqliteDb = {
   run(sql: string): unknown;
   query(sql: string): { run(...a: unknown[]): unknown; all(...a: unknown[]): unknown[] };
+  close(): void;
 };
 
 /** FTS5 lewat `bun:sqlite` (ada di runtime opencode); bila tidak tersedia, pakai pemindaian teks. */
@@ -51,8 +52,17 @@ async function openIndexer(dir: string, key: string): Promise<Indexer> {
   try {
     const modName = "bun:sqlite";
     const { Database } = (await import(/* @vite-ignore */ modName)) as { Database: new (file: string) => SqliteDb };
-    const db = new Database(join(dir, "index.sqlite"));
-    db.run("CREATE VIRTUAL TABLE IF NOT EXISTS mem USING fts5(scope, project, content, created UNINDEXED)");
+    const dbPath = join(dir, "index.sqlite");
+    const openDb = () => new Database(dbPath);
+    // Inisialisasi tabel lalu langsung tutup handle agar tidak mengunci berkas SQLite di Windows saat idle.
+    {
+      const initDb = openDb();
+      try {
+        initDb.run("CREATE VIRTUAL TABLE IF NOT EXISTS mem USING fts5(scope, project, content, created UNINDEXED)");
+      } finally {
+        initDb.close();
+      }
+    }
     // Indeks hanyalah turunan dari berkas Markdown (sumber kebenaran): disinkronkan ulang bila berkas berubah, sehingga
     // memori yang diketik/diedit/dihapus lewat UI atau tangan ikut tercermin (bukan hanya yang ditulis lewat memory_write).
     const files = { global: join(dir, "global.md"), project: join(dir, "projects", `${key}.md`) } as const;
@@ -65,7 +75,7 @@ async function openIndexer(dir: string, key: string): Promise<Indexer> {
       }
     };
     let signature = "";
-    const sync = () => {
+    const sync = (db: SqliteDb) => {
       const now = `${stamp(files.global)}|${stamp(files.project)}`;
       if (now === signature) return;
       db.query("DELETE FROM mem WHERE scope = 'global' OR project = ?").run(key);
@@ -80,7 +90,6 @@ async function openIndexer(dir: string, key: string): Promise<Indexer> {
         // diindeks lewat sync() saat pencarian (berkas = sumber kebenaran)
       },
       search(query, project, limit) {
-        sync();
         const q = query
           .replace(/["*^:()]/g, " ")
           .trim()
@@ -89,12 +98,18 @@ async function openIndexer(dir: string, key: string): Promise<Indexer> {
           .map((w) => `"${w}"`)
           .join(" OR ");
         if (!q) return [];
-        const rows = db
-          .query(
-            "SELECT scope, snippet(mem, 2, '[', ']', '…', 12) AS s FROM mem WHERE mem MATCH ? AND (scope = 'global' OR project = ?) ORDER BY rank LIMIT ?",
-          )
-          .all(q, project, limit) as { scope: "global" | "project"; s: string }[];
-        return rows.map((r) => ({ scope: r.scope, text: r.s }));
+        const db = openDb();
+        try {
+          sync(db);
+          const rows = db
+            .query(
+              "SELECT scope, snippet(mem, 2, '[', ']', '…', 12) AS s FROM mem WHERE mem MATCH ? AND (scope = 'global' OR project = ?) ORDER BY rank LIMIT ?",
+            )
+            .all(q, project, limit) as { scope: "global" | "project"; s: string }[];
+          return rows.map((r) => ({ scope: r.scope, text: r.s }));
+        } finally {
+          db.close();
+        }
       },
     };
   } catch {

@@ -10,7 +10,7 @@ let dir = "";
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "zandor-sys-"));
 });
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }));
 
 const lines = (sid: string) =>
   readFileSync(join(dir, `${sid}.jsonl`), "utf8")

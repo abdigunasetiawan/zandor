@@ -47,11 +47,29 @@
     "browserAgent": {
       "type": "boolean",
       "title": "Agent boleh mengendalikan panel Browser",
-      "description": "Izinkan agent memakai tool `zandor_browser`: membuka halaman, membaca isi halaman (snapshot), dan mengambil screenshot di tab Agent panel Browser (profil terpisah, tanpa login Anda). Tiap domain butuh izin Anda saat pertama dibuka; situs keuangan/pembayaran diblokir. Mati secara bawaan; agent tidak bisa mengubah pengaturan ini sendiri.",
+      "description": "Izinkan agent memakai tool `zandor_browser`: membuka halaman, membaca isi halaman (snapshot), berinteraksi (klik, ketik, isi form, pilih opsi, scroll), mengelola tab Agent, dan mengambil screenshot di panel Browser (profil terpisah, tanpa login Anda). Tiap domain butuh izin Anda saat pertama dibuka; situs keuangan/pembayaran diblokir. Mati secara bawaan; agent tidak bisa mengubah pengaturan ini sendiri.",
       "default": false,
       "x-zandor": {
         "titleKey": "settings.browserAgent",
         "group": "general"
+      }
+    },
+    "browserAgentMode": {
+      "type": "string",
+      "title": "Mode konfirmasi browser agent",
+      "description": "Kapan Zandor meminta konfirmasi Anda sebelum agent menjalankan aksi di halaman web. `risky` hanya menanyakan aksi berisiko (bayar, kirim, hapus, publikasi, form lintas domain); `every` menanyakan setiap aksi yang mengubah halaman. Agent tidak bisa mengubah pengaturan ini sendiri.",
+      "enum": [
+        "risky",
+        "every"
+      ],
+      "default": "risky",
+      "x-zandor": {
+        "titleKey": "settings.browserAgentMode",
+        "group": "general",
+        "enumLabelKeys": {
+          "risky": "settings.browserAgentMode.risky",
+          "every": "settings.browserAgentMode.every"
+        }
       }
     },
     "theme": {

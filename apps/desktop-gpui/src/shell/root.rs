@@ -107,9 +107,11 @@ impl Root {
             app.update(cx, |a, cx| a.push("/welcome", cx));
         }
         { let t = cx.global::<crate::theme::Theme>().clone(); crate::ui::mermaid::selftest(&t); }
-        // Kartu izin domain browser agent: render ulang saat ada permintaan/jawaban.
+        // Kartu izin domain & konfirmasi aksi browser agent: render ulang saat ada permintaan/jawaban.
         cx.set_global(super::browser_agent::PermAsk(None));
         cx.observe_global::<super::browser_agent::PermAsk>(|_, cx| cx.notify()).detach();
+        cx.set_global(super::browser_agent::ActionAsk(None));
+        cx.observe_global::<super::browser_agent::ActionAsk>(|_, cx| cx.notify()).detach();
         // Diagram Mermaid: webview tersembunyi dipompa berkala (detak cepat hanya saat ada pekerjaan).
         cx.spawn_in(window, async move |this, cx| loop {
             let fast = crate::ui::mermaid::busy();
@@ -621,6 +623,16 @@ impl Render for Root {
             .flex_col()
             .size_full()
             .overflow_hidden()
+            // Esc saat konfirmasi aksi browser agent tampil = tolak (pilihan aman).
+            .capture_key_down(|e: &gpui::KeyDownEvent, _, cx| {
+                if e.keystroke.key == "escape" && super::browser_agent_ui::action_pending(cx) {
+                    super::browser_agent_ui::answer_action(false, cx);
+                    cx.stop_propagation();
+                } else if e.keystroke.key == "escape" && super::browser_agent::deny_permission_ask(cx) {
+                    // Esc saat dialog izin domain tampil = Tolak (pilihan aman). Enter sengaja tidak mengizinkan.
+                    cx.stop_propagation();
+                }
+            })
             // Klik di area GPUI (klik di webview tidak sampai ke sini) → kembalikan fokus keyboard dari webview ke GPUI.
             .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
                 if super::browser::release_webview_focus() {
@@ -638,6 +650,7 @@ impl Render for Root {
             .children(self.imagegen.clone())
             .children(self.confirm_chats.then(|| self.delete_chats_dialog(&t, cx)))
             .children(super::browser_agent::permission_dialog(&t, cx))
+            .children(super::browser_agent_ui::action_dialog(&t, cx))
             .children(link_menu(&t, cx))
             .children(crate::ui::rich::rich_menu(&t, cx))
             .child(self.toasts.clone())

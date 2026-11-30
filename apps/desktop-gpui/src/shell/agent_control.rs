@@ -12,8 +12,8 @@ use serde_json::{json, Value};
 pub const POLL_MS: u64 = 700;
 /// Aksi baca-saja: tanpa toast.
 const QUIET: [&str; 5] = ["status", "list_commands", "list_terminals", "get_settings", "suggest_project"];
-/// Pengaturan yang tidak boleh diubah agent: izin kontrol agent sendiri.
-pub const PROTECTED_SETTINGS: [&str; 2] = ["agentControl", "browserAgent"];
+/// Pengaturan yang tidak boleh diubah agent: izin kontrol agent, browser agent, mode kepercayaan, dan daftar domain.
+pub const PROTECTED_SETTINGS: [&str; 4] = ["agentControl", "browserAgent", "browserAgentMode", "browserAgentDomains"];
 /// Perintah palet yang tidak boleh dijalankan agent (menutup aplikasi, alat pengembang).
 pub const BLOCKED_COMMANDS: [&str; 3] = ["window.close", "dev.openDevtools", "dev.copyChatHtml"];
 pub const IMAGE_SIZES: [&str; 3] = ["1024x1024", "1536x1024", "1024x1536"];
@@ -406,7 +406,12 @@ pub fn execute(req: &ControlRequest, window: &mut Window, cx: &mut App, run: &mu
             if !settings.read(cx).bool("browserAgent") {
                 return fail("Kendali browser oleh agent dimatikan pengguna (Pengaturan → Umum → Agent boleh mengendalikan panel Browser).");
             }
-            Outcome::Browser(super::browser_agent::Job { action: other["browser_".len()..].to_string(), args: a.clone(), directory: req.directory.clone() })
+            Outcome::Browser(super::browser_agent::Job {
+                action: other["browser_".len()..].to_string(),
+                args: a.clone(),
+                directory: req.directory.clone(),
+                session_id: req.session_id.clone(),
+            })
         }
         other => fail(format!("Aksi \"{other}\" tidak dikenal.")),
     }
@@ -511,5 +516,9 @@ mod tests {
         assert!(is_route("/settings/models") && is_route("/") && !is_route("/nope"));
         assert_eq!(check_url("https://Example.com").unwrap(), "https://example.com/");
         assert!(check_url("ftp://x").is_err() && check_url("https://u:p@x").is_err() && check_url("nope").is_err());
+        assert!(PROTECTED_SETTINGS.contains(&"agentControl"));
+        assert!(PROTECTED_SETTINGS.contains(&"browserAgent"));
+        assert!(PROTECTED_SETTINGS.contains(&"browserAgentMode"));
+        assert!(PROTECTED_SETTINGS.contains(&"browserAgentDomains"));
     }
 }

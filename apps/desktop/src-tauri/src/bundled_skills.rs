@@ -18,7 +18,7 @@ pub fn checker_command() -> String {
     format!("\"{exe}\" office-check")
 }
 
-pub const SKILLS: [(&str, &str); 6] = [
+pub const SKILLS: [(&str, &str); 7] = [
     (
         "zandor-code",
         include_str!("../bundled-skills/zandor-code/SKILL.md"),
@@ -42,6 +42,10 @@ pub const SKILLS: [(&str, &str); 6] = [
     (
         "zandor-app",
         include_str!("../bundled-skills/zandor-app/SKILL.md"),
+    ),
+    (
+        "zandor-browser",
+        include_str!("../bundled-skills/zandor-browser/SKILL.md"),
     ),
 ];
 
@@ -92,9 +96,12 @@ mod tests {
                 body.starts_with(&format!("---\nname: {name}\ndescription: \"")),
                 "{name}"
             );
-            // Skill dokumen memakai pemeriksa bawaan; skill aplikasi (zandor-app) tidak.
+            // Skill dokumen memakai pemeriksa bawaan; skill aplikasi/kode/browser tidak.
             assert!(
-                name == "zandor-app" || name == "zandor-code" || body.contains("{{OFFICE_CHECK}}"),
+                name == "zandor-app"
+                    || name == "zandor-code"
+                    || name == "zandor-browser"
+                    || body.contains("{{OFFICE_CHECK}}"),
                 "{name}"
             );
             assert!(!body.contains("office_check.py"), "{name}");
