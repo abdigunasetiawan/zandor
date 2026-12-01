@@ -16,7 +16,7 @@ Zandor adalah aplikasi desktop untuk vibecoder dan pekerja yang memakai banyak A
 ke satu vendor: bawa kunci API sendiri (BYOK), pakai model lokal, atau masuk dengan akun provider. Satu jendela bisa
 menangani banyak project dan sesi secara paralel.
 
-Sejak ADR-078, aplikasi utama ditulis ulang sebagai aplikasi **native Rust GPUI** (`apps/desktop-gpui`). Versi
+Aplikasi utama kini ditulis ulang sebagai aplikasi **native Rust GPUI** (`apps/desktop-gpui`). Versi
 Tauri/React lama (`apps/desktop`, `packages/*`) dibekukan sebagai referensi paritas dan sumber teks/demo.
 
 ### Fitur utama
@@ -25,14 +25,14 @@ Tauri/React lama (`apps/desktop`, `packages/*`) dibekukan sebagai referensi pari
 - **Multi-provider, multi-project:** engine [opencode](https://github.com/sst/opencode) (di-pin di `engine.json`) plus
   agent ACP (mis. Claude, Codex) sebagai warga kelas satu.
 - **Mode Orkestrator multi-agent:** sesi utama mendelegasikan tugas ke agent anak (Planner/Coder/Reviewer/Tester),
-  opsional di git worktree terpisah (ADR-086).
+  opsional di git worktree terpisah.
 - **Browser agent:** agent bisa membaca dan mengoperasikan halaman web, dengan konfirmasi untuk aksi berisiko dan rahasia
   terenkripsi DPAPI.
-- **Pemakaian (Usage):** biaya, token, kuota, dan aktivitas per model/project/sesi (ADR-087).
+- **Pemakaian (Usage):** biaya, token, kuota, dan aktivitas per model/project/sesi.
 - **Desain sistem sendiri:** tema terang/gelap, gaya permukaan Solid/Kaca, i18n Indonesia + Inggris, keyboard-first.
-- **Pembaruan otomatis** lewat GitHub Releases dengan installer bertanda tangan (ADR-084).
+- **Pembaruan otomatis** lewat GitHub Releases dengan installer bertanda tangan.
 
-> Platform: **Windows dulu** (ADR-027). Dukungan macOS/Linux direncanakan.
+> Platform: **Windows dulu**. Dukungan macOS/Linux direncanakan.
 
 ## Mulai cepat (development)
 
@@ -81,7 +81,7 @@ Butuh `cargo`, NSIS (`makensis`), dan GitHub CLI (`gh`) yang sudah login.
 | `scripts/`           | Skrip Bun: rilis, penanda build dev, ekspor aset/i18n ke GPUI, audit lisensi, dll.           |
 | `spikes/`            | Eksperimen Fase 0 (hanya referensi, jangan diimpor)                                          |
 | `reference/`         | Clone repo pihak ketiga untuk referensi (tidak di-commit)                                    |
-| `docs/`              | Dokumentasi internal (PRD, ADR, konteks sesi) — **disimpan lokal, tidak ikut repo**          |
+| `docs/`              | Dokumentasi internal (PRD, keputusan arsitektur, konteks sesi) — **disimpan lokal, tidak ikut repo**          |
 | `dev.cmd`            | Skrip development tunggal                                                                    |
 | `engine.json`        | Pin versi + sha256 engine opencode                                                           |
 | `AGENTS.md`          | Aturan untuk agent AI yang mengerjakan repo ini                                              |

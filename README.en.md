@@ -16,7 +16,7 @@ Zandor is a desktop app for vibecoders and knowledge workers who use many AIs at
 vendor: bring your own API keys (BYOK), use local models, or sign in with a provider account. One window handles many
 projects and sessions in parallel.
 
-Since ADR-078 the main app has been rewritten as a **native Rust GPUI** application (`apps/desktop-gpui`). The old
+The main app has been rewritten as a **native Rust GPUI** application (`apps/desktop-gpui`). The old
 Tauri/React version (`apps/desktop`, `packages/*`) is frozen as a parity reference and a source of strings/demos.
 
 ### Key features
@@ -25,14 +25,14 @@ Tauri/React version (`apps/desktop`, `packages/*`) is frozen as a parity referen
 - **Multi-provider, multi-project:** the [opencode](https://github.com/sst/opencode) engine (pinned in `engine.json`)
   plus ACP agents (e.g. Claude, Codex) as first-class citizens.
 - **Multi-agent Orchestrator mode:** a main session delegates tasks to child agents (Planner/Coder/Reviewer/Tester),
-  optionally in separate git worktrees (ADR-086).
+  optionally in separate git worktrees.
 - **Browser agent:** agents can read and operate web pages, with confirmation for risky actions and DPAPI-encrypted
   secrets.
-- **Usage:** cost, tokens, quotas, and activity per model/project/session (ADR-087).
+- **Usage:** cost, tokens, quotas, and activity per model/project/session.
 - **Own design system:** light/dark themes, Solid/Glass surface styles, Indonesian + English i18n, keyboard-first.
-- **Auto-update** via GitHub Releases with signed installers (ADR-084).
+- **Auto-update** via GitHub Releases with signed installers.
 
-> Platform: **Windows first** (ADR-027). macOS/Linux support is planned.
+> Platform: **Windows first**. macOS/Linux support is planned.
 
 ## Quick start (development)
 
@@ -81,7 +81,7 @@ Requires `cargo`, NSIS (`makensis`), and an authenticated GitHub CLI (`gh`).
 | `scripts/`           | Bun scripts: release, dev build marker, asset/i18n export to GPUI, license audit, etc.       |
 | `spikes/`            | Phase 0 experiments (reference only, never import)                                           |
 | `reference/`         | Third-party repo clones for reference (not committed)                                        |
-| `docs/`              | Internal docs (PRD, ADRs, session context) — **kept locally, not in the repo**               |
+| `docs/`              | Internal docs (PRD, architecture decisions, session context) — **kept locally, not in the repo**               |
 | `dev.cmd`            | Single development script                                                                    |
 | `engine.json`        | opencode engine version + sha256 pin                                                         |
 | `AGENTS.md`          | Rules for AI agents working on this repo                                                     |
