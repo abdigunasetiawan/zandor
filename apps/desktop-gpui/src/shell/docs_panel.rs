@@ -8,7 +8,7 @@ use crate::core::patch::{drop_hunk, format_hunks, parse_patch, reverse_apply, re
 use crate::core::office::{parse_docx, parse_pptx, parse_xlsx, DocxBlock};
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
-use crate::ui::{button, empty_state, icon, icon_button, markdown, panel_header, ButtonVariant, ControlSize, IconSize, TypeExt};
+use crate::ui::{button, empty_state, icon, icon_button, markdown, panel_header, ButtonVariant, ControlSize, IconSize, TabItem, TypeExt};
 use gpui::{div, prelude::*, AnyElement, App, AppContext, ClipboardItem, Context, Entity, FontWeight, Global, IntoElement, SharedString, Window};
 use std::collections::{HashMap, HashSet};
 
@@ -82,11 +82,8 @@ pub struct DocsPanel {
     confirm_all: bool,
     /// Pratinjau lampiran (AttachmentPreview): hanya isi, tanpa tab dan toolbar.
     preview: bool,
-    /// Editor per berkas yang sedang diedit (port docs.beginEdit).
+    /// Editor per berkas teks yang terbuka (always-editable).
     editors: HashMap<String, Entity<crate::ui::TextInput>>,
-    /// Berkas yang baru dicoba diubah saat belum mode edit (indikator baca-saja) + fokus area tampilan.
-    hint: Option<String>,
-    view_focus: gpui::FocusHandle,
     /// Penampil PDF per berkas (perender bawaan Windows).
     pdfs: HashMap<String, Entity<super::pdf_view::PdfView>>,
     /// Mode pratinjau lampiran: nama berkas → path berkas sementara berisi byte-nya (untuk gambar/PDF/media).
@@ -202,7 +199,7 @@ enum OwLoad {
 
 /// Dialog konfirmasi yang menunggu jawaban.
 enum Ask {
-    /// Buang perubahan lalu jalankan aksi (tutup/muat ulang/selesai edit).
+    /// Buang perubahan lalu jalankan aksi (tutup/muat ulang).
     Discard { names: Vec<String>, then: DiscardThen },
     Conflict { path: String },
 }
@@ -210,7 +207,6 @@ enum Ask {
 enum DiscardThen {
     Close(Vec<String>),
     Reload(String),
-    EndEdit(String),
 }
 
 impl DocsPanel {
@@ -222,7 +218,7 @@ impl DocsPanel {
             // 1) tentukan berkas yang perlu dicek (murah, di thread UI)
             let target = this.update(cx, |s, cx| {
                 let path = s.state.read(cx).active.clone()?;
-                if s.preview || s.editors.contains_key(&path) || s.state.read(cx).diffs.contains_key(&path) {
+                if s.preview || s.is_dirty(&path, cx) || s.state.read(cx).diffs.contains_key(&path) {
                     return None;
                 }
                 let known = s.mtimes.get(&path).cloned().flatten()?;
@@ -234,11 +230,12 @@ impl DocsPanel {
             let p2 = path.clone();
             let now = cx.background_spawn(async move { mtime(&p2) }).await;
             let Some(now) = now.filter(|n| *n != known) else { continue };
-            // 3) berubah: buang cache lalu render ulang (render memuat ulang dan memperbarui mtimes)
+            // 3) berubah: buang cache & editor bersih lalu render ulang (render memuat ulang dan memperbarui mtimes)
             let ok = this
                 .update(cx, |s, cx| {
-                    if s.state.read(cx).active.as_deref() == Some(path.as_str()) && s.mtimes.get(&path).cloned().flatten() == Some(known) {
+                    if s.state.read(cx).active.as_deref() == Some(path.as_str()) && s.mtimes.get(&path).cloned().flatten() == Some(known) && !s.is_dirty(&path, cx) {
                         s.cache.remove(&path);
+                        s.editors.remove(&path);
                         s.pdfs.remove(&path);
                         let _ = now;
                         cx.notify();
@@ -261,7 +258,7 @@ impl DocsPanel {
             cx.notify();
         })
         .detach();
-        Self { temp: HashMap::new(), state, cache: HashMap::new(), raw: HashSet::new(), nowrap: HashSet::new(), sheet: HashMap::new(), diff_at: HashMap::new(), confirm_all: false, preview: false, editors: HashMap::new(), hint: None, view_focus: cx.focus_handle(), pdfs: HashMap::new(), media: HashMap::new(), mtimes: HashMap::new(), ask: None, tab_menu: None, zoom: HashMap::new(), actual: HashSet::new(), find: None, find_at: 0, body_scroll: gpui::ScrollHandle::new(), open_with: None, doc_style: None, customize: false, look: DocLook::default() }
+        Self { temp: HashMap::new(), state, cache: HashMap::new(), raw: HashSet::new(), nowrap: HashSet::new(), sheet: HashMap::new(), diff_at: HashMap::new(), confirm_all: false, preview: false, editors: HashMap::new(), pdfs: HashMap::new(), media: HashMap::new(), mtimes: HashMap::new(), ask: None, tab_menu: None, zoom: HashMap::new(), actual: HashSet::new(), find: None, find_at: 0, body_scroll: gpui::ScrollHandle::new(), open_with: None, doc_style: None, customize: false, look: DocLook::default() }
     }
 
     /// Penampil mandiri untuk byte lampiran (port AttachmentPreview.tsx → PreviewBody).
@@ -289,7 +286,7 @@ impl DocsPanel {
         }
         let mut cache = HashMap::new();
         cache.insert(name, Loaded { kind, bytes: Ok(std::sync::Arc::new(bytes)), text });
-        Self { temp, state, cache, raw: HashSet::new(), nowrap: HashSet::new(), sheet: HashMap::new(), diff_at: HashMap::new(), confirm_all: false, preview: true, editors: HashMap::new(), hint: None, view_focus: cx.focus_handle(), pdfs: HashMap::new(), media: HashMap::new(), mtimes: HashMap::new(), ask: None, tab_menu: None, zoom: HashMap::new(), actual: HashSet::new(), find: None, find_at: 0, body_scroll: gpui::ScrollHandle::new(), open_with: None, doc_style: None, customize: false, look: DocLook::default() }
+        Self { temp, state, cache, raw: HashSet::new(), nowrap: HashSet::new(), sheet: HashMap::new(), diff_at: HashMap::new(), confirm_all: false, preview: true, editors: HashMap::new(), pdfs: HashMap::new(), media: HashMap::new(), mtimes: HashMap::new(), ask: None, tab_menu: None, zoom: HashMap::new(), actual: HashSet::new(), find: None, find_at: 0, body_scroll: gpui::ScrollHandle::new(), open_with: None, doc_style: None, customize: false, look: DocLook::default() }
     }
 
     fn load(path: &str) -> Loaded {
@@ -340,52 +337,34 @@ impl DocsPanel {
         e.read(cx).text().as_ref() != orig
     }
 
-    fn begin_edit(&mut self, path: &str, cx: &mut Context<Self>) {
-        if let Some(why) = self.edit_block(path) {
-            let i = cx.global::<I18n>().clone();
-            toast_err(cx, i.t(&format!("doc.noEdit.{why}")));
-            return;
+    /// Teks terbaru berkas (isi editor bila sudah dibuat, agar pratinjau/cari/salin langsung sinkron).
+    fn active_text(&self, path: &str, cx: &App) -> Option<String> {
+        if let Some(ed) = self.editors.get(path) {
+            return Some(ed.read(cx).text().to_string());
         }
-        let text = self.cache[path].text.clone().map(|x| x.0).unwrap_or_default();
+        self.cache.get(path).and_then(|l| l.text.as_ref()).map(|x| x.0.clone())
+    }
+
+    /// Pastikan editor untuk berkas teks tersedia (always-editable).
+    fn ensure_editor(&mut self, path: &str, cx: &mut Context<Self>) -> Entity<crate::ui::TextInput> {
+        if let Some(ed) = self.editors.get(path) {
+            return ed.clone();
+        }
+        let text = self.cache.get(path).and_then(|l| l.text.as_ref()).map(|x| x.0.clone()).unwrap_or_default();
         let lang_path = path.to_string();
         let ed = cx.new(|cx| {
             let mut ti = crate::ui::TextInput::new(cx, "");
             ti.multiline = true;
             ti.enter_newline = true;
             ti.bare = true;
+            ti.inherit_text_style = true;
             ti.lang = Some(crate::ui::highlight::lang_of_path(&lang_path));
             ti.set_text(text, cx);
             ti
         });
         cx.observe(&ed, |_, _, cx| cx.notify()).detach();
-        self.editors.insert(path.to_string(), ed);
-        self.hint = None;
-        let p = path.to_string();
-        self.state.update(cx, |d, cx| {
-            d.diffs.remove(&p);
-            cx.notify();
-        });
-        cx.notify();
-    }
-
-    /// Tampilkan indikator "baca saja" beberapa detik (pengguna mencoba mengubah di luar mode edit).
-    fn show_hint(&mut self, path: &str, cx: &mut Context<Self>) {
-        self.hint = Some(path.to_string());
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(std::time::Duration::from_secs(5)).await;
-            this.update(cx, |s, cx| {
-                s.hint = None;
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    fn end_edit(&mut self, path: &str, cx: &mut Context<Self>) {
-        self.editors.remove(path);
-        cx.notify();
+        self.editors.insert(path.to_string(), ed.clone());
+        ed
     }
 
     /// Simpan isi editor; `force` = timpa walau berkas berubah di disk sejak dibuka.
@@ -417,7 +396,7 @@ impl DocsPanel {
     fn guarded(&mut self, then: DiscardThen, cx: &mut Context<Self>) {
         let paths = match &then {
             DiscardThen::Close(p) => p.clone(),
-            DiscardThen::Reload(p) | DiscardThen::EndEdit(p) => vec![p.clone()],
+            DiscardThen::Reload(p) => vec![p.clone()],
         };
         let names: Vec<String> = paths.iter().filter(|p| self.is_dirty(p, cx)).map(|p| file_name(p).to_string()).collect();
         if names.is_empty() {
@@ -441,7 +420,6 @@ impl DocsPanel {
                 self.pdfs.remove(&p);
                 self.cache.remove(&p);
             }
-            DiscardThen::EndEdit(p) => self.end_edit(&p, cx),
         }
         cx.notify();
     }
@@ -868,7 +846,7 @@ impl DocsPanel {
         };
         let kind = l.kind;
         let truncated = l.text.as_ref().is_some_and(|x| x.1);
-        let text = l.text.as_ref().map(|x| x.0.clone()).unwrap_or_default();
+        let text = self.active_text(path, cx).unwrap_or_default();
         let trunc = truncated.then(|| note(t, i.t("doc.truncated")));
         let el: AnyElement = if (raw || always_raw(kind)) && is_text_kind(kind) {
             let q = self.find.as_ref().map(|f| f.read(cx).text().to_string()).unwrap_or_default();
@@ -1098,7 +1076,7 @@ impl Render for DocsPanel {
         self.look = DocLook::from(&crate::core::appearance::AppearanceStore::global(cx).read(cx).docs);
         // Tampilan kode/editor memakai latar + teks tema editor (editor.background / editor.foreground), seperti VS Code.
         let code_surface = t.colors.code_bg.is_some()
-            && (self.editors.contains_key(&active) || ((self.raw.contains(&active) || always_raw(kind)) && is_text_kind(kind)) || matches!(kind, DocKind::Json | DocKind::Html));
+            && (((self.raw.contains(&active) || always_raw(kind)) && is_text_kind(kind)) || matches!(kind, DocKind::Json | DocKind::Html));
         let (surf_bg, surf_fg) = (t.colors.code_bg, t.colors.code_fg);
         if self.preview {
             let body = self.body(&t, &i, &active, cx);
@@ -1149,8 +1127,16 @@ impl Render for DocsPanel {
             );
         }
 
-        let viewer = viewer_name(kind, self.raw.contains(&active), self.state.read(cx).diffs.contains_key(&active), self.editors.contains_key(&active));
-        let tabs = div()
+        let raw = self.raw.contains(&active);
+        let wrap = !self.nowrap.contains(&active);
+        let has_diff = self.state.read(cx).diffs.contains_key(&active);
+        let textual = is_text_kind(kind) && (raw || always_raw(kind));
+        let edit_block = self.edit_block(&active);
+        let editable = textual && edit_block.is_none() && !has_diff;
+        let dirty = self.is_dirty(&active, cx);
+        let can_find = textual && !has_diff;
+        let viewer = viewer_name(kind, raw, has_diff, false);
+        let tabs_bar = div()
             .flex()
             .flex_none()
             .items_center()
@@ -1162,25 +1148,34 @@ impl Render for DocsPanel {
                 cx.notify();
             }))))
             .child(div().flex_none().pr(t.space(2)).child(close_panel_button(&i)));
-        let raw = self.raw.contains(&active);
-        let wrap = !self.nowrap.contains(&active);
-        let (a1, a2, a3, a4, a5, a6, a7) = (active.clone(), active.clone(), active.clone(), active.clone(), active.clone(), active.clone(), active.clone());
+        let (a_mode, a3, a4, a5, a6, a7) = (active.clone(), active.clone(), active.clone(), active.clone(), active.clone(), active.clone());
         let mut bar = div().flex().flex_wrap().flex_none().items_center().gap(t.space(1)).px(t.space(2)).py(t.space(1)).border_b_1().border_color(t.colors.border_soft);
         if has_raw_mode(kind) {
-            bar = bar
-                .child(button("doc-render").size(ControlSize::Sm).variant(ButtonVariant::Ghost).pressed(!raw).label(i.t("doc.render")).on_click(cx.listener(move |s, _, _, cx| {
-                    s.raw.remove(&a1);
-                    cx.notify();
-                })))
-                .child(button("doc-raw").size(ControlSize::Sm).variant(ButtonVariant::Ghost).pressed(raw).label(i.t("doc.raw")).on_click(cx.listener(move |s, _, _, cx| {
-                    s.raw.insert(a2.clone());
-                    cx.notify();
-                })));
+            let me = cx.entity().downgrade();
+            bar = bar.child(
+                crate::ui::tabs(
+                    "doc-view-mode",
+                    vec![
+                        TabItem { value: "preview".into(), label: i.t("doc.preview").into(), icon: Some("eye"), disabled: false },
+                        TabItem { value: "code".into(), label: i.t("doc.code").into(), icon: Some("code"), disabled: false },
+                    ],
+                    if raw { "code" } else { "preview" },
+                )
+                .compact(true)
+                .on_change(move |v, _, cx| {
+                    let p = a_mode.clone();
+                    me.update(cx, |s, cx| {
+                        if v.as_ref() == "code" {
+                            s.raw.insert(p);
+                        } else {
+                            s.raw.remove(&p);
+                        }
+                        cx.notify();
+                    })
+                    .ok();
+                }),
+            );
         }
-        let editing = self.editors.contains_key(&active);
-        let dirty = self.is_dirty(&active, cx);
-        let textual = is_text_kind(kind) && (raw || always_raw(kind));
-        let can_find = textual && !editing;
         if kind == DocKind::Html {
             let p = active.clone();
             bar = bar.child(icon_button("doc-live", "globe", i.t("doc.openInBrowser")).size(ControlSize::Sm).on_click(move |_, _, cx| {
@@ -1200,14 +1195,14 @@ impl Render for DocsPanel {
         }
         bar = bar
             .child(icon_button("doc-find", "search", i.t(if can_find { "doc.find" } else { "doc.findUnavailable" })).size(ControlSize::Sm).disabled(!can_find).pressed(self.find.is_some()).on_click(cx.listener(|s, _, w, cx| s.toggle_find(w, cx))))
-            .child(icon_button("doc-wrap", "wrap", i.t("doc.wrap")).size(ControlSize::Sm).disabled(!textual).pressed(wrap).on_click(cx.listener(move |s, _, _, cx| {
+            .child(icon_button("doc-wrap", "wrap", i.t("doc.wrap")).size(ControlSize::Sm).disabled(!textual || editable).pressed(wrap && !editable).on_click(cx.listener(move |s, _, _, cx| {
                 if !s.nowrap.remove(&a3) {
                     s.nowrap.insert(a3.clone());
                 }
                 cx.notify();
             })))
             .child(icon_button("doc-copy", "copy", i.t("doc.copy")).size(ControlSize::Sm).disabled(!is_text_kind(kind)).on_click(cx.listener(move |s, _, _, cx| {
-                if let Some((txt, _)) = s.cache.get(&a4).and_then(|l| l.text.clone()) {
+                if let Some(txt) = s.active_text(&a4, cx) {
                     cx.write_to_clipboard(ClipboardItem::new_string(txt));
                     let i = cx.global::<I18n>().clone();
                     toast_ok(cx, i.t("doc.copied"));
@@ -1225,16 +1220,27 @@ impl Render for DocsPanel {
                 let _ = &a7;
                 s.toggle_open_with(e.position(), cx);
             })));
-        if textual && !editing {
-            let block = self.edit_block(&active);
-            let a_ed = active.clone();
-            bar = bar.child(icon_button("doc-edit", "edit", block.map(|b| i.t(&format!("doc.noEdit.{b}"))).unwrap_or_else(|| i.t("doc.edit"))).size(ControlSize::Sm).disabled(block.is_some()).on_click(cx.listener(move |s, _, _, cx| s.begin_edit(&a_ed, cx))));
-        }
-        if editing {
-            let (a_sv, a_done) = (active.clone(), active.clone());
-            bar = bar
-                .child(icon_button("doc-save", "save", i.t("doc.save")).size(ControlSize::Sm).disabled(!dirty).on_click(cx.listener(move |s, _, _, cx| s.save(&a_sv, false, cx))))
-                .child(button("doc-done").size(ControlSize::Sm).label(i.t("doc.doneEdit")).on_click(cx.listener(move |s, _, _, cx| s.guarded(DiscardThen::EndEdit(a_done.clone()), cx))));
+        if editable {
+            let a_sv = active.clone();
+            bar = bar.child(icon_button("doc-save", "save", i.t("doc.save")).size(ControlSize::Sm).disabled(!dirty).on_click(cx.listener(move |s, _, _, cx| s.save(&a_sv, false, cx))));
+        } else if let Some(reason) = edit_block.filter(|_| textual && !has_diff) {
+            bar = bar.child(
+                div()
+                    .id("doc-readonly-badge")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(t.space(1))
+                    .h(t.rem(rem::CONTROL_SM))
+                    .px(t.space(2))
+                    .rounded_full()
+                    .bg(t.colors.raised)
+                    .text_color(t.colors.fg_muted)
+                    .small(&t)
+                    .tooltip(crate::ui::tooltip::text_tooltip(i.t(&format!("doc.noEdit.{reason}")).into()))
+                    .child(icon("eye").size(IconSize::Sm).color(t.colors.fg_muted))
+                    .child(i.t("doc.readOnlyBadge")),
+            );
         }
         let a_close = active.clone();
         bar = bar
@@ -1248,24 +1254,74 @@ impl Render for DocsPanel {
                 (b.into_any_element(), body)
             }
             None => {
-                let body = match self.editors.get(&active).cloned() {
-                    Some(ed) => {
-                        let a_ks = active.clone();
-                        div()
-                            .p(t.space(2))
-                            .font_family(t.font_code.clone())
-                            .code(&t)
-                            .on_key_down(cx.listener(move |s, e: &gpui::KeyDownEvent, _, cx| {
-                                let k = &e.keystroke;
-                                if k.key == "s" && (k.modifiers.control || k.modifiers.platform) {
-                                    s.save(&a_ks, false, cx);
-                                    cx.stop_propagation();
-                                }
-                            }))
-                            .child(ed)
-                            .into_any_element()
+                let body = if editable {
+                    let ed = self.ensure_editor(&active, cx);
+                    let fq: SharedString = self.find.as_ref().map(|f| f.read(cx).text().clone()).unwrap_or_default();
+                    let fc = self.find_at;
+                    if ed.read(cx).find_query != fq || ed.read(cx).find_current != fc {
+                        ed.update(cx, |ti, _| {
+                            ti.find_query = fq;
+                            ti.find_current = fc;
+                        });
                     }
-                    None => self.body(&t, &i, &active, cx),
+                    let txt = ed.read(cx).text().clone();
+                    let lines: Vec<&str> = txt.split('\n').collect();
+                    let line_count = lines.len().max(1);
+                    let w = line_count.to_string().len().max(2);
+                    let minimap = self.look.minimap.then(|| {
+                        let step = line_count.div_ceil(1500);
+                        div()
+                            .flex_none()
+                            .w(gpui::px(72.))
+                            .pt(t.space(3))
+                            .border_l_1()
+                            .border_color(t.colors.border)
+                            .flex()
+                            .flex_col()
+                            .children(lines.iter().step_by(step).map(|l| {
+                                let ind = l.len() - l.trim_start().len();
+                                let len = l.trim().chars().count();
+                                div().h(gpui::px(2.)).mb(gpui::px(1.)).pl(gpui::px((ind.min(40) as f32) * 1.2)).child(div().h_full().w(gpui::px((len.min(80) as f32) * 0.8)).bg(t.colors.fg_subtle.opacity(0.45)))
+                            }))
+                    });
+                    let a_ks = active.clone();
+                    let editor_row = div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .items_start()
+                        .gap(t.space(3))
+                        .p(t.space(3))
+                        .font_features(if self.look.ligatures { gpui::FontFeatures(std::sync::Arc::new(vec![("calt".into(), 1), ("liga".into(), 1)])) } else { gpui::FontFeatures::disable_ligatures() })
+                        .font_family(t.font_code.clone())
+                        .code(&t)
+                        .when_some(self.look.code_font.clone(), |d, f| d.font_family(f))
+                        .when_some(self.look.code_size, |d, s| d.text_size(gpui::px(s * t.scale)))
+                        .when_some(self.look.code_lh, |d, l| d.line_height(gpui::relative(l)))
+                        .on_key_down(cx.listener(move |s, e: &gpui::KeyDownEvent, w, cx| {
+                            let k = &e.keystroke;
+                            if (k.modifiers.control || k.modifiers.platform) && k.key == "s" {
+                                s.save(&a_ks, false, cx);
+                                cx.stop_propagation();
+                            } else if (k.modifiers.control || k.modifiers.platform) && k.key == "f" {
+                                s.toggle_find(w, cx);
+                                cx.stop_propagation();
+                            }
+                        }))
+                        .when(self.look.line_numbers, |d| {
+                            d.child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_none()
+                                    .text_color(t.colors.code_ln.unwrap_or(t.colors.fg_subtle))
+                                    .children((1..=line_count).map(|n| div().child(format!("{:>w$}", n, w = w)))),
+                            )
+                        })
+                        .child(div().flex_1().min_w_0().child(ed));
+                    div().flex().items_start().w_full().child(editor_row).children(minimap).into_any_element()
+                } else {
+                    self.body(&t, &i, &active, cx)
                 };
                 (bar.into_any_element(), body)
             }
@@ -1274,7 +1330,7 @@ impl Render for DocsPanel {
         let custom = self.customize_popup(&t, &i, super::doc_style_section::groups_for_viewer(viewer), cx);
         let ow = self.open_with_popup(&t, &i, &active, kind, cx);
         let find_bar = self.find.clone().filter(|_| can_find).map(|f| {
-            let text = self.cache.get(&active).and_then(|l| l.text.as_ref()).map(|x| x.0.clone()).unwrap_or_default();
+            let text = self.active_text(&active, cx).unwrap_or_default();
             let n = find_matches(&text, f.read(cx).text().as_ref()).len();
             let pos = if n == 0 { "0/0".to_string() } else { format!("{}/{}", self.find_at.min(n - 1) + 1, n) };
             div()
@@ -1297,27 +1353,6 @@ impl Render for DocsPanel {
                 .child(icon_button("doc-find-next", "chevron_down", i.t("diff.next")).size(ControlSize::Sm).disabled(n == 0).on_click(cx.listener(move |s, _, _, cx| s.find_step(1, n, cx))))
                 .child(icon_button("doc-find-close", "close", i.t("ui.close")).size(ControlSize::Sm).on_click(cx.listener(|s, _, w, cx| s.toggle_find(w, cx))))
         });
-        let hint_bar = self.hint.clone().filter(|h| *h == active && textual && !editing).map(|_| {
-            let block = self.edit_block(&active);
-            let a_he = active.clone();
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(t.space(2))
-                .px(t.space(3))
-                .py(t.space(1))
-                .bg(t.colors.hover)
-                .child(icon("eye").size(IconSize::Sm).color(t.colors.fg_muted))
-                .child(div().flex_1().small(&t).text_color(t.colors.fg_muted).child(match block {
-                    None => i.t("doc.readOnly"),
-                    Some(b) => format!("{} {}", i.t("doc.readOnly"), i.t(&format!("doc.noEdit.{b}"))),
-                }))
-                .when(block.is_none(), |d| d.child(button("doc-hint-edit").size(ControlSize::Sm).label(i.t("doc.edit")).on_click(cx.listener(move |s, _, _, cx| s.begin_edit(&a_he, cx)))))
-        });
-        let ro_path = active.clone();
-        let ro_path2 = active.clone();
-        let read_only = textual && !editing;
         let menu = self.tab_menu.clone().map(|(anchor, pos)| {
             let idx = open.iter().position(|p| *p == anchor).unwrap_or(0);
             let last = open.len().saturating_sub(1);
@@ -1351,10 +1386,9 @@ impl Render for DocsPanel {
             .flex()
             .flex_col()
             .size_full()
-            .child(tabs)
+            .child(tabs_bar)
             .child(bar)
             .children(find_bar)
-            .children(hint_bar)
             .child(if viewer == "pdf" || viewer == "media" {
                 // PDF menggulir sendiri (memuat halaman sesuai viewport)
                 div().id("doc-body").flex_1().min_h_0().flex().flex_col().child(body)
@@ -1365,24 +1399,6 @@ impl Render for DocsPanel {
                     .min_h_0()
                     .overflow_scroll()
                     .track_scroll(&self.body_scroll)
-                    .when(read_only, |d| {
-                        d.track_focus(&self.view_focus)
-                            .on_mouse_down(
-                                gpui::MouseButton::Left,
-                                cx.listener(move |s, _, w, cx| {
-                                    s.view_focus.focus(w, cx);
-                                    s.show_hint(&ro_path, cx);
-                                }),
-                            )
-                            .on_key_down(cx.listener(move |s, e: &gpui::KeyDownEvent, _, cx| {
-                                let k = &e.keystroke;
-                                let m = &k.modifiers;
-                                let typing = (k.key.chars().count() == 1 && !m.control && !m.platform && !m.alt) || matches!(k.key.as_str(), "enter" | "backspace" | "delete" | "tab") || ((m.control || m.platform) && matches!(k.key.as_str(), "v" | "x"));
-                                if typing {
-                                    s.show_hint(&ro_path2, cx);
-                                }
-                            }))
-                    })
                     .when(code_surface, |d| d.when_some(surf_bg, |d, c| d.bg(c)).when_some(surf_fg, |d, c| d.text_color(c)))
                     .child(body)
             })
@@ -1648,12 +1664,13 @@ impl DocsPanel {
     fn scroll_to_hit(&mut self, cx: &mut Context<Self>) {
         let Some(active) = self.state.read(cx).active.clone() else { return };
         let Some(f) = &self.find else { return };
-        let text = self.cache.get(&active).and_then(|l| l.text.as_ref()).map(|x| x.0.clone()).unwrap_or_default();
+        let text = self.active_text(&active, cx).unwrap_or_default();
         let hits = find_matches(&text, f.read(cx).text().as_ref());
         let Some((line, _)) = hits.get(self.find_at).copied() else { return };
         let t = cx.global::<Theme>();
         let ty = t.ty(crate::theme::CODE);
-        let lh = t.rem(ty.size) * ty.lh;
+        let sz = self.look.code_size.map(|s| gpui::px(s * t.scale)).unwrap_or_else(|| t.rem(ty.size));
+        let lh = sz * self.look.code_lh.unwrap_or(ty.lh);
         let y = t.space(3) + lh * line as f32 - gpui::px(80.);
         self.body_scroll.set_offset(gpui::point(self.body_scroll.offset().x, -y.max(gpui::px(0.))));
     }

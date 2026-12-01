@@ -169,12 +169,13 @@ pub struct Tabs {
     vertical: bool,
     stretch: bool,
     nav: bool,
+    compact: bool,
     leads: Option<Box<dyn Fn(&str) -> Option<AnyElement>>>,
     panel: Option<AnyElement>,
     on_change: Option<Box<dyn Fn(SharedString, &mut Window, &mut App) + 'static>>,
 }
 pub fn tabs(id: impl Into<ElementId>, items: Vec<TabItem>, value: impl Into<SharedString>) -> Tabs {
-    Tabs { id: id.into(), items, value: value.into(), vertical: false, stretch: false, nav: false, leads: None, panel: None, on_change: None }
+    Tabs { id: id.into(), items, value: value.into(), vertical: false, stretch: false, nav: false, compact: false, leads: None, panel: None, on_change: None }
 }
 impl Tabs {
     pub fn vertical(mut self, v: bool) -> Self {
@@ -189,6 +190,11 @@ impl Tabs {
     /// Gaya navigasi (`.mpicker .z-tabs__list`): tanpa wadah segmen, garis kanan, tab aktif latar `active`.
     pub fn nav(mut self, v: bool) -> Self {
         self.nav = v;
+        self
+    }
+    /// Ukuran ringkas untuk bilah alat (setinggi `CONTROL_SM`).
+    pub fn compact(mut self, v: bool) -> Self {
+        self.compact = v;
         self
     }
     /// Elemen pembuka per nilai tab (mis. logo provider) menggantikan ikon nama.
@@ -214,12 +220,18 @@ impl RenderOnce for Tabs {
         let mut list = div()
             .flex()
             .flex_none()
-            .gap(t.space(1))
-            .when(!self.nav, |d| d.p(t.space(1)).rounded(t.rem(rem::RADIUS_LG)).bg(c.segment))
+            .gap(if self.compact { t.space(1) * 0.5 } else { t.space(1) })
+            .when(!self.nav, |d| {
+                d.p(if self.compact { t.space(1) * 0.5 } else { t.space(1) })
+                    .rounded(t.rem(if self.compact { rem::RADIUS_MD } else { rem::RADIUS_LG }))
+                    .bg(c.segment)
+            })
             .when(self.nav, |d| d.gap(t.space(1) * 0.5).pr(t.space(2)).min_h_full().w_full().border_r_1().border_color(c.border_soft))
             .when(self.vertical, |d| d.flex_col());
         let tab_radius = if self.nav {
             t.rem(rem::RADIUS_MD)
+        } else if self.compact {
+            t.inner_radius(rem::RADIUS_MD, rem::SPACE[1] * 0.5)
         } else {
             t.inner_radius(rem::RADIUS_LG, rem::SPACE[1])
         };
@@ -233,12 +245,13 @@ impl RenderOnce for Tabs {
                 .when(!self.stretch, |d| d.flex_none())
                 .items_center()
                 .when(!self.vertical, |d| d.justify_center())
-                .gap(t.space(2))
+                .gap(if self.compact { t.space(1) } else { t.space(2) })
                 .whitespace_nowrap()
-                .when(!self.nav, |d| d.h(t.rem(rem::CONTROL_MD)).px(t.space(3)))
+                .when(!self.nav && !self.compact, |d| d.h(t.rem(rem::CONTROL_MD)).px(t.space(3)))
+                .when(!self.nav && self.compact, |d| d.h(t.rem(rem::CONTROL_SM) - t.space(1)).px(t.space(2)))
                 .when(self.nav, |d| d.h(t.rem(rem::CONTROL_SM)).px(t.space(2)).overflow_hidden())
                 .rounded(tab_radius)
-                .text_size(t.rem(t.ty(crate::theme::BUTTON).size))
+                .text_size(t.rem(t.ty(if self.compact { crate::theme::SMALL } else { crate::theme::BUTTON }).size))
                 .font_weight(FontWeight(t.ty(crate::theme::BUTTON).weight))
                 .text_color(if active { c.fg } else { c.fg_muted })
                 .when(active && !self.nav, |d| d.bg(c.segment_active).shadow(t.shadow_1()))

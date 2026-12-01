@@ -97,6 +97,12 @@ pub struct TextInput {
     pub min_height_rem: Option<f32>,
     /// Bahasa untuk pewarnaan sintaks (mode multiline); None = tanpa warna.
     pub lang: Option<String>,
+    /// Warisi ukuran huruf dan tinggi baris dari induk (dipakai editor kode agar selaras dengan gutter nomor baris).
+    pub inherit_text_style: bool,
+    /// Kueri pencarian aktif untuk sorotan hasil cari di mode multiline.
+    pub find_query: SharedString,
+    /// Indeks temuan aktif yang disorot lebih tegas.
+    pub find_current: usize,
     undo: Vec<(SharedString, Range<usize>)>,
     redo: Vec<(SharedString, Range<usize>)>,
     last_edit: Option<std::time::Instant>,
@@ -1133,6 +1139,9 @@ impl Element for TextElement {
             let mut mcursor: Option<PaintQuad> = None;
             let lang = input.lang.clone();
             let theme = cx.global::<Theme>().clone();
+            let find_q = input.find_query.to_lowercase();
+            let find_cur = input.find_current;
+            let mut hit_idx = 0usize;
             let mut carry = crate::ui::highlight::Carry::None;
             for (row, l) in display_text.split('\n').enumerate() {
                 let end = start + l.len();
@@ -1165,6 +1174,28 @@ impl Element for TextElement {
                 }
                 let shaped = window.text_system().shape_line(SharedString::from(l.to_string()), font_size, &lruns, None);
                 let top = bounds.top() + lh * row as f32;
+                if !find_q.is_empty() {
+                    let low = l.to_lowercase();
+                    if low.len() == l.len() {
+                        let mut from = 0;
+                        while let Some(k) = low[from..].find(&find_q) {
+                            let a = from + k;
+                            let b = a + find_q.len();
+                            if l.is_char_boundary(a) && l.is_char_boundary(b) {
+                                let bg = if hit_idx == find_cur { theme.colors.warning.opacity(0.6) } else { theme.colors.warning.opacity(0.25) };
+                                quads.push(fill(
+                                    Bounds::from_corners(
+                                        point(bounds.left() + shaped.x_for_index(a), top),
+                                        point(bounds.left() + shaped.x_for_index(b), top + lh),
+                                    ),
+                                    bg,
+                                ));
+                            }
+                            hit_idx += 1;
+                            from = a + find_q.len().max(1);
+                        }
+                    }
+                }
                 if selected_range.is_empty() {
                     if cursor >= start && cursor <= end && mcursor.is_none() {
                         mcursor = Some(fill(Bounds::new(point(bounds.left() + shaped.x_for_index(cursor - start), top), size(px(2.), lh)), fg));
@@ -1335,8 +1366,10 @@ impl Render for TextInput {
             .when(!self.bare, |d| d.px(t.space(3)).border_1().border_color(border).rounded(t.rem(crate::theme::rem::RADIUS_MD)).bg(t.colors.surface))
             .when(self.bare && self.multiline, |d| d.py_0().min_h(t.rem(crate::theme::rem::CONTROL_LG * 1.2)))
             .text_color(if self.lang.is_some() { t.colors.code_fg.unwrap_or(t.colors.fg) } else { t.colors.fg })
-            .text_size(t.rem(t.ty(crate::theme::P).size))
-            .line_height(t.rem(t.ty(crate::theme::P).size * t.ty(crate::theme::P).lh))
+            .when(!self.inherit_text_style, |d| {
+                d.text_size(t.rem(t.ty(crate::theme::P).size))
+                    .line_height(t.rem(t.ty(crate::theme::P).size * t.ty(crate::theme::P).lh))
+            })
             .overflow_hidden();
         if self.disabled {
             return el.opacity(0.5).cursor_not_allowed().child(TextElement { input: cx.entity() });
@@ -1460,6 +1493,9 @@ impl TextInput {
             bare: false,
             min_height_rem: None,
             lang: None,
+            inherit_text_style: false,
+            find_query: SharedString::default(),
+            find_current: 0,
             undo: vec![],
             redo: vec![],
             last_edit: None,
