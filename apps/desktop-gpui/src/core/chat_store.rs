@@ -8,6 +8,12 @@ use gpui::{App, AppContext, Context, Entity, Global};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// Folder chat yang menganggur selama ini dilepas: langganan SSE dihentikan dan instance engine-nya di-dispose
+/// (opencode menahan ±50 MB per folder sampai di-dispose). Dibuka lagi otomatis saat sesi dibuka/dikirimi pesan.
+const IDLE_DIR: Duration = Duration::from_secs(10 * 60);
+const SWEEP_EVERY: Duration = Duration::from_secs(60);
 
 enum Msg {
     Event(EngineEvent),
@@ -21,7 +27,12 @@ pub struct ChatStore {
     pub sessions: HashMap<String, ChatState>,
     dirs: HashMap<String, String>,
     subs: HashMap<String, Arc<AtomicBool>>,
-    tx: futures::channel::mpsc::UnboundedSender<Msg>,
+    /// Aktivitas terakhir per direktori langganan (lihat `sweep_idle`).
+    seen: HashMap<String, Instant>,
+    /// Folder yang dilepas `sweep_idle`. Saat dilanggan lagi, muat ulang riwayat dilewati: folder itu menganggur
+    /// (tidak ada event terlewat) dan muat ulang bisa berbalapan dengan pesan yang baru dikirim.
+    released: std::collections::HashSet<String>,
+    tx:futures::channel::mpsc::UnboundedSender<Msg>,
     pub model: Option<ModelRef>,
     /// Log aktivitas: (waktu ms, ringkasan event) terbaru, maks 500.
     pub activity: std::collections::VecDeque<(f64, String)>,
@@ -142,6 +153,21 @@ pub fn parse_pinned(raw: Option<&str>) -> HashMap<String, Vec<String>> {
         .unwrap_or_default()
 }
 
+/// Folder langganan yang boleh dilepas: subfolder langsung salah satu `roots` (folder `chats/`, bukan akarnya dan bukan
+/// folder project) yang tidak `busy`. `roots` sudah berupa `path_key`.
+fn idle_chat_dirs<'a>(subs: impl Iterator<Item = &'a String>, roots: &[String], busy: impl Fn(&str) -> bool) -> Vec<String> {
+    subs.filter(|d| {
+        let k = super::projects::path_key(d);
+        roots.iter().any(|r| {
+            let base = r.trim_end_matches(['/', '\\']);
+            k.strip_prefix(base).and_then(|rest| rest.strip_prefix(['/', '\\'])).is_some_and(|name| !name.is_empty() && !name.contains(['/', '\\']))
+        })
+    })
+    .filter(|d| !busy(d))
+    .cloned()
+    .collect()
+}
+
 fn model_key(m: &ModelRef) -> String {
     format!("{}/{}", m.provider_id, m.model_id)
 }
@@ -156,7 +182,7 @@ impl Global for ChatHandle {}
 impl ChatStore {
     pub fn init(cx: &mut App) -> Entity<ChatStore> {
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<Msg>();
-        let e = cx.new(|_| ChatStore { delta_pending: false, api: None, sessions: HashMap::new(), dirs: HashMap::new(), subs: HashMap::new(), tx, model: None, activity: Default::default(), permission_mode: read_pref("zandor.permissionMode").filter(|m| super::composer::PERMISSION_MODES.contains(&m.as_str())).unwrap_or_else(|| super::composer::DEFAULT_PERMISSION_MODE.into()), variant: read_pref("zandor.variant").filter(|v| !v.is_empty()), session_models: HashMap::new(), session_permission: HashMap::new(), queues: HashMap::new(), queue_paused: Default::default(), force_next: Default::default(), q_seq: 0, pinned_messages: parse_pinned(read_pref(PINNED_MSG_PREF).as_deref()), pinned_models: parse_keys(read_pref("zandor.pinnedModels").as_deref()), recent_models: parse_keys(read_pref("zandor.recentModels").as_deref()).into_iter().take(MAX_RECENT).collect(), retitled_at: HashMap::new(), next_steps: HashMap::new(), ns_for: HashMap::new(), ctx: ContextState::default() });
+        let e = cx.new(|_| ChatStore { delta_pending: false, api: None, sessions: HashMap::new(), dirs: HashMap::new(), subs: HashMap::new(), seen: HashMap::new(), released: Default::default(), tx, model: None, activity: Default::default(), permission_mode: read_pref("zandor.permissionMode").filter(|m| super::composer::PERMISSION_MODES.contains(&m.as_str())).unwrap_or_else(|| super::composer::DEFAULT_PERMISSION_MODE.into()), variant: read_pref("zandor.variant").filter(|v| !v.is_empty()), session_models: HashMap::new(), session_permission: HashMap::new(), queues: HashMap::new(), queue_paused: Default::default(), force_next: Default::default(), q_seq: 0, pinned_messages: parse_pinned(read_pref(PINNED_MSG_PREF).as_deref()), pinned_models: parse_keys(read_pref("zandor.pinnedModels").as_deref()), recent_models: parse_keys(read_pref("zandor.recentModels").as_deref()).into_iter().take(MAX_RECENT).collect(), retitled_at: HashMap::new(), next_steps: HashMap::new(), ns_for: HashMap::new(), ctx: ContextState::default() });
         cx.set_global(ChatHandle(e.clone()));
         super::acp::host().set_permission_mode(&e.read(cx).permission_mode);
         // Agent CLI aktif yang daftar modelnya belum pernah diambil: ambil di latar sekali saat mulai.
@@ -222,6 +248,9 @@ impl ChatStore {
                                 cx.notify();
                                 return;
                             };
+                            if let Some(d) = s.dirs.get(&sid) {
+                                s.seen.insert(d.clone(), Instant::now());
+                            }
                             let is_delta = matches!(ev, EngineEvent::PartDelta { .. });
                             if let Some(st) = s.sessions.get_mut(&sid) {
                                 if st.apply(&ev) {
@@ -258,6 +287,9 @@ impl ChatStore {
                             }
                         }
                         Msg::Reconnected(dir) => {
+                            if s.released.remove(&dir) {
+                                return;
+                            }
                             let ids: Vec<String> =
                                 s.dirs.iter().filter(|(_, d)| **d == dir).map(|(id, _)| id.clone()).collect();
                             for id in ids {
@@ -269,7 +301,73 @@ impl ChatStore {
             }
         })
         .detach();
+        let weak = e.downgrade();
+        cx.spawn(async move |cx| loop {
+            cx.background_executor().timer(SWEEP_EVERY).await;
+            let Some(e) = weak.upgrade() else { break };
+            cx.update(|cx| e.update(cx, |s, cx| s.sweep_idle(cx)));
+        })
+        .detach();
         e
+    }
+
+    /// Apakah sesi masih butuh event engine (berjalan, menunggu izin/jawaban, atau punya antrean).
+    fn session_hot(&self, sid: &str) -> bool {
+        self.sessions.get(sid).is_some_and(|s| s.busy() || !s.permissions.is_empty() || !s.questions.is_empty())
+            || self.queues.get(sid).is_some_and(|q| !q.is_empty())
+    }
+
+    /// Lepas folder chat (subfolder `chats/`, bukan project) yang menganggur ≥ `IDLE_DIR`: hentikan SSE lalu
+    /// dispose instance engine-nya. Folder dengan job hidup atau terminal (PTY) engine tidak disentuh.
+    fn sweep_idle(&mut self, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else { return };
+        let data = super::services::app_data_dir();
+        let roots: Vec<String> = std::iter::once(data.join("chats"))
+            .chain(super::services::legacy_data_dir().map(|d| d.join("chats")))
+            .map(|p| super::projects::path_key(&p.to_string_lossy()))
+            .collect();
+        let now = Instant::now();
+        let cand = idle_chat_dirs(self.subs.keys(), &roots, |d| {
+            self.seen.get(d).is_some_and(|t| now.duration_since(*t) < IDLE_DIR)
+                || self.dirs.iter().any(|(sid, sd)| sd == d && self.session_hot(sid))
+        });
+        if cand.is_empty() {
+            return;
+        }
+        let jobs = data.join("jobs");
+        let task = cx.background_spawn(async move {
+            let live = super::acp::host::live_job_dirs(&jobs);
+            cand.into_iter()
+                .filter(|d| !api.is_remote_dir(d) && !live.contains(&super::projects::path_key(d)))
+                .filter(|d| api.pty_list(d).is_ok_and(|p| p.is_empty()))
+                .collect::<Vec<String>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let safe = task.await;
+            this.update(cx, |s, _| {
+                let now = Instant::now();
+                for d in safe {
+                    // Periksa ulang: sesi bisa saja dipakai lagi selama pemeriksaan latar.
+                    let fresh = s.seen.get(&d).is_some_and(|t| now.duration_since(*t) < IDLE_DIR);
+                    if fresh || s.dirs.iter().any(|(sid, sd)| *sd == d && s.session_hot(sid)) {
+                        continue;
+                    }
+                    let Some(stop) = s.subs.remove(&d) else { continue };
+                    stop.store(true, Ordering::Relaxed);
+                    s.seen.remove(&d);
+                    s.released.insert(d.clone());
+                    if let Some(api) = s.api.clone() {
+                        std::thread::spawn(move || {
+                            if let Err(e) = api.dispose_instance(&d) {
+                                eprintln!("[zandor] dispose {d}: {}", e.0);
+                            }
+                        });
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Nilai ulang judul sesi dari awal percakapan (lihat `autotitle`): sapaan pembuka tidak boleh jadi judul tetap.
@@ -487,6 +585,7 @@ impl ChatStore {
         for (_, stop) in self.subs.drain() {
             stop.store(true, Ordering::Relaxed);
         }
+        self.released.clear();
         self.api = api;
         if self.api.is_some() {
             let opened: Vec<(String, String)> = self.dirs.iter().map(|(a, b)| (a.clone(), b.clone())).collect();
@@ -499,6 +598,7 @@ impl ChatStore {
 
     fn ensure_sub(&mut self, dir: &str) {
         let Some(api) = &self.api else { return };
+        self.seen.insert(dir.to_string(), Instant::now());
         if self.subs.contains_key(dir) {
             return;
         }
@@ -573,8 +673,10 @@ impl ChatStore {
         .detach();
     }
 
-    fn bg(&self, id: &str, cx: &mut Context<Self>, f: impl FnOnce(&EngineApi, &str) -> Result<(), super::engine::EngineError> + Send + 'static) {
+    fn bg(&mut self, id: &str, cx: &mut Context<Self>, f: impl FnOnce(&EngineApi, &str) -> Result<(), super::engine::EngineError> + Send + 'static) {
         let (Some(api), Some(dir)) = (self.api.clone(), self.dirs.get(id).cloned()) else { return };
+        // Folder yang sempat dilepas karena menganggur: langganan dipasang lagi sebelum aksi dikirim.
+        self.ensure_sub(&dir);
         let id = id.to_string();
         let task = cx.background_spawn(async move { f(&api, &dir) });
         cx.spawn(async move |this, cx| {
@@ -1235,6 +1337,26 @@ pub(crate) fn resolve_effective_permission<'a>(
 #[cfg(test)]
 mod keys_tests {
     use super::*;
+
+    #[test]
+    fn hanya_subfolder_chat_menganggur_yang_dilepas() {
+        let roots = vec![crate::core::projects::path_key(r"C:\Data\ZandorDev\chats")];
+        let subs: Vec<String> = [
+            r"C:\Data\ZandorDev\chats",                     // akar chat: dipakai bersama, tidak dilepas
+            r"C:\Data\ZandorDev\chats\chat-a",              // menganggur: dilepas
+            r"c:/data/zandordev/chats/chat-b",              // ejaan lain tetap dikenali
+            r"C:\Data\ZandorDev\chats\chat-sibuk",          // sibuk
+            r"C:\Data\ZandorDev\chats\chat-a\nested",       // bukan subfolder langsung
+            r"C:\Data\ZandorDev\chatsX\y",                  // awalan mirip, bukan di dalam chats
+            r"C:\Proyek\app",                               // project
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let mut got = idle_chat_dirs(subs.iter(), &roots, |d| d.ends_with("chat-sibuk"));
+        got.sort();
+        assert_eq!(got, vec![r"C:\Data\ZandorDev\chats\chat-a".to_string(), r"c:/data/zandordev/chats/chat-b".to_string()]);
+    }
 
     #[test]
     fn keys() {

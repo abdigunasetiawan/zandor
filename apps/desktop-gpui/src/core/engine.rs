@@ -295,8 +295,22 @@ impl EngineApi {
         Ok(to_session(&self.get(&format!("/session/{id}"), Some(dir), &[])?))
     }
     pub fn list_sessions(&self, dir: &str) -> Result<Vec<SessionInfo>> {
-        let acp = super::acp::host();
-        Ok(arr(self.get("/session", Some(dir), &[])?)
+        Ok(with_acp_activity(self.get("/session", Some(dir), &[])?))
+    }
+    /// Semua sesi engine lokal dari semua folder dalam satu permintaan (`/experimental/session`). Tidak membuat
+    /// instance per folder seperti `list_sessions`, yang di opencode menahan ±50 MB per folder sampai di-dispose.
+    pub fn list_all_sessions(&self) -> Result<Vec<SessionInfo>> {
+        Ok(with_acp_activity(self.get("/experimental/session", None, &[("limit", "100000".to_string())])?))
+    }
+    /// Apakah direktori ini diarahkan ke engine remote (bukan engine lokal).
+    pub fn is_remote_dir(&self, dir: &str) -> bool {
+        self.target(Some(dir)).0 != self.info.url.trim_end_matches('/')
+    }
+}
+
+fn with_acp_activity(v: Value) -> Vec<SessionInfo> {
+    let acp = super::acp::host();
+    arr(v)
             .iter()
             .map(to_session)
             .map(|mut s| {
@@ -306,13 +320,10 @@ impl EngineApi {
                 }
                 s
             })
-            .collect())
-    }
-    /// Apakah direktori ini diarahkan ke engine remote (bukan engine lokal).
-    pub fn is_remote_dir(&self, dir: &str) -> bool {
-        self.target(Some(dir)).0 != self.info.url.trim_end_matches('/')
-    }
+            .collect()
+}
 
+impl EngineApi {
     pub fn create_session(&self, dir: &str, title: Option<&str>) -> Result<SessionInfo> {
         self.create_session_with_parent(dir, title, None)
     }

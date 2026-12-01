@@ -229,7 +229,7 @@ fn idle_victim(idle_for: Duration, limit: Duration, in_flight: usize, waiting_us
 }
 
 /// Folder kerja (`path_key`) yang punya job latar berstatus berjalan dengan server MCP pemiliknya masih hidup.
-fn live_job_dirs(jobs: &Path) -> HashSet<String> {
+pub(crate) fn live_job_dirs(jobs: &Path) -> HashSet<String> {
     let Ok(rd) = std::fs::read_dir(jobs) else { return HashSet::new() };
     rd.flatten()
         .filter(|e| e.path().extension().is_some_and(|x| x == "json"))

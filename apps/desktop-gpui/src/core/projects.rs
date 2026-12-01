@@ -506,6 +506,12 @@ impl ProjectStore {
                     push(l.join(name).to_string_lossy().into_owned());
                 }
             }
+            // Satu permintaan global lalu disaring ke folder Chat: memanggil `/session` per folder membuat engine
+            // menahan satu instance (±50 MB) untuk setiap folder chat. Cara lama tetap jadi cadangan.
+            if let Ok(all) = api.list_all_sessions() {
+                let keys: std::collections::HashSet<String> = dirs.iter().map(|d| path_key(d)).collect();
+                return Ok(all.into_iter().filter(|s| keys.contains(&path_key(&s.directory))).collect());
+            }
             let mut out: Vec<SessionInfo> = Vec::new();
             let mut first_err = None;
             let mut ok = 0;
