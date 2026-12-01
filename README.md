@@ -8,6 +8,10 @@ Aplikasi desktop *agentic harness* native (Rust + GPUI) untuk ngoding dan pekerj
 
 </div>
 
+<p align="center">
+  <img src=".github/assets/screenshots/semua-panel.png" alt="Zandor dengan panel Chat, Dokumen, dan Browser terbuka berdampingan" width="100%">
+</p>
+
 ---
 
 ## Apa itu Zandor?
@@ -33,6 +37,19 @@ Tauri/React lama (`apps/desktop`, `packages/*`) dibekukan sebagai referensi pari
 - **Pembaruan otomatis** lewat GitHub Releases dengan installer bertanda tangan.
 
 > Platform: **Windows dulu**. Dukungan macOS/Linux direncanakan.
+
+## Tangkapan layar
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src=".github/assets/screenshots/beranda.png" alt="Beranda chat baru dengan pemilih model dan mode akses"><br><sub>Beranda chat baru dengan pemilih model dan mode akses</sub></td>
+    <td width="50%" valign="top"><img src=".github/assets/screenshots/jelaskan-project.png" alt="Agent menjelaskan isi project yang sedang dibuka"><br><sub>Agent menjelaskan isi project yang sedang dibuka</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src=".github/assets/screenshots/render-markdown.png" alt="Render kaya: Markdown, daftar bersarang, daftar tugas, dan tabel"><br><sub>Render kaya: Markdown, daftar bersarang, daftar tugas, dan tabel</sub></td>
+    <td width="50%" valign="top"><img src=".github/assets/screenshots/pertanyaan-agent.png" alt="Agent bertanya lewat kartu pilihan sebelum melanjutkan"><br><sub>Agent bertanya lewat kartu pilihan sebelum melanjutkan</sub></td>
+  </tr>
+</table>
 
 ## Mulai cepat (development)
 

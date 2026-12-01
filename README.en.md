@@ -8,6 +8,10 @@ A native desktop *agentic harness* (Rust + GPUI) for coding and everyday work wi
 
 </div>
 
+<p align="center">
+  <img src=".github/assets/screenshots/semua-panel.png" alt="Zandor with the Chat, Documents, and Browser panels open side by side" width="100%">
+</p>
+
 ---
 
 ## What is Zandor?
@@ -33,6 +37,19 @@ Tauri/React version (`apps/desktop`, `packages/*`) is frozen as a parity referen
 - **Auto-update** via GitHub Releases with signed installers.
 
 > Platform: **Windows first**. macOS/Linux support is planned.
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src=".github/assets/screenshots/beranda.png" alt="New chat home with model picker and access mode"><br><sub>New chat home with model picker and access mode</sub></td>
+    <td width="50%" valign="top"><img src=".github/assets/screenshots/jelaskan-project.png" alt="An agent explaining the currently opened project"><br><sub>An agent explaining the currently opened project</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src=".github/assets/screenshots/render-markdown.png" alt="Rich rendering: Markdown, nested lists, task lists, and tables"><br><sub>Rich rendering: Markdown, nested lists, task lists, and tables</sub></td>
+    <td width="50%" valign="top"><img src=".github/assets/screenshots/pertanyaan-agent.png" alt="The agent asks via a choice card before continuing"><br><sub>The agent asks via a choice card before continuing</sub></td>
+  </tr>
+</table>
 
 ## Quick start (development)
 
