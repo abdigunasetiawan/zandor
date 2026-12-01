@@ -49,10 +49,13 @@ pub fn classify(name: &str, is_self: bool) -> Kind {
 
 /// Jenis proses di dalam pohon: proses yang tidak dikenali (server MCP, `figcraft-cli`, `conhost`, salinan
 /// `zandor-gpui --zandor-mcp`) ikut jenis induknya, supaya memori agent tidak tercecer ke "Lainnya"/"Terminal".
+/// Runtime yang dijalankan dari shell (`python -m http.server` di Terminal) dihitung Terminal.
 pub fn classify_in_tree(name: &str, is_self: bool, parent: Option<Kind>) -> Kind {
     let own = classify(name, is_self);
     match (own, parent) {
         (Kind::Other, Some(p)) if p != Kind::App => p,
+        // Server `node`/`python`/`bun` yang dijalankan dari shell (panel Terminal, job) adalah Terminal, bukan agent.
+        (Kind::Agent, Some(Kind::Terminal)) => Kind::Terminal,
         (Kind::Terminal, Some(p)) if name.to_ascii_lowercase().trim_end_matches(".exe") == "conhost" && p != Kind::App => p,
         _ => own,
     }
@@ -208,6 +211,10 @@ mod tests {
         assert_eq!(classify_in_tree("cmd.exe", false, Some(Kind::Agent)), Kind::Terminal);
         assert_eq!(classify_in_tree("conhost.exe", false, Some(Kind::App)), Kind::Terminal);
         assert_eq!(classify_in_tree("foo.exe", false, Some(Kind::App)), Kind::Other);
+        // Server di Terminal/job bukan agent ACP.
+        assert_eq!(classify_in_tree("python.exe", false, Some(Kind::Terminal)), Kind::Terminal);
+        assert_eq!(classify_in_tree("node.exe", false, Some(Kind::Terminal)), Kind::Terminal);
+        assert_eq!(classify_in_tree("node.exe", false, Some(Kind::App)), Kind::Agent);
     }
 
     #[test]
