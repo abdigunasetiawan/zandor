@@ -1,6 +1,6 @@
 //! Satu instance Zandor per pengguna. Dua instance berbagi folder data (registry, prefs, DB engine) dan masing-masing
 //! membawa engine opencode sendiri, sehingga saling mengunci. Instance kedua membawa jendela pertama ke depan lalu keluar.
-//! Peluncuran ulang cepat (mis. dev-watch mematikan lalu menjalankan lagi) diberi waktu ~2 detik agar mutex lama sempat lepas.
+//! Peluncuran ulang cepat (mis. dev.cmd mematikan lalu menjalankan lagi) diberi waktu ~2 detik agar mutex lama sempat lepas.
 
 /// true = lanjut berjalan; false = sudah ada instance lain (jendelanya diaktifkan), proses ini harus keluar.
 #[cfg(windows)]

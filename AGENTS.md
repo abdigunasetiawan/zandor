@@ -14,6 +14,19 @@ menyerahkan pekerjaan. Kondisi terkini ada di [`docs/context/current.md`](docs/c
   - **`cargo` selalu di foreground (anti-macet):** jalankan sebagai perintah biasa dengan timeout alat ≥ 600 detik dan baca hasilnya langsung. DILARANG menunggu lewat jadwal/polling ("cek lagi nanti", *Run schedule*, `sleep`) — pada beberapa penyedia (terutama antigravity/gemini) notifikasi selesai tidak datang dan sesi macet berstatus "running" padahal Cargo sudah selesai.
 - **Build & laporan versi dev (wajib):** saat selesai mengerjakan fitur/perbaikan, jalankan `bun scripts/bump-dev-build.ts`, biarkan `dev.cmd` melakukan rebuild inkremental cepat (`rust-lld` + `incremental = true`), dan **wajib sertakan versi keluaran di akhir pesan** (`Versi Dev: v... · dev.N`) agar pemilik bisa mencocokkannya dengan label di bawah username pada panel Sidebar. Saat build rilis (`--release` / `bun scripts/rilis.ts`), label ini otomatis hilang.
 
+- **Commit otomatis di akhir setiap sesi agent (wajib):** setiap kali satu sesi agent (T3 Code, OpenCode, Claude Code,
+  Codex, Gemini/antigravity, dll.) selesai membuat atau memperbaiki sesuatu, **langsung commit** tanpa menunggu diminta:
+  - Commit di branch yang sedang aktif di checkout/worktree itu; jangan pindah branch, jangan `push`, jangan `--amend`
+    commit sesi lain, dan jangan `--no-verify`.
+  - Stage **hanya berkas yang diubah sesi ini** (`git add <path>`), bukan `git add -A`, agar perubahan sesi lain yang
+    sedang berjalan paralel tidak ikut terbawa. Jangan commit rahasia (`.env`, kunci, kredensial).
+  - Pesan commit Conventional Commits dalam Bahasa Indonesia, mis. `feat(gpui): ...`, `fix(gpui): ...`,
+    `chore(repo): ...`, ringkas apa dan kenapa.
+  - Bila verifikasi gagal atau pekerjaan belum tuntas, tetap commit hanya bila kode bisa dikompilasi, dan tulis jujur
+    status/kekurangannya di badan pesan commit serta di laporan ke pemilik.
+- **`docs/` hanya lokal:** folder `docs/` di-gitignore (tidak ikut repo). Tetap baca/perbarui bila ada di mesin Anda,
+  tetapi jangan meng-commit-nya.
+
 **Pekerjaan UI** (membangun/mengubah/memperbaiki komponen, halaman, CSS, token, ikon, teks i18n, tema) **wajib memakai skill
 `zandor-ui`** (`.claude/skills/zandor-ui/SKILL.md`) secara otomatis: cek dulu desain sistem (elemen sudah ada? token sesuai?)
 sebelum menulis kode.
