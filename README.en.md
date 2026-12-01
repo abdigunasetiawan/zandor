@@ -14,6 +14,10 @@ A native desktop *agentic harness* (Rust + GPUI) for coding and everyday work wi
   <img src=".github/assets/hero.png" alt="Zandor" width="100%">
 </p>
 
+<p align="center">
+  <a href="https://github.com/abdigunasetiawan/zandor/releases/latest/download/Zandor-Setup.exe"><img src="https://img.shields.io/github/v/release/abdigunasetiawan/zandor?style=for-the-badge&logo=windows&logoColor=white&label=Download%20Zandor%20for%20Windows&color=111111&labelColor=000000" alt="Download" height="44"></a>
+</p>
+
 ---
 
 ## What is Zandor?

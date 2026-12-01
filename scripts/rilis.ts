@@ -88,7 +88,10 @@ function release(version: string) {
   // Profil `dist` (fat LTO, strip) untuk rilis; --fast memakai profil release (thin LTO) untuk uji installer.
   const profile = flag("--fast") ? "release" : "dist";
   console.log(`• build ${version} (profil ${profile})`);
+  const buildStart = Date.now();
   run(["cargo", "build", "--profile", profile, "--offline"], { cwd: APP, env: { ZANDOR_RELEASE_VERSION: version, CARGO_INCREMENTAL: "0" } });
+  const buildMs = Date.now() - buildStart;
+  console.log(`✓ build selesai dalam ${duration(buildMs)}`);
 
   console.log("• menyusun berkas");
   const stage = join(OUT, "stage");
@@ -133,12 +136,36 @@ function release(version: string) {
     console.log("• --dry-run: tidak diunggah.");
     return;
   }
+  // Salinan bernama tetap: tombol unduh README memakai releases/latest/download/Zandor-Setup.exe.
+  const stable = join(OUT, "Zandor-Setup.exe");
+  copyFileSync(installer, stable);
   console.log(`• mengunggah rilis ${tag}`);
   run([
-    "gh", "release", "create", tag, installer, manifestPath,
+    "gh", "release", "create", tag, installer, stable, manifestPath,
     "--repo", REPO, "--target", head, "--title", `Zandor ${version} (beta)`, "--notes", notes || `Zandor ${version} (beta).`,
   ]);
   console.log(`✓ https://github.com/${REPO}/releases/tag/${tag}`);
+  logRelease({ version, profile, commit: head, buildMs, totalMs: Date.now() - startedAt, sizeMb: size / 1048576 });
+}
+
+const startedAt = Date.now();
+const LOG_FILE = join(ROOT, "scripts", "rilis-log.md");
+
+/** `12m 05s` dari milidetik. */
+function duration(ms: number): string {
+  const s = Math.round(ms / 1000);
+  return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
+}
+
+/** Tambah satu baris ke scripts/rilis-log.md (versi, profil, commit, durasi build & total). Commit berkas ini setelah rilis. */
+function logRelease(e: { version: string; profile: string; commit: string; buildMs: number; totalMs: number; sizeMb: number }) {
+  const header =
+    "# Log build rilis Zandor\n\nDitulis otomatis oleh `bun scripts/rilis.ts` setelah rilis terunggah. Commit berkas ini setelah setiap rilis.\n\n" +
+    "| Tanggal | Versi | Profil | Commit | Build cargo | Total | Installer |\n|---|---|---|---|---|---|---|\n";
+  const date = new Date().toLocaleString("sv-SE", { timeZone: "Asia/Jakarta" }).slice(0, 16);
+  const row = `| ${date} | v${e.version} | ${e.profile} | \`${e.commit.slice(0, 7)}\` | ${duration(e.buildMs)} | ${duration(e.totalMs)} | ${e.sizeMb.toFixed(1)} MB |\n`;
+  writeFileSync(LOG_FILE, (existsSync(LOG_FILE) ? readFileSync(LOG_FILE, "utf8") : header) + row);
+  console.log(`✓ dicatat di ${LOG_FILE} — commit berkas ini.`);
 }
 
 if (flag("--keygen")) keygen();

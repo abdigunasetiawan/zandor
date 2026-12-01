@@ -14,6 +14,15 @@ menyerahkan pekerjaan. Kondisi terkini ada di [`docs/context/current.md`](docs/c
   - **`cargo` selalu di foreground (anti-macet):** jalankan sebagai perintah biasa dengan timeout alat ≥ 600 detik dan baca hasilnya langsung. DILARANG menunggu lewat jadwal/polling ("cek lagi nanti", *Run schedule*, `sleep`) — pada beberapa penyedia (terutama antigravity/gemini) notifikasi selesai tidak datang dan sesi macet berstatus "running" padahal Cargo sudah selesai.
 - **Build & laporan versi dev (wajib):** saat selesai mengerjakan fitur/perbaikan, jalankan `bun scripts/bump-dev-build.ts`, biarkan `dev.cmd` melakukan rebuild inkremental cepat (`rust-lld` + `incremental = true`), dan **wajib sertakan versi keluaran di akhir pesan** (`Versi Dev: v... · dev.N`) agar pemilik bisa mencocokkannya dengan label di bawah username pada panel Sidebar. Saat build rilis (`--release` / `bun scripts/rilis.ts`), label ini otomatis hilang.
 
+- **Alur rilis (wajib diikuti saat merilis):**
+  1. Working tree bersih, semua commit sudah di-push, dan `main` sudah memuat commit yang akan dirilis.
+  2. Jalankan `bun scripts/rilis.ts X.Y.Z --notes "..."` dari akar repo. Build profil `dist` (fat LTO, tanpa incremental) memang
+     lama (±10–30 menit), jadi jalankan di latar dan tunggu sampai selesai; jangan pakai `--fast` untuk rilis resmi.
+  3. Skrip mengunggah installer `Zandor-Setup-X.Y.Z.exe`, salinan bernama tetap `Zandor-Setup.exe` (dipakai tombol unduh
+     README lewat `releases/latest/download/Zandor-Setup.exe`), dan `latest.json`.
+  4. Skrip menambah satu baris ke **`scripts/rilis-log.md`** (tanggal, versi, profil, commit, durasi build cargo, durasi total,
+     ukuran installer). Commit berkas ini segera setelah rilis: `chore(rilis): catat build vX.Y.Z`, lalu push.
+  5. Laporkan ke pemilik: tautan rilis, durasi build dari log, dan ukuran installer.
 - **Commit otomatis di akhir setiap sesi agent (wajib):** setiap kali satu sesi agent (T3 Code, OpenCode, Claude Code,
   Codex, Gemini/antigravity, dll.) selesai membuat atau memperbaiki sesuatu, **langsung commit** tanpa menunggu diminta:
   - Commit di branch yang sedang aktif di checkout/worktree itu; jangan pindah branch, jangan `push`, jangan `--amend`

@@ -14,6 +14,10 @@ Aplikasi desktop *agentic harness* native (Rust + GPUI) untuk ngoding dan pekerj
   <img src=".github/assets/hero.png" alt="Zandor" width="100%">
 </p>
 
+<p align="center">
+  <a href="https://github.com/abdigunasetiawan/zandor/releases/latest/download/Zandor-Setup.exe"><img src="https://img.shields.io/github/v/release/abdigunasetiawan/zandor?style=for-the-badge&logo=windows&logoColor=white&label=Unduh%20Zandor%20untuk%20Windows&color=111111&labelColor=000000" alt="Unduh" height="44"></a>
+</p>
+
 ---
 
 ## Apa itu Zandor?
