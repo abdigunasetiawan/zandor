@@ -15,7 +15,7 @@ Aplikasi desktop *agentic harness* native (Rust + GPUI) untuk ngoding dan pekerj
 </p>
 
 <p align="center">
-  <a href="https://github.com/abdigunasetiawan/zandor/releases/latest/download/Zandor-Setup.exe"><img src="https://img.shields.io/github/v/release/abdigunasetiawan/zandor?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2ZmZiIgZD0iTTAgMy40IDkuOCAydjkuNUgwek0xMSAxLjggMjQgMHYxMS40SDExek0wIDEyLjZoOS44VjIyTDAgMjAuNnpNMTEgMTIuNmgxM1YyNGwtMTMtMS44eiIvPjwvc3ZnPg%3D%3D&label=Unduh%20Zandor%20untuk%20Windows&color=111111&labelColor=000000" alt="Unduh" height="64"></a>
+  <a href="https://github.com/abdigunasetiawan/zandor/releases/latest/download/Zandor-Setup.exe"><img src="https://img.shields.io/github/v/release/abdigunasetiawan/zandor?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2ZmZiIgZD0iTTAgMy40IDkuOCAydjkuNUgwek0xMSAxLjggMjQgMHYxMS40SDExek0wIDEyLjZoOS44VjIyTDAgMjAuNnpNMTEgMTIuNmgxM1YyNGwtMTMtMS44eiIvPjwvc3ZnPg%3D%3D&label=Unduh%20untuk%20Windows&color=111111&labelColor=000000" alt="Unduh" height="88"></a>
 </p>
 
 ---
