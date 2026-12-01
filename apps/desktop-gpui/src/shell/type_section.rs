@@ -60,7 +60,13 @@ impl TypeSection {
         for slot in FONT_SLOTS {
             let cur = store.read(cx).fonts.get(slot).cloned();
             let label = cx.global::<I18n>().t(&format!("ap.font.{slot}"));
-            let p = cx.new(|cx| super::font_picker::FontPicker::new(format!("fp-{slot}"), cur, super::chat_style_section::FONTS.to_vec(), label, cx));
+            let mut presets = super::chat_style_section::FONTS.to_vec();
+            if slot == "code" {
+                presets[0] = ("", "docStyle.font.codeDefault");
+            } else if slot == "terminal" {
+                presets[0] = ("", "ap.font.terminalDefault");
+            }
+            let p = cx.new(|cx| super::font_picker::FontPicker::new(format!("fp-{slot}"), cur, presets, label, cx));
             cx.subscribe(&p, move |this, _, e: &super::font_picker::FontPicked, cx| {
                 let v = e.0.clone();
                 this.store.update(cx, |s, cx| s.set_font(slot, v.as_deref(), cx));

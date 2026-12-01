@@ -35,6 +35,8 @@ pub struct SettingsPage {
     search: Entity<TextInput>,
     active: &'static str,
     ap_tab: &'static str,
+    /// Tab halaman Provider dan model: agents | providers | defaults.
+    models_tab: &'static str,
     scroll: ScrollHandle,
     models: Option<Result<Vec<ModelOption>, String>>,
     providers: Entity<super::providers_section::ProvidersSection>,
@@ -147,7 +149,7 @@ impl SettingsPage {
             }
         })
         .detach();
-        let mut me = Self { sliders, memory, automation, app, settings, search, active: "general", ap_tab: "themes", scroll: ScrollHandle::new(), models: None, show_json: false, on_reset_layout: None, providers, agents, update, models_sec, notif, profile, voice, themes, typography, chat_style, keys, pstyles, editor, remote, docs_style, browser_agent };
+        let mut me = Self { sliders, memory, automation, app, settings, search, active: "general", ap_tab: "themes", models_tab: "agents", scroll: ScrollHandle::new(), models: None, show_json: false, on_reset_layout: None, providers, agents, update, models_sec, notif, profile, voice, themes, typography, chat_style, keys, pstyles, editor, remote, docs_style, browser_agent };
         me.load_models(cx);
         me
     }
@@ -457,11 +459,41 @@ impl Render for SettingsPage {
             ));
         }
         if show("models") && matches_q(&q, &[&i.t("settings.models"), &i.t("ms.defaults"), &i.t("ms.providers"), &i.t("acp.title"), &i.t("acp.keywords")]) {
-            let rows = vec![
-                div().px(t.space(4)).py(t.space(3)).child(self.models_sec.clone()).into_any_element(),
-                div().px(t.space(4)).py(t.space(3)).child(self.agents.clone()).into_any_element(),
-                div().px(t.space(4)).py(t.space(3)).child(self.providers.clone()).into_any_element(),
-            ];
+            // Tiga tab agar halaman tidak memanjang: langganan (paling mudah untuk pemula), kunci API, model bawaan.
+            let searching = !q.is_empty();
+            let subs: [(&'static str, &str, &str); 3] = [("agents", "ms.tab.agents", "sparkles"), ("providers", "ms.tab.providers", "server"), ("defaults", "ms.tab.defaults", "settings")];
+            let mut rows = vec![];
+            if !searching {
+                let me = cx.entity().downgrade();
+                let items = subs.iter().map(|(id, k, ic)| TabItem { value: SharedString::from(*id), label: SharedString::from(i.t(k)), icon: Some(*ic), disabled: false }).collect();
+                rows.push(
+                    div()
+                        .px(t.space(4))
+                        .py(t.space(3))
+                        .child(div().id("ms-tabs-scroll").w_full().overflow_x_scroll().flex().items_start().child(tabs("ms-tabs", items, self.models_tab).on_change(move |v, _, cx| {
+                            me.update(cx, |s, cx| {
+                                s.models_tab = match v.as_ref() {
+                                    "providers" => "providers",
+                                    "defaults" => "defaults",
+                                    _ => "agents",
+                                };
+                                cx.notify();
+                            })
+                            .ok();
+                        })))
+                        .into_any_element(),
+                );
+            }
+            let on = |id: &str| searching || self.models_tab == id;
+            if on("agents") {
+                rows.push(div().px(t.space(4)).py(t.space(3)).child(self.agents.clone()).into_any_element());
+            }
+            if on("providers") {
+                rows.push(div().px(t.space(4)).py(t.space(3)).child(self.providers.clone()).into_any_element());
+            }
+            if on("defaults") {
+                rows.push(div().px(t.space(4)).py(t.space(3)).child(self.models_sec.clone()).into_any_element());
+            }
             content = content.child(group(&t, i.t("settings.models"), rows));
         }
 

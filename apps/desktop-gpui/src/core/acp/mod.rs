@@ -5,6 +5,7 @@ pub mod agents;
 pub mod convert;
 pub mod host;
 pub mod jobs_rt;
+pub mod login;
 pub mod mcp;
 pub mod rpc;
 pub mod zandor;

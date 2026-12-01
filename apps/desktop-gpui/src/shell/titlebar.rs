@@ -26,7 +26,22 @@ const MENUS: &[(&str, &[&str])] = &[
 pub struct TitleBar {
     app: Entity<AppState>,
     open_menu: Option<usize>,
+    sysmon_open: bool,
     pub on_command: Option<std::rc::Rc<dyn Fn(&str, &mut Window, &mut App)>>,
+}
+
+/// Geometri horizontal tombol kontrol jendela (dalam rem):
+/// `(lebar_min_max, lebar_close, inset_kanan_close)`.
+///
+/// `ShellLayout` memberi padding luar `SEPARATOR` sebelum Rel alat (`RAIL_WIDTH`), sehingga pusat ikon
+/// Rel berada di `SEPARATOR + RAIL_WIDTH / 2` dari tepi kanan. Tombol Tutup diperluas selebar
+/// `RAIL_WIDTH + SEPARATOR` dengan `pr(SEPARATOR)` agar pusat ikonnya tepat segaris dengan Rel,
+/// jarak pusat antar tombol `—` · `❐` · `×` tetap seragam (`RAIL_WIDTH`), dan area klik Tutup tetap
+/// mencapai sudut kanan atas layar (Fitts's law saat jendela dimaksimalkan).
+fn window_control_metrics_rem() -> (f32, f32, f32) {
+    let w = rem::RAIL_WIDTH;
+    let right_inset = rem::SEPARATOR;
+    (w, w + right_inset, right_inset)
 }
 
 impl TitleBar {
@@ -37,12 +52,24 @@ impl TitleBar {
 
     pub fn new(app: Entity<AppState>, cx: &mut Context<Self>) -> Self {
         cx.observe(&app, |_, _, cx| cx.notify()).detach();
-        Self { app, open_menu: None, on_command: None }
+        // Segarkan indikator CPU/RAM mengikuti interval sampel pemantau (thread latar).
+        crate::core::sysmon::snapshot();
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(crate::core::sysmon::INTERVAL).await;
+            if this.update(cx, |_, cx| cx.notify()).is_err() {
+                break;
+            }
+        })
+        .detach();
+        Self { app, open_menu: None, sysmon_open: false, on_command: None }
     }
 
     fn window_controls(&self, window: &Window, t: &Theme, i: &I18n) -> gpui::AnyElement {
         let maximized = window.is_maximized();
-        let w = t.rem(rem::RAIL_WIDTH);
+        let (btn_w_rem, close_w_rem, close_pr_rem) = window_control_metrics_rem();
+        let w = t.rem(btn_w_rem);
+        let close_w = t.rem(close_w_rem);
+        let close_pr = t.rem(close_pr_rem);
         let (hover, danger, on_accent, fg) = (t.colors.hover, t.colors.danger, t.colors.on_accent, t.colors.fg);
         let ctl = |id: &'static str, glyph: &'static str, label: String, close: bool| {
             div()
@@ -51,7 +78,8 @@ impl TitleBar {
                 .items_center()
                 .justify_center()
                 .h_full()
-                .w(w)
+                .w(if close { close_w } else { w })
+                .when(close, |d| d.pr(close_pr))
                 .text_color(fg)
                 .tooltip(crate::ui::tooltip::text_tooltip(label.into()))
                 .hover(move |s| if close { s.bg(danger).text_color(on_accent) } else { s.bg(hover) })
@@ -72,6 +100,58 @@ impl TitleBar {
             )
             .child(ctl("win-close", "close", i.t("window.close"), true).on_click(|_, window, _| window.remove_window()))
             .into_any_element()
+    }
+
+    /// Pil `[aktivitas] CPU% · RAM` (pohon proses Zandor); klik membuka popup rincian.
+    fn sysmon(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+        use crate::core::sysmon::{fmt_bytes, snapshot};
+        let i = cx.global::<I18n>().clone();
+        let snap = snapshot();
+        let (hover, active, muted) = (t.colors.hover, t.colors.active, t.colors.fg_muted);
+        let text = match &snap {
+            Some(s) => format!("{:.0}% · {}", s.tree.cpu, fmt_bytes(s.tree.mem)),
+            None => "—".into(),
+        };
+        let pill = div()
+            .id("sysmon")
+            .flex()
+            .items_center()
+            .gap(t.space(1))
+            .h(t.rem(rem::CONTROL_SM))
+            .px(t.space(2))
+            .rounded(t.rem(rem::RADIUS_MD))
+            .text_color(muted)
+            .text_size(t.rem(crate::theme::SMALL.size))
+            .font_family(t.font_code.clone())
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .when(self.sysmon_open, |d| d.bg(active))
+            .hover(move |s| s.bg(hover))
+            .tooltip(crate::ui::tooltip::text_tooltip(i.t("sysmon.label").into()))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.sysmon_open = !this.sysmon_open;
+                cx.notify();
+            }))
+            .child(icon("activity").size(IconSize::Sm).color(muted))
+            .child(text);
+        let mut wrap = div().relative().child(pill);
+        if self.sysmon_open {
+            wrap = wrap.child(
+                crate::ui::overlay_deferred(
+                    anchored().anchor(Anchor::TopRight).snap_to_window_with_margin(px(8.)).child(
+                        div().mt(t.space(1)).child(sysmon_popup(t, &i, snap.as_ref()).on_mouse_down_out(cx.listener(
+                            |this, _, _, cx| {
+                                this.sysmon_open = false;
+                                cx.notify();
+                            },
+                        ))),
+                    ),
+                )
+                .with_priority(65),
+            );
+        }
+        wrap.into_any_element()
     }
 
     fn menu_bar(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -232,7 +312,8 @@ impl Render for TitleBar {
             );
         }
 
-        let mut toggles = div().flex().flex_none().items_center().gap(t.space(1)).child(
+        let sysmon = self.sysmon(&t, cx);
+        let mut toggles = div().flex().flex_none().items_center().gap(t.space(1)).child(sysmon).child(
             icon_button("smart", "smart_layout", smart_l).size(ControlSize::Sm).on_click({
                 let cb = self.on_command.clone();
                 move |_, w, cx| {
@@ -269,5 +350,110 @@ impl Render for TitleBar {
             );
 
         bar.child(nav).child(menus).child(center).child(tools).child(controls).into_any_element()
+    }
+}
+
+/// Isi popup rincian pemakaian: tiga ringkasan (aplikasi, Zandor total, sistem), per jenis, dan daftar proses.
+fn sysmon_popup(t: &Theme, i: &I18n, snap: Option<&crate::core::sysmon::Snapshot>) -> gpui::Div {
+    use crate::core::sysmon::fmt_bytes;
+    use crate::ui::surface::progress_bar_colored;
+    let (muted, subtle) = (t.colors.fg_muted, t.colors.fg_subtle);
+    let small = t.rem(crate::theme::SMALL.size);
+    let mono = t.font_code.clone();
+    let mut list = popup(t).w(t.rem(rem::SPACE[7] * 10.)).p(t.space(3)).gap(t.space(2));
+    list = list.child(
+        div().text_size(t.rem(crate::theme::LABEL.size)).font_weight(gpui::FontWeight::MEDIUM).child(i.t("sysmon.title")),
+    );
+    let Some(s) = snap else {
+        return list.child(div().text_size(small).text_color(muted).child(i.t("sysmon.loading")));
+    };
+    let total = s.mem_total.max(1) as f32;
+    let meter = |r: f32| if r >= 0.9 { t.colors.danger } else if r >= 0.75 { t.colors.warning } else { t.colors.fg_muted };
+    let block = |title: String, hint: Option<String>, cpu: f32, mem: u64| {
+        let mr = mem as f32 / total;
+        let cr = cpu / 100.;
+        div()
+            .flex()
+            .flex_col()
+            .gap(t.space(1))
+            .p(t.space(2))
+            .rounded(t.rem(rem::RADIUS_MD))
+            .bg(t.colors.hover)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(t.space(2))
+                    .child(div().flex_1().min_w_0().truncate().text_size(small).font_weight(gpui::FontWeight::MEDIUM).child(title))
+                    .child(div().text_size(small).font_family(mono.clone()).text_color(muted).child(format!("CPU {cpu:.1}%"))),
+            )
+            .when_some(hint, |d, h| d.child(div().text_size(small).text_color(subtle).truncate().child(h)))
+            .child(progress_bar_colored(t, cr, meter(cr)))
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .text_size(small)
+                    .text_color(muted)
+                    .font_family(mono.clone())
+                    .child(format!("RAM {}", fmt_bytes(mem)))
+                    .child(format!("{:.0}%", mr * 100.)),
+            )
+            .child(progress_bar_colored(t, mr, meter(mr)))
+    };
+    let sys_hint = format!("{} · {}", i.t("sysmon.cores").replace("{n}", &s.cores.to_string()), fmt_bytes(s.mem_total));
+    list = list
+        .child(block(i.t("sysmon.app"), None, s.app.cpu, s.app.mem))
+        .child(block(i.t("sysmon.tree"), Some(i.t("sysmon.treeHint")), s.tree.cpu, s.tree.mem))
+        .child(block(i.t("sysmon.system"), Some(sys_hint), s.system.cpu, s.system.mem));
+    let row = |name: String, cpu: f32, mem: u64, extra: String| {
+        div()
+            .flex()
+            .items_center()
+            .gap(t.space(2))
+            .px(t.space(1))
+            .text_size(small)
+            .child(div().flex_1().min_w_0().truncate().child(name))
+            .child(div().text_color(subtle).font_family(mono.clone()).child(extra))
+            .child(div().w(t.rem(3.5)).flex().justify_end().font_family(mono.clone()).text_color(muted).child(format!("{cpu:.1}%")))
+            .child(div().w(t.rem(4.5)).flex().justify_end().font_family(mono.clone()).text_color(muted).child(fmt_bytes(mem)))
+    };
+    let head = |k: &str| div().pt(t.space(1)).text_size(small).text_color(subtle).child(i.t(k));
+    list = list.child(head("sysmon.byKind"));
+    for (k, u, n) in s.by_kind() {
+        list = list.child(row(i.t(k.label_key()), u.cpu, u.mem, format!("×{n}")));
+    }
+    list = list.child(head("sysmon.procs"));
+    let mut procs =
+        div().id("sysmon-procs").flex().flex_col().gap(t.space(1)).max_h(t.rem(rem::SPACE[7] * 6.)).overflow_y_scroll();
+    for p in &s.procs {
+        procs = procs.child(row(format!("{} · {}", p.name, i.t(p.kind.label_key())), p.cpu, p.mem, p.pid.to_string()));
+    }
+    list.child(procs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kontrol_jendela_sejajar_rel_dan_berjarak_seragam() {
+        let (btn_w, close_w, close_pr) = window_control_metrics_rem();
+        // Jarak pusat dari tepi kanan jendela (dalam rem).
+        let rail_center_from_right = rem::SEPARATOR + rem::RAIL_WIDTH / 2.0;
+        let close_content_w = close_w - close_pr;
+        let close_center_from_right = close_pr + close_content_w / 2.0;
+        let max_center_from_right = close_w + btn_w / 2.0;
+        let min_center_from_right = close_w + btn_w + btn_w / 2.0;
+
+        assert!((close_center_from_right - rail_center_from_right).abs() < 1e-5);
+        assert!((max_center_from_right - close_center_from_right - rem::RAIL_WIDTH).abs() < 1e-5);
+        assert!((min_center_from_right - max_center_from_right - rem::RAIL_WIDTH).abs() < 1e-5);
+        // Pastikan selaras di seluruh skala UI yang didukung (75%–150%).
+        for scale in crate::theme::UI_SCALES {
+            let px_close = close_center_from_right * 16.0 * scale;
+            let px_rail = rail_center_from_right * 16.0 * scale;
+            assert!((px_close - px_rail).abs() < 1e-4, "skala {scale}: {px_close} != {px_rail}");
+        }
     }
 }

@@ -226,7 +226,8 @@ pub const LABEL: TypeStyle = ts(8, 0.8125, 500., 1.3, 0.);
 pub const CODE: TypeStyle = ts(9, 0.8125, 400., 1.5, 0.);
 
 pub const FONT_UI: &str = "Inter";
-pub const FONT_CODE: &str = "Fira Code";
+pub const FONT_CODE: &str = "IBM Plex Mono";
+pub const FONT_TERMINAL: &str = "JetBrainsMono Nerd Font Mono";
 
 /// Nilai rem dari tokens.css + skala radius terkalibrasi untuk rumus nested border radius.
 pub mod rem {
@@ -329,7 +330,7 @@ impl Theme {
             types: [H1, H2, H3, H4, P, SMALL, LINK, BUTTON, LABEL, CODE],
             font_ui: FONT_UI.into(),
             font_code: FONT_CODE.into(),
-            font_terminal: FONT_CODE.into(),
+            font_terminal: FONT_TERMINAL.into(),
             chat: ChatVars::default(),
         }
     }
@@ -429,6 +430,14 @@ mod tests {
         assert!(t_light.colors.chrome.l < t_light.colors.bg.l && t_light.colors.chrome.l > t_light.colors.surface.l);
         t_light.distinct_chrome = true;
         assert_eq!(t_light.side_panel_bg(), t_light.colors.chrome);
+    }
+
+    #[test]
+    fn default_fonts_terpisah() {
+        let t = Theme::new(ThemeMode::Dark, true, 1.0);
+        assert_eq!(t.font_ui.as_ref(), "Inter");
+        assert_eq!(t.font_code.as_ref(), "IBM Plex Mono");
+        assert_eq!(t.font_terminal.as_ref(), "JetBrainsMono Nerd Font Mono");
     }
 }
 

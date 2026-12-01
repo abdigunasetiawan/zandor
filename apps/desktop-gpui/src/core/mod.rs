@@ -1,6 +1,7 @@
 //! Core Zandor dalam Rust — port packages/core.
 pub mod acp;
 pub mod re;
+pub mod sysmon;
 pub mod rewind;
 pub mod activity;
 pub mod pdf;

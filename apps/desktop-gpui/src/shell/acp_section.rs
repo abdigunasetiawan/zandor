@@ -4,19 +4,21 @@
 //! dipasang, Node.js tidak ada, galat terakhir, siap + jumlah model), sakelar aktif, pasang adaptor npm, uji koneksi
 //! (ambil daftar model), dan perintah login untuk disalin. Zandor tidak memegang token: agent memakai login CLI-nya.
 //! Semua pemeriksaan (cari biner, jalankan agent, npm) berjalan di latar.
-use crate::core::acp::{self, agents::Missing, host::AgentStatus};
+use crate::core::acp::{self, agents::Missing, host::AgentStatus, login::LoginView};
 use crate::core::services::EngineStatus;
 use crate::i18n::I18n;
 use crate::theme::Theme;
-use crate::ui::{badge, button, icon, switch, BadgeTone, ButtonVariant, ControlSize, IconSize, ToastInput, ToastTone, Toasts, TypeExt};
-use gpui::{div, prelude::*, AnyElement, ClipboardItem, Context, FontWeight, IntoElement, SharedString, Window};
-use std::collections::HashMap;
+use crate::ui::{badge, button, icon, icon_button, switch, BadgeTone, ButtonVariant, ControlSize, IconSize, TextInput, ToastInput, ToastTone, Toasts, TypeExt};
+use gpui::{div, prelude::*, AnyElement, ClipboardItem, Context, Entity, FontWeight, IntoElement, SharedString, Window};
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Busy {
     Toggle,
     Install,
     Test,
+    Account,
 }
 
 pub struct AcpSection {
@@ -25,13 +27,137 @@ pub struct AcpSection {
     busy: HashMap<&'static str, Busy>,
     /// Tampilkan judul dan penjelasan bagian (Pengaturan). Onboarding memakai judulnya sendiri.
     pub heading: bool,
+    /// Login CLI yang sedang berjalan per agent (dibaca berkala selama ada yang aktif).
+    logins: HashMap<&'static str, LoginView>,
+    polling: bool,
+    /// Agent yang tautan loginnya sudah dibuka otomatis (CLI yang tidak membuka browser sendiri).
+    opened: HashSet<&'static str>,
+    /// Form tambah akun terbuka untuk agent ini.
+    adding: Option<&'static str>,
+    /// Akun yang sedang diganti nama (agent, id akun).
+    renaming: Option<(&'static str, String)>,
+    /// Konfirmasi hapus akun (agent, id akun, nama).
+    confirm: Option<(&'static str, String, String)>,
+    label: Entity<TextInput>,
+    codes: HashMap<&'static str, Entity<TextInput>>,
+    /// Kartu agent yang dibuka (rincian + akun). Bawaan tertutup agar daftar ringkas.
+    open: HashSet<&'static str>,
 }
 
 impl AcpSection {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let mut me = Self { statuses: None, busy: HashMap::new(), heading: true };
+        let i = cx.global::<I18n>().clone();
+        let label = cx.new(|cx| TextInput::new(cx, i.t("acc.labelHint")));
+        let codes = acp::agents::AGENTS.iter().map(|d| (d.id, cx.new(|cx| TextInput::new(cx, i.t("acp.acc.codeHint"))))).collect();
+        let mut me = Self { statuses: None, busy: HashMap::new(), heading: true, logins: HashMap::new(), polling: false, opened: HashSet::new(), adding: None, renaming: None, confirm: None, label, codes, open: HashSet::new() };
         me.reload(cx);
+        me.poll(cx);
         me
+    }
+
+    /// Baca status login berkala selama ada login yang berjalan; tangani yang selesai.
+    fn poll(&mut self, cx: &mut Context<Self>) {
+        if self.polling {
+            return;
+        }
+        self.polling = true;
+        cx.spawn(async move |this, cx| loop {
+            let Ok(active) = this.update(cx, |s, cx| s.poll_once(cx)) else { break };
+            if !active {
+                this.update(cx, |s, _| s.polling = false).ok();
+                break;
+            }
+            cx.background_executor().timer(Duration::from_millis(500)).await;
+        })
+        .detach();
+    }
+
+    fn poll_once(&mut self, cx: &mut Context<Self>) -> bool {
+        let mut active = false;
+        let mut finished = vec![];
+        for def in &acp::agents::AGENTS {
+            match acp::login::view(def.id) {
+                Some(v) if v.done.is_some() => finished.push((def.id, v)),
+                Some(v) => {
+                    active = true;
+                    if let Some(url) = v.url.clone().filter(|_| !def.login_opens_browser && !self.opened.contains(def.id)) {
+                        self.opened.insert(def.id);
+                        cx.open_url(&url);
+                    }
+                    self.logins.insert(def.id, v);
+                }
+                None => {
+                    self.logins.remove(def.id);
+                }
+            }
+        }
+        for (id, v) in finished {
+            acp::login::clear(id);
+            self.logins.remove(id);
+            self.opened.remove(id);
+            let i = cx.global::<I18n>().clone();
+            let name = acp::agents::by_id(id).map(|d| d.name).unwrap_or(id);
+            match v.done {
+                Some(Ok(())) => {
+                    let acc = v.account.clone();
+                    Toasts::show(ToastInput { tone: ToastTone::Success, ..ToastInput::new(i.tp("acp.acc.signedIn", &[("name", name)])) }, cx);
+                    let enabled = self.statuses.as_ref().and_then(|l| l.iter().find(|s| s.id == id)).is_some_and(|s| s.enabled);
+                    // Proses agent dimulai ulang dengan kredensial baru; bila aktif, ambil daftar model sekaligus.
+                    self.run(
+                        id,
+                        Busy::Test,
+                        move || {
+                            let h = acp::host();
+                            h.login_finished(id, acc.as_deref());
+                            if enabled {
+                                return h.refresh_models(id).map(Some);
+                            }
+                            Ok(None)
+                        },
+                        cx,
+                    );
+                }
+                Some(Err(e)) if e == "dibatalkan" => {}
+                Some(Err(e)) => {
+                    Toasts::show(ToastInput { tone: ToastTone::Danger, ..ToastInput::new(i.tp("acp.toast.failed", &[("name", name), ("error", &e)])) }, cx);
+                }
+                None => {}
+            }
+            self.reload(cx);
+        }
+        cx.notify();
+        active
+    }
+
+    fn start_login(&mut self, id: &'static str, acc: Option<String>, cx: &mut Context<Self>) {
+        self.opened.remove(id);
+        self.codes.get(id).cloned().map(|c| c.update(cx, |c, cx| c.set_text("", cx)));
+        match acp::host().start_login(id, acc.as_deref()) {
+            Ok(()) => self.poll(cx),
+            Err(e) => {
+                let i = cx.global::<I18n>().clone();
+                let name = acp::agents::by_id(id).map(|d| d.name).unwrap_or(id);
+                Toasts::show(ToastInput { tone: ToastTone::Danger, ..ToastInput::new(i.tp("acp.toast.failed", &[("name", name), ("error", &e)])) }, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn submit_code(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        let Some(input) = self.codes.get(id).cloned() else { return };
+        let code = input.read(cx).text().to_string();
+        if let Err(e) = acp::login::submit(id, &code) {
+            let i = cx.global::<I18n>().clone();
+            let name = acp::agents::by_id(id).map(|d| d.name).unwrap_or(id);
+            Toasts::show(ToastInput { tone: ToastTone::Danger, ..ToastInput::new(i.tp("acp.toast.failed", &[("name", name), ("error", &e)])) }, cx);
+            return;
+        }
+        input.update(cx, |c, cx| c.set_text("", cx));
+    }
+
+    /// Aksi akun (tambah/ganti nama/pakai/hapus) di latar; galat jadi toast.
+    fn account_job(&mut self, id: &'static str, job: impl FnOnce() -> Result<(), String> + Send + 'static, cx: &mut Context<Self>) {
+        self.run(id, Busy::Account, move || job().map(|_| None), cx);
     }
 
     /// Baca ulang status semua agent di latar (mencari biner di PATH bisa lambat).
@@ -74,6 +200,12 @@ impl AcpSection {
                 }
                 s.reload(cx);
                 EngineStatus::models_changed(cx);
+                // Ganti/hapus akun: kuota yang tampil harus milik akun yang sekarang dipakai.
+                if kind == Busy::Account {
+                    if let (Some(q), Some(def)) = (crate::core::quota::QuotaStore::try_global(cx), acp::agents::by_id(id)) {
+                        q.update(cx, |q, cx| q.refresh(def.provider_id, cx));
+                    }
+                }
                 cx.notify();
             })
             .ok();
@@ -135,13 +267,29 @@ impl AcpSection {
         };
         let launchable = s.launch.is_ok();
         let needs_models = s.models == 0;
+        let expanded = self.open.contains(id) || self.logins.contains_key(id);
+        // Baris ringkas: logo · nama + akun yang dipakai · status · buka/tutup · sakelar.
+        let who = s.identity.iter().find(|(a, _)| *a == s.active_account).map(|(_, e)| e.clone());
+        let mut name_col = div().flex_1().min_w_0().flex().flex_col().child(div().truncate().font_weight(FontWeight::MEDIUM).child(s.name));
+        if let Some(w) = who {
+            name_col = name_col.child(div().small(t).text_color(t.colors.fg_subtle).truncate().child(w));
+        }
         let head = div()
+            .id(SharedString::from(format!("acp-head-{id}")))
             .flex()
             .items_center()
             .gap(t.space(2))
+            .cursor_pointer()
+            .on_click(cx.listener(move |s, _, _, cx| {
+                if !s.open.remove(id) {
+                    s.open.insert(id);
+                }
+                cx.notify();
+            }))
             .child(super::widgets::model_logo(t, cx, provider, None, s.name, busy.is_some(), &format!("acp-logo-{id}")))
-            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(s.name))
+            .child(name_col)
             .child(badge(label).tone(tone))
+            .child(icon(if expanded { "chevron_up" } else { "chevron_down" }).size(IconSize::Sm).color(t.colors.fg_muted))
             .child(
                 switch(SharedString::from(format!("acp-on-{id}")), "", s.enabled)
                     // Mematikan selalu boleh; menyalakan hanya bila agent bisa dijalankan.
@@ -153,6 +301,10 @@ impl AcpSection {
                         }
                     }),
             );
+        let mut col = div().flex().flex_col().gap(t.space(2)).py(t.space(3)).border_t_1().border_color(t.colors.border_soft).child(head);
+        if !expanded {
+            return col.into_any_element();
+        }
 
         // Penjelasan sebab dan jalan keluar.
         let hint: Option<String> = match &s.launch {
@@ -162,15 +314,11 @@ impl AcpSection {
             Err(Missing::Command(c)) => Some(i.tp("acp.hint.noCommand", &[("cmd", c)])),
             Ok(_) => None,
         };
-        let mut col = div().flex().flex_col().gap(t.space(2)).py(t.space(2)).border_t_1().border_color(t.colors.border_soft).child(head);
         if let Some(h) = hint {
             col = col.child(div().small(t).text_color(t.colors.fg_muted).child(h));
         }
         if let Some(e) = &s.error {
             col = col.child(div().small(t).text_color(t.colors.danger).child(e.clone()));
-        }
-        if let Ok(cmd) = &s.launch {
-            col = col.child(div().small(t).text_color(t.colors.fg_subtle).truncate().child(i.tp("acp.launch", &[("cmd", cmd)])));
         }
 
         let login = s.login.to_string();
@@ -186,29 +334,239 @@ impl AcpSection {
                     .on_click(cx.listener(move |s, _, _, cx| s.install(id, cx))),
             );
         }
-        if launchable {
+        if let Ok(cmd) = &s.launch {
             let testing = matches!(busy, Some(Busy::Test | Busy::Toggle));
             actions = actions.child(
                 button(SharedString::from(format!("acp-test-{id}")))
                     .size(ControlSize::Sm)
+                    .child(icon("ping").size(IconSize::Sm))
                     .label(i.t(if testing { "acp.testing" } else { "acp.test" }))
+                    // Perintah lengkap hanya di tooltip: berguna untuk diagnosis, terlalu teknis untuk ditampilkan.
+                    .tooltip_text(i.tp("acp.launch", &[("cmd", cmd)]))
                     .disabled(busy.is_some())
                     .on_click(cx.listener(move |s, _, _, cx| s.test(id, cx))),
             );
         }
         actions = actions.child(
-            button(SharedString::from(format!("acp-login-{id}")))
-                .size(ControlSize::Sm)
-                .variant(ButtonVariant::Ghost)
-                .child(icon("copy").size(IconSize::Sm))
-                .label(i.tp("acp.copyLogin", &[("cmd", &login)]))
-                .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(login.clone()));
-                    let title = cx.global::<I18n>().t("onb.sys.copied");
-                    Toasts::show(ToastInput { timeout_ms: Some(2500), ..ToastInput::new(title) }, cx);
-                }),
+            icon_button(SharedString::from(format!("acp-login-{id}")), "copy", i.tp("acp.copyLogin", &[("cmd", &login)])).size(ControlSize::Sm).on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(login.clone()));
+                let title = cx.global::<I18n>().t("onb.sys.copied");
+                Toasts::show(ToastInput { timeout_ms: Some(2500), ..ToastInput::new(title) }, cx);
+            }),
         );
-        col.child(actions).into_any_element()
+        let col = col.child(actions);
+        if s.cli.is_none() {
+            return col.into_any_element();
+        }
+        col.child(self.accounts(t, i, s, cx)).into_any_element()
+    }
+
+    /// Daftar akun agent: login sistem + akun terpisah, masing-masing bisa dipakai dan login dari sini.
+    fn accounts(&self, t: &Theme, i: &I18n, s: &AgentStatus, cx: &mut Context<Self>) -> AnyElement {
+        let id = s.id;
+        let busy = self.busy.contains_key(id);
+        let login = self.logins.get(id);
+        let logging_in = login.is_some();
+        let home = acp::agents::by_id(id).map(|d| format!("~/{}", d.home_dir)).unwrap_or_default();
+        let signed = |acc: &Option<String>| s.signed_in.iter().find(|(a, _)| a == acc).and_then(|(_, v)| *v);
+
+        let mut col = div()
+            .flex()
+            .flex_col()
+            .gap(t.space(1))
+            .p(t.space(2))
+            .rounded(t.rem(crate::theme::rem::RADIUS_MD))
+            .bg(t.colors.surface)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(t.space(2))
+                    .child(div().font_weight(FontWeight::MEDIUM).child(i.t("acc.title")))
+                    .child(div().flex_1())
+                    .when(self.adding != Some(id), |d| {
+                        d.child(
+                            button(SharedString::from(format!("acp-acc-add-{id}")))
+                                .size(ControlSize::Sm)
+                                .child(icon("plus").size(IconSize::Sm))
+                                .label(i.t("acc.add"))
+                                .disabled(busy)
+                                .on_click(cx.listener(move |s, _, _, cx| {
+                                    s.adding = Some(id);
+                                    s.renaming = None;
+                                    s.label.update(cx, |l, cx| l.set_text("", cx));
+                                    cx.notify();
+                                })),
+                        )
+                    }),
+            );
+
+        // Baris: (id akun, nama, keterangan)
+        let mut rows: Vec<(Option<String>, String, Option<String>)> = vec![(None, i.t("acp.acc.system"), Some(home))];
+        rows.extend(s.accounts.iter().map(|a| (Some(a.id.clone()), a.label.clone(), None)));
+        for (acc, name, mut sub) in rows {
+            if let Some((_, e)) = s.identity.iter().find(|(a, _)| *a == acc) {
+                sub = Some(e.clone());
+            }
+            let key = acc.clone().unwrap_or_else(|| "sys".into());
+            let active = s.active_account == acc;
+            let mut row = div().flex().items_center().gap(t.space(2)).py(t.space(1));
+            if let (Some(a), Some((rid, racc))) = (&acc, &self.renaming) {
+                if *rid == id && racc == a {
+                    let a2 = a.clone();
+                    row = row
+                        .child(div().flex_1().child(self.label.clone()))
+                        .child(button(SharedString::from(format!("acp-acc-rs-{id}-{key}"))).size(ControlSize::Sm).variant(ButtonVariant::Solid).label(i.t("pv.save")).on_click(cx.listener(move |s, _, _, cx| {
+                            let label = s.label.read(cx).text().to_string();
+                            let a = a2.clone();
+                            s.renaming = None;
+                            s.account_job(id, move || acp::host().rename_account(id, &a, &label), cx);
+                        })))
+                        .child(button(SharedString::from(format!("acp-acc-rc-{id}-{key}"))).size(ControlSize::Sm).label(i.t("ui.cancel")).on_click(cx.listener(|s, _, _, cx| {
+                            s.renaming = None;
+                            cx.notify();
+                        })));
+                    col = col.child(row);
+                    continue;
+                }
+            }
+            if let (Some(a), Some((cid, cacc, _))) = (&acc, &self.confirm) {
+                if *cid == id && cacc == a {
+                    let a2 = a.clone();
+                    row = row
+                        .child(div().flex_1().min_w_0().small(t).child(i.tp("acp.acc.confirm", &[("name", &name)])))
+                        .child(button(SharedString::from(format!("acp-acc-cd-{id}-{key}"))).size(ControlSize::Sm).variant(ButtonVariant::Danger).label(i.t("acc.remove")).on_click(cx.listener(move |s, _, _, cx| {
+                            let a = a2.clone();
+                            s.confirm = None;
+                            s.account_job(id, move || acp::host().remove_account(id, &a), cx);
+                        })))
+                        .child(button(SharedString::from(format!("acp-acc-cc-{id}-{key}"))).size(ControlSize::Sm).label(i.t("ui.cancel")).on_click(cx.listener(|s, _, _, cx| {
+                            s.confirm = None;
+                            cx.notify();
+                        })));
+                    col = col.child(row);
+                    continue;
+                }
+            }
+            let (tone, status) = match signed(&acc) {
+                Some(true) => (BadgeTone::Success, i.t("acp.acc.in")),
+                Some(false) => (BadgeTone::Warning, i.t("acp.acc.out")),
+                None => (BadgeTone::Outline, i.t("acp.acc.unknown")),
+            };
+            let mut name_col = div().flex_1().min_w_0().flex().flex_col().child(div().truncate().child(name.clone()));
+            if let Some(sub) = sub {
+                name_col = name_col.child(div().small(t).text_color(t.colors.fg_subtle).truncate().child(sub));
+            }
+            row = row.child(name_col).child(badge(status).tone(tone));
+            row = row.child(if active {
+                badge(i.t("acc.active")).tone(BadgeTone::Success).into_any_element()
+            } else {
+                let a = acc.clone();
+                button(SharedString::from(format!("acp-acc-use-{id}-{key}")))
+                    .size(ControlSize::Sm)
+                    .tooltip_text(i.tp("acc.useFor", &[("name", &name)]))
+                    .label(i.t("acc.use"))
+                    .disabled(busy)
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        let a = a.clone();
+                        s.account_job(id, move || acp::host().set_active_account(id, a.as_deref()), cx);
+                    }))
+                    .into_any_element()
+            });
+            let a = acc.clone();
+            row = row.child(
+                button(SharedString::from(format!("acp-acc-in-{id}-{key}")))
+                    .size(ControlSize::Sm)
+                    .variant(ButtonVariant::Ghost)
+                    .child(icon("user").size(IconSize::Sm))
+                    .label(i.t(if signed(&acc) == Some(true) { "acp.acc.relogin" } else { "acp.acc.login" }))
+                    .disabled(busy || logging_in)
+                    .on_click(cx.listener(move |s, _, _, cx| s.start_login(id, a.clone(), cx))),
+            );
+            if let Some(a) = acc.clone() {
+                let (a1, a2, n1, lbl) = (a.clone(), a.clone(), name.clone(), name.clone());
+                row = row
+                    .child(icon_button(SharedString::from(format!("acp-acc-ren-{id}-{key}")), "edit", i.tp("acc.renameFor", &[("name", &name)])).size(ControlSize::Sm).disabled(busy).on_click(cx.listener(move |s, _, _, cx| {
+                        s.label.update(cx, |l, cx| l.set_text(lbl.clone(), cx));
+                        s.renaming = Some((id, a1.clone()));
+                        s.adding = None;
+                        cx.notify();
+                    })))
+                    .child(icon_button(SharedString::from(format!("acp-acc-del-{id}-{key}")), "trash", i.tp("acc.removeFor", &[("name", &name)])).size(ControlSize::Sm).disabled(busy).on_click(cx.listener(move |s, _, _, cx| {
+                        s.confirm = Some((id, a2.clone(), n1.clone()));
+                        cx.notify();
+                    })));
+            }
+            col = col.child(row);
+        }
+
+        if self.adding == Some(id) {
+            col = col.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(t.space(2))
+                    .child(div().flex_1().child(self.label.clone()))
+                    .child(button(SharedString::from(format!("acp-acc-save-{id}"))).size(ControlSize::Sm).variant(ButtonVariant::Solid).label(i.t("acc.add")).on_click(cx.listener(move |s, _, _, cx| {
+                        let label = s.label.read(cx).text().to_string();
+                        s.adding = None;
+                        s.account_job(id, move || acp::host().add_account(id, &label).map(|_| ()), cx);
+                    })))
+                    .child(button(SharedString::from(format!("acp-acc-cancel-{id}"))).size(ControlSize::Sm).label(i.t("ui.cancel")).on_click(cx.listener(|s, _, _, cx| {
+                        s.adding = None;
+                        cx.notify();
+                    }))),
+            );
+        }
+
+        if let Some(v) = login {
+            col = col.child(self.login_panel(t, i, id, v, cx));
+        }
+        col.into_any_element()
+    }
+
+    /// Panel login yang berjalan: tautan, petunjuk CLI terakhir, kolom kode, batal.
+    fn login_panel(&self, t: &Theme, i: &I18n, id: &'static str, v: &LoginView, cx: &mut Context<Self>) -> AnyElement {
+        let opens = acp::agents::by_id(id).is_some_and(|d| d.login_opens_browser);
+        let mut col = div()
+            .flex()
+            .flex_col()
+            .gap(t.space(2))
+            .mt(t.space(1))
+            .pt(t.space(2))
+            .border_t_1()
+            .border_color(t.colors.border_soft)
+            .child(div().flex().items_center().gap(t.space(2)).child(crate::ui::spinner(IconSize::Sm)).child(div().small(t).child(i.t(if v.url.is_some() { "acp.acc.waiting" } else { "acp.acc.starting" }))));
+        if let Some(url) = v.url.clone() {
+            let u2 = url.clone();
+            col = col.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(t.space(2))
+                    .child(button(SharedString::from(format!("acp-login-open-{id}"))).size(ControlSize::Sm).variant(ButtonVariant::Solid).child(icon("external_link").size(IconSize::Sm)).label(i.t(if opens { "acp.acc.openAgain" } else { "acp.acc.open" })).on_click(move |_, _, cx| cx.open_url(&url)))
+                    .child(button(SharedString::from(format!("acp-login-copy-{id}"))).size(ControlSize::Sm).variant(ButtonVariant::Ghost).child(icon("copy").size(IconSize::Sm)).label(i.t("acp.acc.copyUrl")).on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(u2.clone()));
+                        let title = cx.global::<I18n>().t("onb.sys.copied");
+                        Toasts::show(ToastInput { timeout_ms: Some(2500), ..ToastInput::new(title) }, cx);
+                    })),
+            );
+        }
+        if let Some(last) = v.tail.iter().rev().find(|l| crate::core::acp::login::find_url(l).is_none()) {
+            col = col.child(div().small(t).text_color(t.colors.fg_subtle).truncate().child(last.clone()));
+        }
+        let mut code_row = div().flex().items_center().gap(t.space(2));
+        if let Some(input) = self.codes.get(id) {
+            code_row = code_row.child(div().flex_1().child(input.clone())).child(button(SharedString::from(format!("acp-login-send-{id}"))).size(ControlSize::Sm).label(i.t("acp.acc.sendCode")).on_click(cx.listener(move |s, _, _, cx| s.submit_code(id, cx))));
+        }
+        code_row = code_row.child(button(SharedString::from(format!("acp-login-cancel-{id}"))).size(ControlSize::Sm).variant(ButtonVariant::Ghost).label(i.t("ui.cancel")).on_click(cx.listener(move |s, _, _, cx| {
+            acp::login::cancel(id);
+            s.logins.remove(id);
+            s.opened.remove(id);
+            cx.notify();
+        })));
+        col.child(div().small(t).text_color(t.colors.fg_muted).child(i.t("acp.acc.codeNote"))).child(code_row).into_any_element()
     }
 }
 
@@ -225,11 +583,8 @@ impl Render for AcpSection {
                     .gap(t.space(2))
                     .child(div().flex_1().min_w_0().flex().flex_col().child(div().font_weight(FontWeight::SEMIBOLD).child(i.t("acp.title"))).child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("acp.body"))))
                     .child(
-                        button("acp-recheck")
+                        icon_button("acp-recheck", "refresh", i.t("acp.recheck"))
                             .size(ControlSize::Sm)
-                            .variant(ButtonVariant::Ghost)
-                            .child(icon("refresh").size(IconSize::Sm))
-                            .label(i.t("acp.recheck"))
                             .on_click(cx.listener(|s, _, _, cx| {
                                 s.statuses = None;
                                 s.reload(cx);
@@ -246,6 +601,6 @@ impl Render for AcpSection {
                 }
             }
         }
-        col.child(div().small(&t).text_color(t.colors.fg_subtle).child(i.t("acp.note")))
+        col
     }
 }

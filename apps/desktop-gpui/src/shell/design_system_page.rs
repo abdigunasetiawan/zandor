@@ -503,9 +503,10 @@ impl DesignSystemPage {
                     .flex_col()
                     .gap(t.space(1))
                     .child(h("Font"))
-                    .child(div().font_family(t.font_ui.clone()).child("UI — Inter Variable (OFL)"))
-                    .child(div().font_family(t.font_code.clone()).code(t).child("Kode — Fira Code Variable (OFL): fn inner_radius(outer, pad) -> f32"))
-                    .child(note("Font terminal dapat diatur terpisah di Pengaturan → Tampilan.")),
+                    .child(div().font_family(t.font_ui.clone()).child(format!("UI — {} (OFL)", t.font_ui)))
+                    .child(div().font_family(t.font_code.clone()).code(t).child(format!("Kode — {} (OFL): fn inner_radius(outer, pad) -> f32", t.font_code)))
+                    .child(div().font_family(t.font_terminal.clone()).code(t).child(format!("Terminal — {} (OFL): ❯ git status  main ✓", t.font_terminal)))
+                    .child(note("Font antarmuka, kode, dan terminal dapat diatur terpisah di Pengaturan → Tampilan.")),
             )
             .child(div().flex().flex_col().gap(t.space(2)).child(h("Galeri Ikon SVG (93 ikon)")).child(icons_grid))
             .into_any_element()
@@ -871,7 +872,7 @@ impl DesignSystemPage {
                         d.child(
                             banner(BannerTone::Info, "Pembaruan Tersedia")
                                 .description("Versi dev terbaru siap dibangun ulang.")
-                                .action(button("ds-bn-act").size(ControlSize::Sm).label("Tutup").on_click(move |_, _, cx| {
+                                .action(button("ds-bn-act").size(ControlSize::Sm).variant(ButtonVariant::Solid).radius(t.rem(rem::RADIUS_FULL)).label("Tutup").on_click(move |_, _, cx| {
                                     me2.update(cx, |s, cx| {
                                         s.banner_open = false;
                                         cx.notify();

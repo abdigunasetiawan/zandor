@@ -519,6 +519,17 @@ pub fn partition_windows_for_model<'a>(windows: &'a [QuotaWindow], active_model:
 }
 
 /// Format jam lokal pasti ("20:53:40") untuk tooltip waktu pembaruan terakhir.
+/// Jendela kuota yang sudah habis (sisa ≈ 0%) dan relevan untuk model aktif. Bila beberapa, yang reset paling
+/// akhir (itulah yang menahan pemakaian). Jendela yang waktu reset-nya sudah lewat diabaikan (data basi).
+pub fn exhausted_window<'a>(windows: &'a [QuotaWindow], active_model: Option<&str>, now_ms: i64) -> Option<&'a QuotaWindow> {
+    let (relevant, _) = partition_windows_for_model(windows, active_model);
+    relevant
+        .into_iter()
+        .filter(|w| w.remaining_percent.is_some_and(|r| r <= 0.5) || w.used_percent.is_some_and(|u| u >= 99.5))
+        .filter(|w| w.resets_at_ms.is_none_or(|r| r > now_ms))
+        .max_by_key(|w| w.resets_at_ms.unwrap_or(i64::MAX))
+}
+
 pub fn format_clock_time(ms: i64) -> String {
     chrono::DateTime::from_timestamp_millis(ms)
         .map(|utc| utc.with_timezone(&chrono::Local).format("%H:%M:%S").to_string())
@@ -654,7 +665,8 @@ fn renew_antigravity_token(http: &ureq::Agent) -> bool {
     if !take_renew_slot("antigravity") {
         return false;
     }
-    if let Some(def) = crate::core::acp::agents::by_id("antigravity") {
+    // `agy models` tanpa env akun memperbarui login sistem; untuk akun terpisah langsung lewat host (env akun).
+    if let Some(def) = crate::core::acp::agents::by_id("antigravity").filter(|_| acp_account_home("antigravity").is_none()) {
         if let Some(bin) = crate::core::acp::agents::find_cli(def) {
             if run_silent_cli(&bin, &["models"], def.strip_env, CLI_RENEW_TIMEOUT) {
                 if matches!(read_antigravity_access_token(http), TokenLookup::Fresh(..)) {
@@ -679,7 +691,15 @@ fn fetch_provider_quota(provider_id: &str, data_dir: &Path) -> FetchOutcome {
 // 1. ACP — Claude Code
 // ---------------------------------------------------------------------------
 
+/// Home CLI akun ACP yang sedang dipakai (Pengaturan > Agent CLI > Akun). None = login sistem.
+fn acp_account_home(agent: &str) -> Option<PathBuf> {
+    crate::core::acp::host().active_home(agent)
+}
+
 fn claude_credentials_path() -> Option<PathBuf> {
+    if let Some(dir) = acp_account_home("claude") {
+        return Some(dir.join(".credentials.json"));
+    }
     if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(dir).join(".credentials.json"));
     }
@@ -860,6 +880,9 @@ pub fn parse_claude_usage(v: &Value) -> Vec<QuotaWindow> {
 // ---------------------------------------------------------------------------
 
 fn codex_auth_path() -> Option<PathBuf> {
+    if let Some(dir) = acp_account_home("codex") {
+        return Some(dir.join("auth.json"));
+    }
     if let Some(dir) = std::env::var_os("CODEX_HOME").filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(dir).join("auth.json"));
     }
@@ -1096,8 +1119,9 @@ enum TokenLookup {
 
 fn read_antigravity_access_token(agent: &ureq::Agent) -> TokenLookup {
     // 1. Cek berkas acp_token.json (bisa di-refresh otomatis)
-    if let Some(home) = home_dir() {
-        let base = home.join(".gemini").join("antigravity-acp");
+    let account = acp_account_home("antigravity");
+    if let Some(gemini) = account.clone().or_else(|| home_dir().map(|h| h.join(".gemini"))) {
+        let base = gemini.join("antigravity-acp");
         let token_file = base.join("acp_token.json");
         if let Ok(raw) = std::fs::read_to_string(&token_file) {
             if let Ok(v) = serde_json::from_str::<Value>(&raw) {
@@ -1140,8 +1164,9 @@ fn read_antigravity_access_token(agent: &ureq::Agent) -> TokenLookup {
     }
 
     // 3. Windows Credential Manager (`gemini:antigravity`) yang dipakai `agy` CLI 1.5.x
+    // Akun terpisah menyimpan login sebagai berkas (bukan keyring bersama): keyring milik login sistem.
     #[cfg(windows)]
-    {
+    if account.is_none() {
         if let Some(bytes) = win_cred::read_generic("gemini:antigravity") {
             if let Some(raw) = decode_go_keyring_secret(&bytes) {
                 match extract_antigravity_cli_token(&raw) {
@@ -2045,6 +2070,11 @@ mod tests {
     fn format_waktu_reset() {
         let now = 1_700_000_000_000_i64;
         assert_eq!(format_reset(now + 30_000, now, true), "segera");
+        let w = |id: &str, rem: f64, reset: Option<i64>| QuotaWindow { id: id.into(), label: id.into(), remaining_percent: Some(rem), used_percent: None, detail: None, resets_at_ms: reset, period_ms: None, model_hint: None };
+        let ws = vec![w("5h", 0.0, Some(now + 3_600_000)), w("7d", 40.0, Some(now + 86_400_000))];
+        assert_eq!(exhausted_window(&ws, None, now).map(|x| x.id.as_str()), Some("5h"));
+        assert!(exhausted_window(&[w("5h", 0.0, Some(now - 1))], None, now).is_none());
+        assert!(exhausted_window(&[w("5h", 12.0, None)], None, now).is_none());
         assert_eq!(format_reset(now + 45 * 60_000, now, true), "45m");
         assert_eq!(format_reset(now + (2 * 60 + 15) * 60_000, now, true), "2j 15m");
         assert_eq!(format_reset(now + (2 * 60 + 15) * 60_000, now, false), "2h 15m");

@@ -459,7 +459,7 @@ fn interrupted_notice(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, ctx: &Tur
                 .leading_icon("play")
                 .label(i.t("chat.resume"))
                 .tooltip_text(i.t("chat.resume.hint"))
-                .radius(t.inner_radius(rem::RADIUS_LG, rem::SPACE[2]))
+                .radius(t.rem(rem::RADIUS_FULL))
                 .on_click(move |_, _, cx| {
                     let visible = cx.global::<I18n>().t("chat.resume.prompt");
                     let r = me.update(cx, |s, cx| s.chat.update(cx, |c, cx| c.resume(&sid, visible, cx)));

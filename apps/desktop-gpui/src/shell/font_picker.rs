@@ -1,7 +1,7 @@
 //! Pemilih jenis huruf — port FontPicker.tsx: pemicu bergaya Select → popover dengan kolom cari (langsung terfokus)
 //! dan daftar font: pilihan bawaan (preset), font yang dibundel aplikasi, dan font terinstal di komputer (dari sistem
 //! teks GPUI; dimuat sekali lalu di-cache). Tiap nama ditampilkan dengan font-nya sendiri sebagai pratinjau.
-//! Catatan jujur: GPUI membundel Inter, Fira Code, Plus Jakarta Sans, dan JetBrains Mono (versi web membundel 9 font).
+//! Catatan jujur: GPUI membundel Inter, IBM Plex Mono, JetBrainsMono Nerd Font Mono, Fira Code, Plus Jakarta Sans, dan JetBrains Mono.
 use crate::core::appearance::{first_family, validate_font_family};
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
@@ -10,7 +10,14 @@ use gpui::{anchored, div, prelude::*, px, Context, Entity, EventEmitter, Focusab
 use std::sync::OnceLock;
 
 /// Font yang dibundel aplikasi GPUI (assets/fonts, OFL).
-pub const BUNDLED_FONTS: [(&str, &str); 4] = [("Inter", "'Inter', sans-serif"), ("Fira Code", "'Fira Code', monospace"), ("Plus Jakarta Sans", "'Plus Jakarta Sans', sans-serif"), ("JetBrains Mono", "'JetBrains Mono', monospace")];
+pub const BUNDLED_FONTS: [(&str, &str); 6] = [
+    ("Inter", "'Inter', sans-serif"),
+    ("IBM Plex Mono", "'IBM Plex Mono', monospace"),
+    ("JetBrainsMono Nerd Font Mono", "'JetBrainsMono Nerd Font Mono', monospace"),
+    ("Fira Code", "'Fira Code', monospace"),
+    ("Plus Jakarta Sans", "'Plus Jakarta Sans', sans-serif"),
+    ("JetBrains Mono", "'JetBrains Mono', monospace"),
+];
 
 static SYSTEM_FONTS: OnceLock<Vec<String>> = OnceLock::new();
 
@@ -188,5 +195,24 @@ impl Render for FontPicker {
             );
         }
         el
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BUNDLED_FONTS;
+    use crate::core::appearance::{first_family, validate_font_family};
+    use crate::theme::{FONT_CODE, FONT_TERMINAL, FONT_UI};
+
+    #[test]
+    fn bundled_fonts_mencakup_default_dan_valid() {
+        for (name, css) in BUNDLED_FONTS {
+            assert_eq!(validate_font_family(css), None, "css font tidak valid: {css}");
+            assert_eq!(first_family(css), name, "nama keluarga utama harus cocok: {name}");
+        }
+        let names: Vec<&str> = BUNDLED_FONTS.iter().map(|(n, _)| *n).collect();
+        assert!(names.contains(&FONT_UI));
+        assert!(names.contains(&FONT_CODE));
+        assert!(names.contains(&FONT_TERMINAL));
     }
 }

@@ -17,6 +17,8 @@ pub struct Launch {
     pub args: Vec<String>,
     /// Variabel lingkungan yang dibuang (kredensial ambien yang tidak boleh ikut, mis. ANTHROPIC_API_KEY).
     pub env_remove: Vec<String>,
+    /// Variabel lingkungan yang disetel (mis. folder home CLI untuk akun terpisah).
+    pub env_set: Vec<(String, String)>,
 }
 
 impl Launch {
@@ -98,6 +100,9 @@ pub fn command(launch: &Launch) -> Command {
     c.args(&launch.args);
     for k in &launch.env_remove {
         c.env_remove(k);
+    }
+    for (k, v) in &launch.env_set {
+        c.env(k, v);
     }
     hide_window(&mut c);
     c
@@ -292,7 +297,7 @@ mod tests {
     fn permintaan_dan_balasan() {
         // PowerShell membaca satu baris JSON lalu membalas {id, result}.
         let script = "$l=[Console]::In.ReadLine(); $o=$l|ConvertFrom-Json; [Console]::Out.WriteLine('{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"x\":1}}'); [Console]::Out.WriteLine('{\"jsonrpc\":\"2.0\",\"id\":'+$o.id+',\"result\":{\"ok\":true}}'); [Console]::Out.Flush(); Start-Sleep -Milliseconds 200";
-        let launch = Launch { program: "powershell".into(), args: vec!["-NoProfile".into(), "-Command".into(), script.into()], env_remove: vec![] };
+        let launch = Launch { program: "powershell".into(), args: vec!["-NoProfile".into(), "-Command".into(), script.into()], env_remove: vec![], env_set: vec![] };
         let notes = Arc::new(Mutex::new(vec![]));
         let n2 = notes.clone();
         let conn = Conn::spawn(&launch, &std::env::temp_dir(), move |m| {

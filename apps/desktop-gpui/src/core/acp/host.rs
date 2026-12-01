@@ -6,6 +6,7 @@
 //! pesan engine saat sesi dimuat. Ganti model di tengah sesi: riwayat yang belum dilihat model baru dioper sebagai
 //! konteks (lihat `convert::history_text`).
 use super::agents::{self, AgentDef, AgentsConfig, Missing};
+use super::login;
 use super::convert::{self, ascending};
 use super::{mcp, zandor};
 use super::rpc::{Conn, Incoming, RpcError};
@@ -57,6 +58,14 @@ pub struct AgentStatus {
     pub models: usize,
     pub running: bool,
     pub error: Option<String>,
+    /// Akun terpisah milik agent ini.
+    pub accounts: Vec<agents::AgentAccount>,
+    /// Akun yang dipakai (None = login sistem).
+    pub active_account: Option<String>,
+    /// Status masuk per akun (None = login sistem; nilai None = tidak bisa diketahui).
+    pub signed_in: Vec<(Option<String>, Option<bool>)>,
+    /// Identitas per akun ("email · paket") bila terbaca dari berkas CLI.
+    pub identity: Vec<(Option<String>, String)>,
 }
 
 struct Sub {
@@ -104,6 +113,9 @@ struct Sess {
     reverted: Option<Reverted>,
     /// Waktu ringkasan Zandor terakhir (`compact`): sesi ACP baru hanya diberi riwayat sejak ringkasan itu.
     compact_at: f64,
+    /// Akun agent saat sesi ACP dibuat (None = login sistem). Sesi akun lain tidak dilanjutkan (resume), tetapi
+    /// dibuat baru dengan riwayat Zandor.
+    account: Option<String>,
 }
 
 /// Simpanan redo revert ACP (padanan `session.revert` OpenCode).
@@ -132,6 +144,8 @@ struct SessFile {
     oc_synced_at: f64,
     reverted: Option<Reverted>,
     compact_at: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    account: Option<String>,
 }
 
 struct Perm {
@@ -158,6 +172,8 @@ struct State {
     oneshot: HashMap<String, String>,
     loading: HashSet<String>,
     errors: HashMap<&'static str, String>,
+    /// Hasil uji/login terakhir per akun (`agent|akun`, akun `sys` = login sistem): true = agent bisa dipakai.
+    verified: HashMap<String, bool>,
     /// Kartu pertanyaan `zandor_question` yang menunggu (id → permintaan).
     questions: HashMap<String, QuestionRequest>,
     /// Perintah garis miring per agent (`available_commands_update`), di-cache di `acp/commands.json`.
@@ -271,6 +287,11 @@ pub fn mode_for(permission_mode: &str, available: &[String]) -> Option<String> {
     prefs.iter().find(|p| available.iter().any(|a| a == *p)).map(|p| p.to_string())
 }
 
+/// Kunci status per akun: `agent|<id akun>` atau `agent|sys` (login sistem).
+fn acc_key(id: &str, cfg: &AgentsConfig) -> String {
+    format!("{id}|{}", cfg.get(id).active().map(|a| a.id.as_str()).unwrap_or("sys"))
+}
+
 fn auth_hint(def: &AgentDef, e: &RpcError) -> String {
     if e.is_auth() {
         format!("{} belum login. Jalankan `{}` di terminal, lalu coba lagi. ({})", def.name, def.login, e.describe())
@@ -347,16 +368,30 @@ impl AcpHost {
     }
 
     pub fn set_enabled(&self, id: &str, on: bool) -> Result<(), String> {
+        self.edit_config(id, !on, |c| {
+            c.enabled = on;
+            Ok(())
+        })
+    }
+
+    /// Ubah konfigurasi satu agent lalu simpan. `restart` = hentikan proses agent yang berjalan (mis. ganti akun),
+    /// sesi berikutnya menjalankannya lagi dengan konfigurasi baru.
+    fn edit_config(&self, id: &str, restart: bool, f: impl FnOnce(&mut agents::AgentConfig) -> Result<(), String>) -> Result<(), String> {
         let def = agents::by_id(id).ok_or("agent tidak dikenal")?;
         let conn = {
             let mut st = lock(&self.0.st);
-            st.config.agents.entry(id.to_string()).or_default().enabled = on;
-            st.config.save(&self.0.root.join("agents.json"))?;
-            if on {
-                vec![]
-            } else {
+            let mut cfg = st.config.get(id);
+            f(&mut cfg)?;
+            let mut next = st.config.clone();
+            next.agents.insert(id.to_string(), cfg);
+            next.save(&self.0.root.join("agents.json"))?;
+            st.config = next;
+            if restart {
+                st.errors.remove(def.id);
                 let keys: Vec<String> = st.agents.iter().filter(|(_, a)| a.agent == def.id).map(|(k, _)| k.clone()).collect();
                 keys.iter().filter_map(|k| st.agents.remove(k)).collect()
+            } else {
+                vec![]
             }
         };
         for rt in conn {
@@ -365,22 +400,151 @@ impl AcpHost {
         Ok(())
     }
 
+    // ---------------- akun & login ----------------
+
+    /// Tambah akun terpisah (folder home sendiri). Hasil = id akun.
+    pub fn add_account(&self, id: &str, label: &str) -> Result<String, String> {
+        let def = agents::by_id(id).ok_or("agent tidak dikenal")?;
+        let label = label.trim();
+        if label.is_empty() || label.chars().count() > 60 {
+            return Err("nama akun wajib diisi (maks. 60 karakter)".into());
+        }
+        let acc = format!("a{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0));
+        let dir = agents::account_dir(&self.0.root, def, &acc).ok_or("id akun tidak sah")?;
+        agents::prepare_account(def, &dir)?;
+        self.edit_config(id, false, |c| {
+            c.accounts.push(agents::AgentAccount { id: acc.clone(), label: label.to_string() });
+            Ok(())
+        })?;
+        Ok(acc)
+    }
+
+    pub fn rename_account(&self, id: &str, acc: &str, label: &str) -> Result<(), String> {
+        let label = label.trim();
+        if label.is_empty() || label.chars().count() > 60 {
+            return Err("nama akun wajib diisi (maks. 60 karakter)".into());
+        }
+        self.edit_config(id, false, |c| {
+            let a = c.accounts.iter_mut().find(|a| a.id == acc).ok_or("akun tidak ditemukan")?;
+            a.label = label.to_string();
+            Ok(())
+        })
+    }
+
+    /// Pakai akun `acc` (None = login sistem). Proses agent dimulai ulang dengan home akun itu.
+    pub fn set_active_account(&self, id: &str, acc: Option<&str>) -> Result<(), String> {
+        self.edit_config(id, true, |c| {
+            if let Some(a) = acc {
+                if !c.accounts.iter().any(|x| x.id == a) {
+                    return Err("akun tidak ditemukan".into());
+                }
+            }
+            c.active_account = acc.map(String::from);
+            Ok(())
+        })
+    }
+
+    /// Hapus akun beserta foldernya (termasuk kredensial akun itu). Akun aktif → kembali ke login sistem.
+    pub fn remove_account(&self, id: &str, acc: &str) -> Result<(), String> {
+        let def = agents::by_id(id).ok_or("agent tidak dikenal")?;
+        let dir = agents::account_dir(&self.0.root, def, acc).ok_or("id akun tidak sah")?;
+        if login::view(id).is_some_and(|v| v.account.as_deref() == Some(acc) && v.done.is_none()) {
+            login::cancel(id);
+        }
+        let was_active = self.config(id).active_account.as_deref() == Some(acc);
+        self.edit_config(id, was_active, |c| {
+            c.accounts.retain(|a| a.id != acc);
+            if was_active {
+                c.active_account = None;
+            }
+            Ok(())
+        })?;
+        agents::remove_account_dir(def, &dir)
+    }
+
+    /// Mulai login CLI untuk akun `acc` (None = login sistem).
+    pub fn start_login(&self, id: &str, acc: Option<&str>) -> Result<(), String> {
+        let def = agents::by_id(id).ok_or("agent tidak dikenal")?;
+        if let Some(a) = acc {
+            if !self.config(id).accounts.iter().any(|x| x.id == a) {
+                return Err("akun tidak ditemukan".into());
+            }
+        }
+        let launch = agents::login_launch(def, acc, &self.0.root)?;
+        login::start(def.id, acc.map(String::from), &launch, &self.scratch_dir())
+    }
+
+    /// Login selesai dengan sukses: proses agent akun itu dimulai ulang agar memakai kredensial baru.
+    pub fn login_finished(&self, id: &str, acc: Option<&str>) {
+        lock(&self.0.st).verified.insert(format!("{id}|{}", acc.unwrap_or("sys")), true);
+        // Hanya akun yang sedang dipakai yang perlu dimulai ulang.
+        let restart = self.config(id).active_account.as_deref() == acc;
+        let _ = self.edit_config(id, restart, |_| Ok(()));
+    }
+
+    /// Status masuk per akun: (None = login sistem | Some(id), sudah masuk?).
+    pub fn account_sign_in(&self, id: &str) -> Vec<(Option<String>, Option<bool>)> {
+        let Some(def) = agents::by_id(id) else { return vec![] };
+        let cfg = self.config(id);
+        let verified = lock(&self.0.st).verified.clone();
+        let known = |acc: &str| verified.get(&format!("{id}|{acc}")).copied();
+        let mut v = vec![(None, agents::signed_in(def, None).or_else(|| known("sys")))];
+        for a in &cfg.accounts {
+            let dir = agents::account_dir(&self.0.root, def, &a.id);
+            v.push((Some(a.id.clone()), dir.and_then(|d| agents::signed_in(def, Some(&d))).or_else(|| known(&a.id))));
+        }
+        v
+    }
+
+    /// Identitas (email · paket) per akun yang terbaca.
+    pub fn account_identity(&self, id: &str) -> Vec<(Option<String>, String)> {
+        let Some(def) = agents::by_id(id) else { return vec![] };
+        let mut v: Vec<(Option<String>, String)> = agents::account_identity(def, None).map(|e| (None, e)).into_iter().collect();
+        for a in &self.config(id).accounts {
+            if let Some(e) = agents::account_dir(&self.0.root, def, &a.id).and_then(|d| agents::account_identity(def, Some(&d))) {
+                v.push((Some(a.id.clone()), e));
+            }
+        }
+        v
+    }
+
+    /// Folder home akun aktif (None = login sistem / home bawaan CLI). Dipakai pembaca kuota.
+    pub fn active_home(&self, id: &str) -> Option<PathBuf> {
+        let def = agents::by_id(id)?;
+        let cfg = self.config(id);
+        agents::account_dir(&self.0.root, def, &cfg.active()?.id).map(|d| agents::cli_home(def, &d))
+    }
+
+    /// Nama akun aktif untuk tampilan (None = login sistem).
+    pub fn active_label(&self, id: &str) -> Option<String> {
+        self.config(id).active().map(|a| a.label.clone())
+    }
+
     pub fn status(&self, id: &str) -> Option<AgentStatus> {
         let def = agents::by_id(id)?;
-        let st = lock(&self.0.st);
-        let cfg = st.config.get(id);
-        Some(AgentStatus {
-            id: def.id,
-            name: def.name,
-            login: def.login,
-            needs_adapter: def.adapter.is_some(),
-            enabled: cfg.enabled,
-            launch: agents::resolve(def, &cfg, &self.tools_dir()).map(|l| l.display()),
-            cli: agents::find_cli(def),
-            models: st.models.get(id).map(Vec::len).unwrap_or(0),
-            running: st.agents.values().any(|a| a.agent == def.id && a.conn.alive()),
-            error: st.errors.get(def.id).cloned(),
-        })
+        let mut s = {
+            let st = lock(&self.0.st);
+            let cfg = st.config.get(id);
+            AgentStatus {
+                id: def.id,
+                name: def.name,
+                login: def.login,
+                needs_adapter: def.adapter.is_some(),
+                enabled: cfg.enabled,
+                launch: agents::resolve(def, &cfg, &self.tools_dir()).map(|l| l.display()),
+                cli: agents::find_cli(def),
+                models: st.models.get(id).map(Vec::len).unwrap_or(0),
+                running: st.agents.values().any(|a| a.agent == def.id && a.conn.alive()),
+                error: st.errors.get(def.id).cloned(),
+                accounts: cfg.accounts.clone(),
+                active_account: cfg.active().map(|a| a.id.clone()),
+                signed_in: vec![],
+                identity: vec![],
+            }
+        };
+        s.signed_in = self.account_sign_in(id);
+        s.identity = self.account_identity(id);
+        Some(s)
     }
 
     pub fn set_permission_mode(&self, mode: &str) {
@@ -476,8 +640,18 @@ impl AcpHost {
         })();
         let mut st = lock(&self.0.st);
         match &r {
-            Ok(_) => st.errors.remove(def.id),
-            Err(e) => st.errors.insert(def.id, e.clone()),
+            Ok(_) => {
+                let k = acc_key(def.id, &st.config);
+                st.verified.insert(k, true);
+                st.errors.remove(def.id)
+            }
+            Err(e) => {
+                if e.contains(def.login) {
+                    let k = acc_key(def.id, &st.config);
+                    st.verified.insert(k, false);
+                }
+                st.errors.insert(def.id, e.clone())
+            }
         };
         r
     }
@@ -499,7 +673,9 @@ impl AcpHost {
             }
             st.config.get(def.id)
         };
-        let launch = agents::resolve(def, &cfg, &self.tools_dir()).map_err(|m| missing_text(def, &m))?;
+        let mut launch = agents::resolve(def, &cfg, &self.tools_dir()).map_err(|m| missing_text(def, &m))?;
+        // Akun terpisah: CLI memakai folder home akun aktif (kredensial sendiri).
+        launch.env_set = agents::active_env(def, &cfg, &self.0.root)?;
         let epoch = self.0.epoch.fetch_add(1, Ordering::Relaxed);
         let weak: Weak<Inner> = Arc::downgrade(&self.0);
         let conn = Conn::spawn(&launch, cwd, move |m| {
@@ -574,7 +750,7 @@ impl AcpHost {
         if !st.sessions.contains_key(zsid) {
             let file: Option<SessFile> = std::fs::read_to_string(self.sess_path(zsid)).ok().and_then(|t| serde_json::from_str(&t).ok());
             let s = match file {
-                Some(f) => Sess { dir: f.dir, agent: f.agent, acp_sid: f.acp_session_id, messages: f.messages, todos: f.todos, synced_at: f.synced_at, oc_synced_at: f.oc_synced_at, reverted: f.reverted, compact_at: f.compact_at, exists: true, ..Default::default() },
+                Some(f) => Sess { dir: f.dir, agent: f.agent, acp_sid: f.acp_session_id, messages: f.messages, todos: f.todos, synced_at: f.synced_at, oc_synced_at: f.oc_synced_at, reverted: f.reverted, compact_at: f.compact_at, account: f.account, exists: true, ..Default::default() },
                 None => Sess { dir: dir.unwrap_or_default().to_string(), ..Default::default() },
             };
             if let Some(a) = &s.acp_sid {
@@ -590,7 +766,7 @@ impl AcpHost {
     }
 
     fn save(&self, zsid: &str, s: &mut Sess) {
-        let f = SessFile { version: 1, dir: s.dir.clone(), agent: s.agent.clone(), acp_session_id: s.acp_sid.clone(), messages: s.messages.clone(), todos: s.todos.clone(), synced_at: s.synced_at, oc_synced_at: s.oc_synced_at, reverted: s.reverted.clone(), compact_at: s.compact_at };
+        let f = SessFile { version: 1, dir: s.dir.clone(), agent: s.agent.clone(), acp_session_id: s.acp_sid.clone(), messages: s.messages.clone(), todos: s.todos.clone(), synced_at: s.synced_at, oc_synced_at: s.oc_synced_at, reverted: s.reverted.clone(), compact_at: s.compact_at, account: s.account.clone() };
         let p = self.sess_path(zsid);
         if let Some(d) = p.parent() {
             let _ = std::fs::create_dir_all(d);
@@ -1037,10 +1213,12 @@ impl AcpHost {
 
     /// Pastikan sesi ACP terbuka untuk sesi Zandor ini. Hasil: (id sesi ACP, baru dibuat).
     fn ensure_session(&self, def: &'static AgentDef, conn: &Arc<Conn>, caps: &Value, epoch: u64, zsid: &str, dir: &str) -> Result<(String, bool), String> {
+        let account = self.config(def.id).active().map(|a| a.id.clone());
         let (prev, live) = {
             let mut st = lock(&self.0.st);
             let s = self.load_sess(&mut st, zsid, Some(dir));
-            let same = s.agent.as_deref() == Some(def.id);
+            // Sesi ACP milik akun lain tidak ada di akun ini: langsung buat baru (riwayat dikirim ulang dari Zandor).
+            let same = s.agent.as_deref() == Some(def.id) && s.account == account;
             (if same { s.acp_sid.clone() } else { None }, same && s.live_gen == Some(epoch))
         };
         if let (Some(sid), true) = (&prev, live) {
@@ -1081,6 +1259,7 @@ impl AcpHost {
         st.by_acp.insert(sid.clone(), zsid.to_string());
         let s = st.sessions.get_mut(zsid).expect("sesi ada");
         s.agent = Some(def.id.to_string());
+        s.account = account;
         s.live_gen = Some(epoch);
         s.synced_at = 0.;
         s.ctx_hash = None;
@@ -1920,7 +2099,7 @@ mod tests {
         {
             let mut st = lock(&h.0.st);
             let args = std::env::var("ZANDOR_ACP_LIVE_ARGS").map(|a| a.split('|').map(String::from).collect()).unwrap_or_default();
-            st.config.agents.insert(agent.clone(), agents::AgentConfig { enabled: true, command: std::env::var("ZANDOR_ACP_LIVE_CMD").ok(), args });
+            st.config.agents.insert(agent.clone(), agents::AgentConfig { enabled: true, command: std::env::var("ZANDOR_ACP_LIVE_CMD").ok(), args, ..Default::default() });
             st.permission_mode = "auto-all".into();
         }
         let n = h.refresh_models(&agent).expect("model");

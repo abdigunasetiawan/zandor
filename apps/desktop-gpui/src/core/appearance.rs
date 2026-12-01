@@ -530,7 +530,6 @@ impl AppearanceStore {
         }
         if let Some(f) = self.fonts.get("code") {
             t.font_code = first_family(f).into();
-            t.font_terminal = t.font_code.clone();
         }
         if let Some(f) = self.fonts.get("terminal") {
             t.font_terminal = first_family(f).into();

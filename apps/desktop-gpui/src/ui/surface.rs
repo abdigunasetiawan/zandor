@@ -804,28 +804,34 @@ impl RenderOnce for Banner {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = cx.global::<Theme>();
         let c = &t.colors;
-        let default_icon = match self.tone {
-            BannerTone::Neutral | BannerTone::Info => "info",
-            BannerTone::Success => "badge_check",
-            BannerTone::Warning => "triangle_alert",
-            BannerTone::Danger => "octagon_x",
+        let (default_icon, icon_color) = match self.tone {
+            BannerTone::Neutral | BannerTone::Info => ("info", c.fg),
+            BannerTone::Success => ("badge_check", c.success),
+            BannerTone::Warning => ("triangle_alert", c.warning),
+            BannerTone::Danger => ("octagon_x", c.danger),
         };
         let ic = self.icon_name.unwrap_or(default_icon);
-        let (a1, a2) = if t.dark { (0.22, 0.16) } else { (0.045, 0.035) };
-        let shadow = vec![
-            gpui::BoxShadow { color: gpui::black().opacity(a1), offset: gpui::point(gpui::px(0.), gpui::px(1.)), blur_radius: gpui::px(3.), spread_radius: gpui::px(0.), inset: false },
-            gpui::BoxShadow { color: gpui::black().opacity(a2), offset: gpui::point(gpui::px(0.), gpui::px(4.)), blur_radius: gpui::px(12.), spread_radius: gpui::px(0.), inset: false },
-        ];
         div()
             .flex()
-            .items_start()
+            .items_center()
             .gap(t.space(3))
             .px(t.space(4))
             .py(t.space(3))
             .rounded(t.rem(self.radius_rem))
-            .bg(c.accent)
-            .shadow(shadow)
-            .child(div().flex_none().pt(t.rem(0.125)).child(icon(ic).size(IconSize::Md).color(c.on_accent)))
+            .bg(c.surface)
+            .border_1()
+            .border_color(c.border_soft)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(t.space(6))
+                    .rounded_full()
+                    .bg(c.hover)
+                    .child(icon(ic).size(IconSize::Md).color(icon_color)),
+            )
             .child(
                 div()
                     .flex()
@@ -833,8 +839,8 @@ impl RenderOnce for Banner {
                     .flex_col()
                     .min_w_0()
                     .gap(t.rem(0.125))
-                    .child(div().typo(t, LABEL).text_color(c.on_accent).child(self.title))
-                    .when_some(self.description, |d, desc| d.child(div().small(t).text_color(c.on_accent.opacity(0.85)).child(desc))),
+                    .child(div().typo(t, LABEL).text_color(c.fg).child(self.title))
+                    .when_some(self.description, |d, desc| d.child(div().small(t).text_color(c.fg_muted).child(desc))),
             )
             .when_some(self.action, |d, a| d.child(div().flex_none().child(a)))
     }

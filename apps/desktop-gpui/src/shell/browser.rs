@@ -72,6 +72,63 @@ pub fn tab_label(url: &str) -> String {
     host.strip_prefix("www.").unwrap_or(host).to_string()
 }
 
+/// `scheme://host:port` dari URL (tanpa path).
+fn origin_of(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else { return String::new() };
+    format!("{scheme}://{}", rest.split(['/', '?', '#']).next().unwrap_or(""))
+}
+
+/// Kurva progres perkiraan: mulai 10%, mendekati 90% (tidak pernah penuh sebelum halaman benar-benar selesai).
+fn progress_frac(secs: f32) -> f32 {
+    0.1 + 0.8 * (1. - (-secs / 1.5).exp())
+}
+
+/// Format gambar dari tanda tangan byte (favicon bisa ICO/PNG/SVG/…).
+fn sniff_image(b: &[u8]) -> Option<gpui::ImageFormat> {
+    use gpui::ImageFormat as F;
+    Some(match b {
+        [0x89, b'P', b'N', b'G', ..] => F::Png,
+        [0xFF, 0xD8, ..] => F::Jpeg,
+        [b'G', b'I', b'F', b'8', ..] => F::Gif,
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => F::Webp,
+        [0, 0, 1, 0, ..] => F::Ico,
+        [b'B', b'M', ..] => F::Bmp,
+        _ if String::from_utf8_lossy(&b[..b.len().min(512)]).contains("<svg") => F::Svg,
+        _ => return None,
+    })
+}
+
+/// Unduh favicon (maks 512 KB); bila gagal, coba `/favicon.ico` host. Berjalan di thread latar.
+fn fetch_favicon(href: &str) -> Option<gpui::Image> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(8)))
+        .tls_config(ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).root_certs(ureq::tls::RootCerts::PlatformVerifier).build())
+        .build()
+        .into();
+    let get = |u: &str| -> Option<gpui::Image> {
+        let mut r = agent.get(u).call().ok()?;
+        let bytes = r.body_mut().with_config().limit(512 * 1024).read_to_vec().ok()?;
+        Some(gpui::Image::from_bytes(sniff_image(&bytes)?, bytes))
+    };
+    get(href).or_else(|| {
+        let fb = format!("{}/favicon.ico", origin_of(href));
+        (fb != href).then(|| get(&fb)).flatten()
+    })
+}
+
+#[cfg(test)]
+mod favicon_tests {
+    use super::*;
+    #[test]
+    fn origin_and_sniff() {
+        assert_eq!(origin_of("https://kaputama.ac.id/a/b?x"), "https://kaputama.ac.id");
+        assert!(matches!(sniff_image(&[0, 0, 1, 0, 1]), Some(gpui::ImageFormat::Ico)));
+        assert!(matches!(sniff_image(b"<?xml?><svg/>"), Some(gpui::ImageFormat::Svg)));
+        assert!(sniff_image(b"<html>").is_none());
+        assert!(progress_frac(0.) >= 0.1 && progress_frac(100.) < 0.91);
+    }
+}
+
 /// Lama (ms) webview tetap disembunyikan setelah overlay terakhir terdeteksi.
 const OVERLAY_HOLD_MS: u64 = 250;
 static LAST_OVERLAY_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -144,6 +201,13 @@ pub struct BrowserPanel {
     views: Views,
     low: LowSet,
     loading: HashMap<String, bool>,
+    /// Mulai/selesai muat per tab (bilah progres perkiraan; wry tidak memberi persentase).
+    load_at: HashMap<String, (std::time::Instant, Option<std::time::Instant>)>,
+    /// Favicon per tab: (host, gambar). Diambil dari `<link rel=icon>` halaman atau `/favicon.ico`.
+    favicons: HashMap<String, (String, Option<Arc<gpui::Image>>)>,
+    fav_tx: futures::channel::mpsc::UnboundedSender<(String, String, String)>,
+    /// Lebar panel terakhir (px) untuk memutuskan tab ringkas (favicon saja).
+    panel_w: Rc<std::cell::Cell<f32>>,
     error: Option<String>,
     /// Webview tertanam gagal dibuat: alamat dibuka di browser sistem (br.systemFallback).
     system_fallback: bool,
@@ -218,6 +282,7 @@ impl BrowserPanel {
                 if this
                     .update(cx, |s, cx| {
                         s.loading.insert(id.clone(), !done);
+                        s.mark_load(&id, done, &url);
                         if let Some(t) = s.tabs.iter_mut().find(|t| t.id == id) {
                             t.url = url.clone();
                         }
@@ -229,6 +294,26 @@ impl BrowserPanel {
                         s.zoomed.borrow_mut().remove(&id); // WebView2 bisa mengembalikan zoom saat navigasi: pasang ulang
                         s.rgn.borrow_mut().remove(&id);
                         cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+        let (fav_tx, mut fav_rx) = futures::channel::mpsc::unbounded::<(String, String, String)>();
+        cx.spawn(async move |this, cx| {
+            use futures::StreamExt;
+            while let Some((id, host, href)) = fav_rx.next().await {
+                let img = cx.background_executor().spawn(async move { fetch_favicon(&href).map(Arc::new) }).await;
+                if this
+                    .update(cx, |s, cx| {
+                        // Abaikan hasil bila tab sudah berpindah host selama unduhan.
+                        if let Some(e) = s.favicons.get_mut(&id).filter(|e| e.0 == host) {
+                            e.1 = img;
+                            cx.notify();
+                        }
                     })
                     .is_err()
                 {
@@ -296,7 +381,7 @@ impl BrowserPanel {
             })
             .detach();
         }
-        Self { tabs: vec![Tab { id: "b1".into(), url: HOME_URL.into(), agent: false }], active: "b1".into(), address, views, low: Default::default(), loading: HashMap::new(), error: None, system_fallback: false, shown: false, snap: Default::default(), trash: Default::default(), snap_raw: Default::default(), snap_busy: Default::default(), visible_now: Default::default(), hidden_at: None, dev: dev::RESPONSIVE.into(), vw: 0, vh: 0, zoom: "fit".into(), dev_w, dev_h, show_device_bar: false, ua_applied: Default::default(), zoomed: Default::default(), rgn: Default::default(), geo: Default::default(), last_agent: None, create_tx, creating, parent }
+        Self { tabs: vec![Tab { id: "b1".into(), url: HOME_URL.into(), agent: false }], active: "b1".into(), address, views, low: Default::default(), loading: HashMap::new(), load_at: HashMap::new(), favicons: HashMap::new(), fav_tx, panel_w: Default::default(), error: None, system_fallback: false, shown: false, snap: Default::default(), trash: Default::default(), snap_raw: Default::default(), snap_busy: Default::default(), visible_now: Default::default(), hidden_at: None, dev: dev::RESPONSIVE.into(), vw: 0, vh: 0, zoom: "fit".into(), dev_w, dev_h, show_device_bar: false, ua_applied: Default::default(), zoomed: Default::default(), rgn: Default::default(), geo: Default::default(), last_agent: None, create_tx, creating, parent }
     }
 
     /// Ukuran viewport simulasi (None = responsif).
@@ -510,6 +595,8 @@ impl BrowserPanel {
     fn close(&mut self, id: String, cx: &mut Context<Self>) {
         let Some(i) = self.tabs.iter().position(|t| t.id == id) else { return };
         self.tabs.remove(i);
+        self.favicons.remove(&id);
+        self.load_at.remove(&id);
         // Membuang WebView2 memompa pesan Windows; di dalam handler klik itu menjalankan tugas async lain saat `App`
         // masih dipinjam (panik/crash). Jadi webview dibuang belakangan, di luar proses gambar/event.
         let dead = self.views.borrow_mut().remove(&id);
@@ -680,6 +767,45 @@ impl BrowserPanel {
         Ok(id)
     }
 
+    /// Catat mulai/selesai muat; saat selesai di host baru, minta URL favicon dari halaman lalu unduh di latar.
+    fn mark_load(&mut self, id: &str, done: bool, url: &str) {
+        let now = std::time::Instant::now();
+        let e = self.load_at.entry(id.to_string()).or_insert((now, None));
+        if done {
+            e.1 = Some(now);
+        } else if e.1.is_some() {
+            *e = (now, None);
+        }
+        let host = tab_label(url);
+        if !done || host.is_empty() || !url.starts_with("http") || self.favicons.get(id).is_some_and(|f| f.0 == host) {
+            return;
+        }
+        self.favicons.insert(id.to_string(), (host.clone(), None));
+        let fallback = format!("{}/favicon.ico", origin_of(url));
+        let js = r#"(()=>{const l=[...document.querySelectorAll('link[rel~="icon"],link[rel="apple-touch-icon"]')].map(x=>x.href).filter(h=>/^https?:/.test(h));return l.find(h=>!/\.svg(\?|$)/.test(h))||l[0]||''})()"#;
+        let tx = self.fav_tx.clone();
+        let r = self.eval_cb(id, js, {
+            let (tx, id, host, fallback) = (tx.clone(), id.to_string(), host.clone(), fallback.clone());
+            move |res| {
+                let href = serde_json::from_str::<String>(&res).ok().filter(|h| h.starts_with("http")).unwrap_or_else(|| fallback.clone());
+                let _ = tx.unbounded_send((id.clone(), host.clone(), href));
+            }
+        });
+        if r.is_err() {
+            let _ = tx.unbounded_send((id.to_string(), host, fallback));
+        }
+    }
+
+    /// Fraksi bilah progres tab aktif (perkiraan: mendekati 90% selama muat, 100% sesaat setelah selesai); None = sembunyi.
+    fn progress(&self) -> Option<f32> {
+        let (start, end) = self.load_at.get(&self.active)?;
+        match end {
+            None => Some(progress_frac(start.elapsed().as_secs_f32())),
+            Some(e) if e.elapsed().as_millis() < 300 => Some(1.),
+            Some(_) => None,
+        }
+    }
+
     /// Jalankan JS di tab dan kirim hasilnya (JSON) ke `cb` (dipanggil di thread UI).
     pub fn eval_cb(&self, id: &str, js: &str, cb: impl Fn(String) + Send + 'static) -> Result<(), String> {
         let views = self.views.borrow();
@@ -809,11 +935,14 @@ fn create_view(window: &impl raw_window_handle::HasWindowHandle, id: &str, url: 
 }
 
 impl Render for BrowserPanel {
-    fn render(&mut self, _w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.global::<Theme>().clone();
         let i = cx.global::<I18n>().clone();
         self.shown = true;
         self.hidden_at = None;
+        // Tab ringkas (favicon saja) bila semua tab berjudul tidak muat di lebar panel.
+        let (pw, rs) = (self.panel_w.get(), f32::from(w.rem_size()));
+        let compact = pw > 0. && (self.tabs.len() as f32 * 8. + 3.) * rs > pw;
         let mut tabs = div().flex().items_center().gap(t.space(1)).px(t.space(2)).py(t.space(1)).overflow_hidden().border_b_1().border_color(t.colors.border_soft);
         for tab in &self.tabs {
             let title = Some(tab_label(&tab.url)).filter(|s| !s.is_empty()).unwrap_or_else(|| i.t("br.newTab"));
@@ -821,26 +950,35 @@ impl Render for BrowserPanel {
             let label = if tab.agent { format!("{} · {title}", i.t("br.agentTab")) } else { title.clone() };
             let active = tab.id == self.active;
             let (id1, id2) = (tab.id.clone(), tab.id.clone());
+            let fav = match self.favicons.get(&tab.id).and_then(|f| f.1.clone()) {
+                Some(img) => gpui::img(gpui::ImageSource::Image(img)).size(t.rem(1.)).flex_none().into_any_element(),
+                None => div().flex_none().child(icon("globe").size(IconSize::Sm)).into_any_element(),
+            };
+            let show_close = !compact || active;
             tabs = tabs.child(
                 div()
                     .id(SharedString::from(format!("brt-{}", tab.id)))
                     .flex()
                     .items_center()
                     .gap(t.space(1))
-                    .max_w(t.rem(10.))
+                    .when(!compact, |d| d.max_w(t.rem(10.)))
+                    .when(compact, |d| d.flex_none())
                     .pl(t.space(2))
+                    .when(!show_close, |d| d.pr(t.space(2)).py(t.space(1)))
+                    .when(compact, |d| d.tooltip(crate::ui::tooltip::text_tooltip(label.clone().into())))
                     .rounded(t.rem(rem::RADIUS_MD))
                     .cursor_pointer()
                     .small(&t)
                     .when(active, |d| d.bg(t.colors.active).text_color(t.colors.fg))
                     .when(!active, |d| d.text_color(t.colors.fg_muted).hover(|s| s.bg(t.colors.hover)))
                     .on_click(cx.listener(move |s, _, _, cx| s.select(id1.clone(), cx)))
-                    .when(tab.agent, |d| d.child(crate::ui::badge(i.t("br.agentTab")).tone(crate::ui::BadgeTone::Outline)))
-                    .child(div().min_w_0().truncate().child(title.clone()))
-                    .child(icon_button(SharedString::from(format!("brx-{}", tab.id)), "close", i.tp("br.closeTab", &[("title", &label)])).size(ControlSize::Sm).on_click(cx.listener(move |s, _, _, cx| {
+                    .when(tab.agent && !compact, |d| d.child(crate::ui::badge(i.t("br.agentTab")).tone(crate::ui::BadgeTone::Outline)))
+                    .child(fav)
+                    .when(!compact, |d| d.child(div().min_w_0().pl(t.space(1)).truncate().child(title.clone())))
+                    .when(show_close, |d| d.child(icon_button(SharedString::from(format!("brx-{}", tab.id)), "close", i.tp("br.closeTab", &[("title", &label)])).size(ControlSize::Sm).on_click(cx.listener(move |s, _, _, cx| {
                         cx.stop_propagation();
                         s.close(id2.clone(), cx);
-                    }))),
+                    })))),
             );
         }
         tabs = tabs.child(
@@ -963,8 +1101,15 @@ impl Render for BrowserPanel {
                 (Some(_), None) => div(),
                 (None, _) => div().absolute().inset_0().child(gpui::img(img.clone()).size_full()),
             });
-        let loading = self.loading.get(&self.active).copied().unwrap_or(false);
-        let progress = div().h(gpui::px(2.)).w_full().when(loading, |d| d.bg(t.colors.accent));
+        let frac = self.progress();
+        if frac.is_some() {
+            w.request_animation_frame();
+        }
+        let progress = div()
+            .h(gpui::px(2.))
+            .w_full()
+            .relative()
+            .children(frac.map(|f| div().absolute().left_0().top_0().h_full().w(gpui::relative(f)).rounded_r_full().bg(t.colors.accent)));
 
         // Host webview: canvas mengukur area tiap frame lalu menempatkan/membuat webview tab aktif.
         let (views, active, url) = (self.views.clone(), self.active.clone(), cur_url.clone());
@@ -972,6 +1117,7 @@ impl Render for BrowserPanel {
         let frame = dev::frame(&self.dev);
         let (geo_set, geo_get, fr_color) = (self.geo.clone(), self.geo.clone(), t.colors.active);
     let active_agent = self.tabs.iter().find(|t| t.id == self.active).is_some_and(|t| t.agent);
+        let pw2 = self.panel_w.clone();
         let (trash2, vis2, low2) = (self.trash.clone(), self.visible_now.clone(), self.low.clone());
         let rgn2: Rc<RefCell<HashMap<String, (i32, i32, i32, u32)>>> = self.rgn.clone();
         let (zoomed2, zmode) = (self.zoomed.clone(), self.zoom.clone());
@@ -981,6 +1127,7 @@ impl Render for BrowserPanel {
                 // Penanda overlay hanya menyala di frame saat menu/dialog ikut digambar. Saat hover item menu, sebagian frame
                 // tidak menggambarnya → webview sempat tampil menutupi menu (kedip). Jadi overlay dianggap tetap aktif
                 // OVERLAY_HOLD_MS sejak terakhir terdeteksi.
+                pw2.set(f32::from(bounds.size.width));
                 let now_ms = START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64;
                 if crate::ui::take_overlay() {
                     LAST_OVERLAY_MS.store(now_ms + 1, std::sync::atomic::Ordering::Relaxed);

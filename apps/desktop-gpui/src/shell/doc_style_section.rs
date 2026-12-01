@@ -31,9 +31,11 @@ fn group_keys(g: &str) -> &'static [&'static str] {
     }
 }
 
-const CODE_FONTS: [(&str, &str); 4] = [
+const CODE_FONTS: [(&str, &str); 6] = [
     ("", "docStyle.font.codeDefault"),
-    ("'JetBrains Mono Variable', Consolas, monospace", "docStyle.font.jetbrains"),
+    ("'IBM Plex Mono', Consolas, monospace", "docStyle.font.ibmPlexMono"),
+    ("'JetBrainsMono Nerd Font Mono', Consolas, monospace", "docStyle.font.jetbrainsNerd"),
+    ("'JetBrains Mono', Consolas, monospace", "docStyle.font.jetbrains"),
     ("Consolas, 'Courier New', monospace", "docStyle.font.consolas"),
     ("'Cascadia Code', Consolas, monospace", "docStyle.font.cascadia"),
 ];
@@ -41,7 +43,7 @@ const PROSE_FONTS: [(&str, &str); 4] = [
     ("", "chatStyle.font.default"),
     ("system-ui, 'Segoe UI', sans-serif", "chatStyle.font.system"),
     ("Georgia, 'Times New Roman', serif", "chatStyle.font.serif"),
-    ("'JetBrains Mono Variable', Consolas, monospace", "chatStyle.font.mono"),
+    ("'IBM Plex Mono', Consolas, monospace", "chatStyle.font.mono"),
 ];
 const BOOLS: [(&str, &str, bool); 4] = [("lineNumbers", "docStyle.lineNumbers", true), ("minimap", "docStyle.minimap", false), ("ligatures", "docStyle.ligatures", false), ("whitespace", "docStyle.whitespace", false)];
 

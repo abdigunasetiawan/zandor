@@ -734,6 +734,8 @@ struct ChatItems {
     loaded: bool,
     retry: Option<(f64, String)>,
     error: Option<String>,
+    /// Galat = kuota agent ACP habis: (agent, nama akun aktif, akun lain yang bisa dipakai: (id, nama)).
+    limit_switch: Option<LimitSwitch>,
 }
 
 impl ChatPanel {
@@ -773,6 +775,9 @@ impl ChatPanel {
             }
             if let Some(e) = &c.error {
                 inner = inner.child(div().text_color(t.colors.danger).child(e.clone()));
+                if let Some(ls) = &c.limit_switch {
+                    inner = inner.child(limit_card(&t, i, ls, cx));
+                }
             }
             return wrap(inner.into_any_element());
         }
@@ -1497,6 +1502,21 @@ impl Render for ChatPanel {
             loaded: st.loaded,
             retry: if let SessionRunStatus::Retry { attempt, message } = &st.status { Some((*attempt, message.clone())) } else { None },
             error: st.error.clone(),
+            limit_switch: st.error.as_deref().and_then(|e| {
+                let model = self.chat.read(cx).model.clone()?;
+                crate::core::acp::agents::by_provider(&model.provider_id)?;
+                // Kuota akun aktif tercatat habis → kartu tampil walau teks galat CLI tidak dikenali.
+                let now = crate::core::quota::now_ms();
+                let reset = crate::core::quota::QuotaStore::try_global(cx)
+                    .and_then(|q| q.read(cx).get(&model.provider_id).and_then(|e| e.snapshot.clone()))
+                    .and_then(|snap| crate::core::quota::exhausted_window(&snap.windows, Some(&model.model_id), now).map(|w| w.resets_at_ms));
+                if reset.is_none() && !crate::core::acp::agents::is_limit_error(e) {
+                    return None;
+                }
+                let id_loc = i.locale == crate::i18n::Locale::Id;
+                let reset = reset.flatten().map(|ms| crate::core::quota::format_reset(ms, now, id_loc));
+                limit_switch_for(&model.provider_id, i, reset)
+            }),
         });
         let me_list = cx.entity();
         let body = div()
@@ -1553,3 +1573,83 @@ impl ChatPanel {
 /// Permintaan fokus ke satu pesan (id) — diisi panel Trajectory "Ke pesan", dibaca ChatPanel.
 pub struct MessageFocus(pub Option<String>);
 impl gpui::Global for MessageFocus {}
+
+/// Akun lain untuk agent ACP `provider_id` saat kuota akun aktif habis (yang diketahui belum masuk tidak ditawarkan).
+struct LimitSwitch {
+    agent: &'static str,
+    /// "Claude Code · Kerja"
+    current: String,
+    /// Akun lain yang bisa dipakai: (id, nama).
+    others: Vec<(Option<String>, String)>,
+    /// Sisa waktu sampai kuota akun aktif pulih (bila diketahui dari data kuota).
+    reset: Option<String>,
+}
+
+fn limit_switch_for(provider_id: &str, i: &I18n, reset: Option<String>) -> Option<LimitSwitch> {
+    let def = crate::core::acp::agents::by_provider(provider_id)?;
+    let st = crate::core::acp::host().status(def.id)?;
+    let name_of = |acc: &Option<String>| match acc {
+        None => i.t("acp.acc.system"),
+        Some(a) => st.accounts.iter().find(|x| &x.id == a).map(|x| x.label.clone()).unwrap_or_else(|| a.clone()),
+    };
+    let current = format!("{} · {}", def.name, name_of(&st.active_account));
+    let others = st
+        .signed_in
+        .iter()
+        .filter(|(acc, signed)| *acc != st.active_account && *signed != Some(false))
+        .map(|(acc, _)| (acc.clone(), name_of(acc)))
+        .collect();
+    Some(LimitSwitch { agent: def.id, current, others, reset })
+}
+
+/// Kartu "kuota habis": satu klik untuk memakai akun lain. Pesan tidak dikirim ulang otomatis (giliran bisa sudah
+/// mengubah berkas); pengguna yang memutuskan.
+fn limit_card(t: &Theme, i: &I18n, ls: &LimitSwitch, cx: &mut Context<ChatPanel>) -> AnyElement {
+    let (agent, current, others) = (ls.agent, ls.current.as_str(), ls.others.as_slice());
+    let mut row = div().flex().flex_wrap().items_center().gap(t.space(2));
+    for (acc, name) in others {
+        let (acc, name) = (acc.clone(), name.clone());
+        let key = acc.clone().unwrap_or_else(|| "sys".into());
+        row = row.child(
+            crate::ui::button(SharedString::from(format!("limit-use-{agent}-{key}")))
+                .size(crate::ui::ControlSize::Sm)
+                .variant(crate::ui::ButtonVariant::Solid)
+                .label(i.tp("acp.limit.use", &[("name", &name)]))
+                .on_click(move |_, _, cx| {
+                    let (acc, name) = (acc.clone(), name.clone());
+                    let task = cx.background_spawn(async move { crate::core::acp::host().set_active_account(agent, acc.as_deref()) });
+                    cx.spawn(async move |cx| {
+                        let r = task.await;
+                        cx.update(|cx| {
+                            let i = cx.global::<I18n>().clone();
+                            let (title, tone) = match r {
+                                Ok(()) => (i.tp("acp.limit.switched", &[("name", &name)]), crate::ui::ToastTone::Success),
+                                Err(e) => (i.tp("sb.error", &[("error", &e)]), crate::ui::ToastTone::Danger),
+                            };
+                            crate::ui::Toasts::show(crate::ui::ToastInput { tone, ..crate::ui::ToastInput::new(title) }, cx);
+                            if let (Some(q), Some(def)) = (crate::core::quota::QuotaStore::try_global(cx), crate::core::acp::agents::by_id(agent)) {
+                                q.update(cx, |s, cx| s.refresh(def.provider_id, cx));
+                            }
+                        });
+                    })
+                    .detach();
+                }),
+        );
+    }
+    let hint = if others.is_empty() { i.t("acp.limit.none") } else { i.t("acp.limit.hint") };
+    div()
+        .flex()
+        .flex_col()
+        .gap(t.space(2))
+        .mt(t.space(2))
+        .p(t.space(3))
+        .rounded(t.rem(crate::theme::rem::RADIUS_LG))
+        .bg(t.colors.composer)
+        .border_1()
+        .border_color(t.colors.border_soft)
+        .child(div().font_weight(gpui::FontWeight::MEDIUM).child(i.tp("acp.limit.title", &[("name", current)])))
+        .when_some(ls.reset.clone(), |d, r| d.child(div().small(t).text_color(t.colors.fg_muted).child(i.tp("acp.limit.reset", &[("time", &r)]))))
+        .child(div().small(t).text_color(t.colors.fg_muted).child(hint))
+        .when(!others.is_empty(), |d| d.child(row))
+        .into_any_element()
+}

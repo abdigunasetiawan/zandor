@@ -1,12 +1,16 @@
 # Kondisi Saat Ini
 
-> Snapshot, selalu ditimpa. Terakhir diperbarui: 30-11-2026.
+> Snapshot, selalu ditimpa. Terakhir diperbarui: 01-12-2026.
 
 ## Fokus: Rust GPUI (19-11-2026, ADR-078)
 
 Pengembangan aktif pindah ke **`apps/desktop-gpui`** (branch `zandor/rewrite-gpui`, worktree `Zandor-gpui`). Tauri/React dan
 `packages/*` dibekukan sebagai referensi paritas 1:1. Panduan: [`features/gpui.md`](../features/gpui.md). Bagian
 "Terbaru/Sebelumnya" di bawah mendeskripsikan perilaku versi React yang menjadi acuan port.
+
+- **Font bawaan IBM Plex Mono & JetBrainsMono Nerd Font Mono (01-12-2026, belum di-commit):** membundel **IBM Plex Mono** v2.5.0 (Regular, Medium, SemiBold, Bold, Italic, BoldItalic) dan **JetBrainsMono Nerd Font Mono** v3.5.1 (Regular, Bold) beserta berkas lisensi SIL OFL 1.1 di `assets/fonts/`. `theme.rs` menyetel `FONT_CODE = "IBM Plex Mono"` dan `FONT_TERMINAL = "JetBrainsMono Nerd Font Mono"` sebagai bawaan terpisah (`core/appearance.rs` tidak lagi menimpa `font_terminal` saat hanya `fonts.code` yang diubah). Kedua font juga terdaftar di `BUNDLED_FONTS` (`shell/font_picker.rs`), `CODE_FONTS` (`shell/doc_style_section.rs`), preset label slot Tipografi (`shell/type_section.rs` + i18n ID/EN), pratinjau `/design-system`, dan ekspor HTML kode (`ui/rich.rs`). Unit test terarah (`assets`, `theme`, `font_picker`, `appearance`, `doc_style_section`, `i18n`: 22/22) lulus; tampilan visual di jendela belum diuji langsung.
+
+- **Penyelarasan tombol kontrol jendela (`—`, `❐`, `×`) di TitleBar (01-12-2026, belum di-commit):** `shell/titlebar.rs` (`window_controls` / `window_control_metrics_rem`) kini memperluas tombol Tutup (`win-close`) menjadi `RAIL_WIDTH + SEPARATOR` dengan `pr(SEPARATOR)` sehingga pusat ikon `×` sejajar tepat (`0 px` selisih di semua skala 75–150%) dengan kolom ikon Rel kanan, jarak pusat antar `—` · `❐` · `×` tetap seragam `RAIL_WIDTH`, `❐` mendekati tombol tutup panel di bawahnya (~3 px), dan hit-area Tutup tetap menyentuh sudut kanan atas jendela. `titlebar.rs` bersih tanpa error/peringatan pada `cargo check --offline --tests` (eksekusi `cargo test` tertahan error kompilasi di `shell/labs_banner.rs` milik sesi paralel lain).
 
 - **Identitas & logo Zandor untuk notifikasi sistem Windows (30-11-2026, belum di-commit):** `host/sound.rs` kini
   mendaftarkan AUMID per pengguna (`id.web.zandor.app` + `"Zandor"` untuk rilis; `id.web.zandor.dev` + `"Zandor Dev"`

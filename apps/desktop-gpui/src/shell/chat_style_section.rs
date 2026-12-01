@@ -23,7 +23,7 @@ pub const FONTS: [(&str, &str); 4] = [
     ("", "chatStyle.font.default"),
     ("system-ui, 'Segoe UI', sans-serif", "chatStyle.font.system"),
     ("Georgia, 'Times New Roman', serif", "chatStyle.font.serif"),
-    ("'JetBrains Mono Variable', Consolas, monospace", "chatStyle.font.mono"),
+    ("'IBM Plex Mono', Consolas, monospace", "chatStyle.font.mono"),
 ];
 const WEIGHTS: [u32; 5] = [300, 400, 500, 600, 700];
 /// (nama, gap, lineHeight)
