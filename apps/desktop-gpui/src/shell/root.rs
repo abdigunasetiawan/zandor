@@ -18,6 +18,7 @@ pub struct Root {
     design_page: Entity<super::design_system_page::DesignSystemPage>,
     screens_page: Entity<super::screens_page::ScreensPage>,
     labs_page: Entity<super::labs_page::LabsPage>,
+    usage_page: Entity<super::usage_page::UsagePage>,
     onboarding_page: Entity<super::onboarding_page::OnboardingPage>,
     palette: Option<Entity<super::command_center::CommandCenter>>,
     gsearch: Option<Entity<super::global_search::GlobalSearch>>,
@@ -77,6 +78,57 @@ impl Root {
         cx.observe_window_appearance(window, |_, w, cx| apply_settings(w, cx)).detach();
         cx.observe_in(&crate::core::appearance::AppearanceStore::global(cx), window, |_, _, w, cx| apply_settings(w, cx)).detach();
         apply_settings(window, cx);
+        // Acrylic yang dipasang sebelum jendela tampil diabaikan DWM (tampil polos): pasang ulang setelah jendela
+        // benar-benar tampil (saat pertama kali aktif), dengan cadangan waktu bila aktivasi tidak terjadi.
+        // Aktivasi pertama bisa terjadi sebelum jendela selesai tampil, jadi tetap diberi jeda.
+        // DWM menjatuhkan acrylic ke warna polos setelah jendela digeser/diubah ukurannya (dilaporkan pemilik
+        // 01-12-2026: Solid → Kaca memulihkannya). Jadi setelah gerakan berhenti 400 ms, pasang ulang dari Solid.
+        let moves = std::rc::Rc::new(std::cell::Cell::new(0u64));
+        cx.observe_window_bounds(window, move |_, w, cx| {
+            if !cfg!(windows) || !is_glass(&crate::core::settings::SettingsStore::global(cx).read(cx).str("surface")) {
+                return; // mode Solid: tidak perlu apa-apa
+            }
+            let n = moves.get() + 1;
+            moves.set(n);
+            let moves = moves.clone();
+            cx.spawn_in(w, async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
+                let _ = this.update_in(cx, |_, w, cx| {
+                    if moves.get() == n {
+                        moves.set(0);
+                        reset_backdrop_state();
+                        apply_settings(w, cx);
+                    }
+                });
+            })
+            .detach();
+        })
+        .detach();
+        let reapplied = std::rc::Rc::new(std::cell::Cell::new(false));
+        let once = reapplied.clone();
+        cx.observe_window_activation(window, move |_, w, cx| {
+            if w.is_window_active() && !once.replace(true) {
+                cx.spawn_in(w, async move |this, cx| {
+                    cx.background_executor().timer(std::time::Duration::from_millis(1200)).await;
+                    let _ = this.update_in(cx, |_, w, cx| {
+                        reset_backdrop_state();
+                        apply_settings(w, cx);
+                    });
+                })
+                .detach();
+            }
+        })
+        .detach();
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(3000)).await;
+            let _ = this.update_in(cx, |_, w, cx| {
+                if !reapplied.replace(true) {
+                    reset_backdrop_state();
+                    apply_settings(w, cx);
+                }
+            });
+        })
+        .detach();
         let lay = layout.clone();
         let app2 = app.clone();
         let settings_page = cx.new(|cx| {
@@ -90,6 +142,7 @@ impl Root {
         let design_page = cx.new(|cx| super::design_system_page::DesignSystemPage::new(app.clone(), cx));
         let screens_page = cx.new(|cx| super::screens_page::ScreensPage::new(app.clone(), cx));
         let labs_page = cx.new(|cx| super::labs_page::LabsPage::new(app.clone(), cx));
+        let usage_page = cx.new(|cx| super::usage_page::UsagePage::new(app.clone(), cx));
         let onboarding_page = cx.new(|cx| super::onboarding_page::OnboardingPage::new(app.clone(), cx));
         let me_cap = cx.entity().downgrade();
         screens_page.update(cx, |p, _| {
@@ -193,7 +246,7 @@ impl Root {
             }
         })
         .detach();
-        Self { app, titlebar, sidebar, layout, toasts, palette: None, gsearch: None, imagegen: None, capturing_screens: false, confirm_chats: false, settings_page, design_page, screens_page, labs_page, onboarding_page }
+        Self { app, titlebar, sidebar, layout, toasts, palette: None, gsearch: None, imagegen: None, capturing_screens: false, confirm_chats: false, settings_page, design_page, screens_page, labs_page, usage_page, onboarding_page }
     }
 
     /// Perintah yang dipicu pengguna (menu, palet, pintasan): dicatat ke "Terakhir digunakan" lalu dijalankan.
@@ -277,6 +330,7 @@ impl Root {
             "app.providers" => app.update(cx, |a, cx| a.push("/settings/models", cx)),
             "app.memory" => app.update(cx, |a, cx| a.push("/memory", cx)),
             "app.automation" => app.update(cx, |a, cx| a.push("/automation", cx)),
+            "app.usage" => app.update(cx, |a, cx| a.push("/usage", cx)),
             "app.appearance" => app.update(cx, |a, cx| a.push("/appearance", cx)),
             "app.goHome" => app.update(cx, |a, cx| a.push("/", cx)),
             "help.tour" => app.update(cx, |a, cx| a.push("/welcome", cx)),
@@ -609,6 +663,8 @@ impl Render for Root {
             self.design_page.clone().into_any_element()
         } else if route == "/screens" {
             self.screens_page.clone().into_any_element()
+        } else if route == "/usage" {
+            self.usage_page.clone().into_any_element()
         } else if route == "/labs" {
             self.labs_page.clone().into_any_element()
         } else if route == "/welcome" {
@@ -710,68 +766,243 @@ pub fn apply_settings(window: &mut Window, cx: &mut App) {
         ap.apply_type(&mut theme);
         ap.apply_editor(&mut theme.colors);
     }
-    let surface = if cfg!(windows) { crate::core::settings::SettingsStore::global(cx).read(cx).str("surface") } else { String::new() };
-    let glass = matches!(surface.as_str(), "glass" | "mica" | "clear");
-    if glass {
-        theme.colors.glassify(theme.dark, surface == "clear");
+    let (glass, strength) = {
+        let st = crate::core::settings::SettingsStore::global(cx).read(cx);
+        (cfg!(windows) && is_glass(&st.str("surface")), transparency_strength(st.num("surfaceTransparency")))
+    };
+    apply_backdrop(window, cx, glass, theme.dark);
+    // Panel baru tembus setelah acrylic benar-benar aktif (dipasang tertunda), agar tidak ada kilatan.
+    if glass && backdrop_ready() {
+        theme.colors.glassify(theme.dark, strength);
     }
-    eprintln!("[zandor] permukaan={surface} alpha_bg={}", theme.colors.bg.a);
-    extend_frame(window, glass);
-    window.set_background_appearance(match surface.as_str() {
-        "glass" => gpui::WindowBackgroundAppearance::Blurred,
-        "mica" => gpui::WindowBackgroundAppearance::MicaAltBackdrop,
-        "clear" => gpui::WindowBackgroundAppearance::Transparent,
-        _ => gpui::WindowBackgroundAppearance::Opaque,
-    });
-    blur_behind(window, surface == "glass");
     cx.set_global(theme);
     cx.set_global(I18n::new(locale));
     window.refresh();
 }
 
-/// Windows: bahan latar DWM (Mica/Acrylic) hanya tampil bila bingkai diperluas ke area klien;
-/// tanpa ini jendela tanpa-bingkai-bawaan tampak hitam di balik panel transparan.
-fn extend_frame(window: &Window, on: bool) {
-    #[cfg(windows)]
-    {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        use windows_sys::Win32::Graphics::Dwm::{DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE};
-        use windows_sys::Win32::UI::Controls::MARGINS;
-        let Ok(h) = HasWindowHandle::window_handle(window) else { return };
-        if let RawWindowHandle::Win32(w) = h.as_raw() {
-            // Lepas bahan latar sisa (mis. Mica) sebelum mode baru dipasang; GPUI tidak menghapusnya.
-            let none: u32 = 1; // DWMSBT_NONE
-            let r1 = unsafe { DwmSetWindowAttribute(w.hwnd.get() as _, DWMWA_SYSTEMBACKDROP_TYPE as u32, (&none as *const u32).cast(), 4) };
-            let n = if on { -1 } else { 0 };
-            let m = MARGINS { cxLeftWidth: n, cxRightWidth: n, cyTopHeight: n, cyBottomHeight: n };
-            let r2 = unsafe { DwmExtendFrameIntoClientArea(w.hwnd.get() as _, &m) };
-            let msg = format!("kaca: aktif={on} backdrop_none=0x{r1:x} extend=0x{r2:x} hwnd={:?}", w.hwnd);
-            eprintln!("[zandor] {msg}");
-            if let Ok(d) = std::env::var("TEMP") {
-                use std::io::Write;
-                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(format!("{d}/zandor-kaca.log")) {
-                    let _ = writeln!(f, "{msg}");
-                }
-            }
-        }
-    }
-    #[cfg(not(windows))]
-    let _ = (window, on);
+/// Gaya permukaan tembus pandang. Nilai lama `mica`/`clear` (sebelum 30-11-2026) diperlakukan sebagai Kaca.
+fn is_glass(surface: &str) -> bool {
+    matches!(surface, "glass" | "mica" | "clear")
 }
 
-/// Windows: blur-behind klasik DWM (tanpa tint). Cadangan bila acrylic dari GPUI tidak tampil.
-fn blur_behind(window: &Window, on: bool) {
+/// Pengaturan `surfaceTransparency` (persen 0–100) → kekuatan 0..=1 untuk `Colors::glassify`.
+fn transparency_strength(pct: f64) -> f32 {
+    (pct / 100.).clamp(0., 1.) as f32
+}
+
+#[cfg(windows)]
+thread_local! {
+    /// (hwnd, kaca, gelap) terakhir yang dipasang ke DWM. Menyetel ulang atribut DWM saat acrylic sudah aktif
+    /// membuatnya jatuh ke warna cadangan polos, jadi DWM hanya disentuh bila mode/tema benar-benar berubah
+    /// (bukan tiap pengaturan lain berubah, mis. saat slider kekuatan transparansi digeser).
+    static BACKDROP_STATE: std::cell::Cell<Option<(isize, bool, bool)>> = const { std::cell::Cell::new(None) };
+    /// Nomor pemasangan; langkah acrylic yang tertunda dibatalkan bila mode berganti lagi sebelum jedanya habis.
+    static BACKDROP_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Acrylic sudah benar-benar terpasang (panel baru dibuat tembus setelah ini, agar tidak ada kilatan).
+    static BACKDROP_READY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Paksa `apply_backdrop` berikutnya memasang ulang latar DWM.
+fn reset_backdrop_state() {
+    #[cfg(windows)]
+    {
+        BACKDROP_STATE.set(None);
+        BACKDROP_READY.set(false);
+    }
+}
+
+/// Apakah latar Kaca sudah aktif di DWM (selain Windows: tidak pernah).
+fn backdrop_ready() -> bool {
+    #[cfg(windows)]
+    return BACKDROP_READY.get();
+    #[cfg(not(windows))]
+    false
+}
+
+/// Jeda antara keadaan Solid dan pemasangan acrylic. Diukur 30-11-2026: < ~300 ms acrylic tetap polos.
+#[cfg(windows)]
+const GLASS_DELAY_MS: u64 = 500;
+
+/// Windows: pasang latar jendela. Solid = buram, tanpa bahan latar DWM. Kaca = acrylic sistem
+/// (`DWMSBT_TRANSIENTWINDOW`) yang mengaburkan jendela apa pun di belakang Zandor.
+///
+/// Acrylic sistem pada jendela GPUI (DirectComposition, tanpa bingkai bawaan) hanya benar-benar mengaburkan isi
+/// di belakang bila dipasang dengan urutan yang ditemukan lewat uji tangkapan layar (30-11-2026); tanpa urutan ini
+/// DWM menampilkan warna cadangan polos (abu-abu) walau semua panggilan sukses:
+/// 1. keadaan Solid (accent policy mati, tanpa bahan latar, bingkai tidak diperluas) yang **sempat tampil**
+///    (`GLASS_DELAY_MS`; tanpa jeda acrylic tetap polos — juga sebabnya acrylic yang dipasang saat aplikasi dibuka,
+///    sebelum jendela tampil, diabaikan);
+/// 2. GPUI diberi `MicaBackdrop` (agar kanvas dibersihkan dengan alpha 0), mode gelap, acrylic, bingkai diperluas;
+/// 3. blur-behind DWM aktif → accent policy "blur" sesaat dengan bingkai tidak diperluas → bingkai diperluas lagi,
+///    accent dimatikan, acrylic dipasang ulang.
+///
+/// Panel baru dibuat tembus (`backdrop_ready`) setelah langkah 3, lewat `apply_settings` ulang.
+/// Catatan: `Blurred`/`Transparent` GPUI memakai accent policy lama yang menutupi acrylic; bingkai diperluas tanpa
+/// bahan latar tampil HITAM. Windows < 11 22H2 (tanpa `DWMWA_SYSTEMBACKDROP_TYPE`) jatuh ke `Blurred` GPUI.
+fn apply_backdrop(window: &mut Window, cx: &mut App, glass: bool, dark: bool) {
     #[cfg(windows)]
     {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        use windows_sys::Win32::Graphics::Dwm::{DwmEnableBlurBehindWindow, DWM_BB_ENABLE, DWM_BLURBEHIND};
-        let Ok(h) = HasWindowHandle::window_handle(window) else { return };
-        if let RawWindowHandle::Win32(w) = h.as_raw() {
-            let bb = DWM_BLURBEHIND { dwFlags: DWM_BB_ENABLE, fEnable: on as i32, hRgnBlur: std::ptr::null_mut(), fTransitionOnMaximized: 0 };
-            let r = unsafe { DwmEnableBlurBehindWindow(w.hwnd.get() as _, &bb) };
-            eprintln!("[zandor] blur_behind={on} hr=0x{r:x}");
+        let hwnd = match HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
+            Ok(RawWindowHandle::Win32(w)) => w.hwnd.get(),
+            _ => return,
+        };
+        if BACKDROP_STATE.get() == Some((hwnd, glass, dark)) {
+            return;
         }
+        BACKDROP_STATE.set(Some((hwnd, glass, dark)));
+        BACKDROP_READY.set(false);
+        let generation = BACKDROP_GEN.get() + 1;
+        BACKDROP_GEN.set(generation);
+        dwm_solid(window, hwnd, dark);
+        if !glass {
+            return;
+        }
+        window
+            .spawn(cx, async move |cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(GLASS_DELAY_MS)).await;
+                let _ = cx.update(|w, cx| {
+                    if BACKDROP_GEN.get() != generation {
+                        return; // mode sudah berganti lagi
+                    }
+                    dwm_glass(w, hwnd);
+                    BACKDROP_READY.set(true);
+                    apply_settings(w, cx); // kini panel dibuat tembus
+                });
+            })
+            .detach();
     }
     #[cfg(not(windows))]
-    let _ = (window, on);
+    let _ = (window, cx, glass, dark);
+}
+
+#[cfg(windows)]
+fn dwm_set(hwnd: isize, attr: i32, v: u32) -> i32 {
+    unsafe { windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute(hwnd as _, attr as u32, (&v as *const u32).cast(), 4) }
+}
+
+#[cfg(windows)]
+fn dwm_extend(hwnd: isize, n: i32) {
+    let m = windows_sys::Win32::UI::Controls::MARGINS { cxLeftWidth: n, cxRightWidth: n, cyTopHeight: n, cyBottomHeight: n };
+    unsafe { windows_sys::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea(hwnd as _, &m) };
+}
+
+#[cfg(windows)]
+fn dwm_blur_behind(hwnd: isize, on: bool) {
+    use windows_sys::Win32::Graphics::Dwm::{DwmEnableBlurBehindWindow, DWM_BB_ENABLE, DWM_BLURBEHIND};
+    let bb = DWM_BLURBEHIND { dwFlags: DWM_BB_ENABLE, fEnable: on as i32, hRgnBlur: std::ptr::null_mut(), fTransitionOnMaximized: 0 };
+    unsafe { DwmEnableBlurBehindWindow(hwnd as _, &bb) };
+}
+
+/// Langkah 1: keadaan Solid (GPUI `Opaque` juga mematikan accent policy).
+#[cfg(windows)]
+fn dwm_solid(window: &Window, hwnd: isize, dark: bool) {
+    use windows_sys::Win32::Graphics::Dwm::{DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE};
+    window.set_background_appearance(gpui::WindowBackgroundAppearance::Opaque);
+    dwm_blur_behind(hwnd, false);
+    dwm_set(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, 1); // DWMSBT_NONE
+    dwm_extend(hwnd, 0);
+    set_sysmenu(hwnd, true);
+    dwm_set(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, dark as u32); // acrylic gelap/terang mengikuti tema Zandor
+}
+
+/// Bingkai yang diperluas membuat DWM ikut menggambar tombol min/maks/tutup bawaannya di bawah tombol Zandor
+/// (ikon ganda). DWM hanya menggambarnya bila jendela punya `WS_SYSMENU`, jadi gaya itu dilepas selama mode Kaca.
+/// Diuji 01-12-2026: tombol ganda hilang, Alt+F4 tetap menutup jendela.
+#[cfg(windows)]
+fn set_sysmenu(hwnd: isize, on: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongW, SetWindowLongW, SetWindowPos, GWL_STYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOSIZE, SWP_NOZORDER, WS_SYSMENU,
+    };
+    unsafe {
+        let style = GetWindowLongW(hwnd as _, GWL_STYLE) as u32;
+        let next = if on { style | WS_SYSMENU } else { style & !WS_SYSMENU };
+        if next == style {
+            return;
+        }
+        SetWindowLongW(hwnd as _, GWL_STYLE, next as i32);
+        let flags = SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+        SetWindowPos(hwnd as _, std::ptr::null_mut(), 0, 0, 0, 0, flags);
+    }
+}
+
+/// Langkah 2–3: acrylic sistem yang benar-benar mengaburkan isi di belakang.
+#[cfg(windows)]
+fn dwm_glass(window: &Window, hwnd: isize) {
+    use gpui::WindowBackgroundAppearance as Bg;
+    use windows_sys::Win32::Graphics::Dwm::DWMWA_SYSTEMBACKDROP_TYPE;
+    window.set_background_appearance(Bg::MicaBackdrop);
+    if dwm_set(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, 3) < 0 {
+        window.set_background_appearance(Bg::Blurred); // Windows 10
+        return;
+    }
+    set_sysmenu(hwnd, false);
+    dwm_extend(hwnd, -1);
+    dwm_blur_behind(hwnd, true);
+    dwm_extend(hwnd, 0);
+    set_accent(hwnd, 3); // ACCENT_ENABLE_BLURBEHIND
+    dwm_extend(hwnd, -1);
+    set_accent(hwnd, 0); // ACCENT_DISABLED
+    dwm_set(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, 3); // DWMSBT_TRANSIENTWINDOW
+}
+
+/// `SetWindowCompositionAttribute(WCA_ACCENT_POLICY)` — API user32 tak terdokumentasi (tidak ada di pustaka impor),
+/// jadi dimuat lewat `GetProcAddress`.
+#[cfg(windows)]
+fn set_accent(hwnd: isize, state: u32) {
+    #[repr(C)]
+    struct AccentPolicy {
+        state: u32,
+        flags: u32,
+        color: u32,
+        anim: u32,
+    }
+    #[repr(C)]
+    struct Data {
+        attrib: u32,
+        data: *mut std::ffi::c_void,
+        size: usize,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetModuleHandleA(name: *const u8) -> isize;
+        fn GetProcAddress(module: isize, name: *const u8) -> Option<unsafe extern "system" fn(isize, *mut Data) -> i32>;
+    }
+    unsafe {
+        let user32 = GetModuleHandleA(c"user32.dll".as_ptr().cast());
+        if user32 == 0 {
+            return;
+        }
+        let Some(f) = GetProcAddress(user32, c"SetWindowCompositionAttribute".as_ptr().cast()) else { return };
+        let mut accent = AccentPolicy { state, flags: 0, color: 0, anim: 0 };
+        let mut data = Data { attrib: 0x13, data: (&mut accent as *mut AccentPolicy).cast(), size: std::mem::size_of::<AccentPolicy>() };
+        f(hwnd, &mut data);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_glass, transparency_strength};
+
+    #[test]
+    fn surface_glass_and_strength() {
+        assert!(is_glass("glass") && is_glass("mica") && is_glass("clear"));
+        assert!(!is_glass("solid") && !is_glass(""));
+        assert_eq!(transparency_strength(70.), 0.7);
+        assert_eq!(transparency_strength(-5.), 0.);
+        assert_eq!(transparency_strength(250.), 1.);
+    }
+
+    /// Makin kuat transparansi, makin tembus kanvas; composer tetap lebih padat dari kanvas.
+    #[test]
+    fn glassify_follows_strength() {
+        let mut lo = crate::theme::Theme::new(crate::theme::ThemeMode::Dark, true, 1.).colors;
+        let mut hi = lo.clone();
+        lo.glassify(true, 0.2);
+        hi.glassify(true, 0.9);
+        assert!(hi.bg.a < lo.bg.a);
+        assert!(hi.composer.a > hi.bg.a);
+        assert_eq!(hi.frame.a, 0.);
+    }
 }

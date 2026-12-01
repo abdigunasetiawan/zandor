@@ -8,8 +8,8 @@ use crate::core::projects::ProjectStore;
 use crate::core::services::app_data_dir;
 use crate::i18n::I18n;
 use crate::memory::SkillInfo;
-use crate::theme::{rem, Theme, H3, H4};
-use crate::ui::{badge, button, icon_button, select, switch, tabs, BadgeTone, ButtonVariant, ControlSize, InputChanged, SurfaceKind, TabItem, TextInput, Toasts, ToastInput, ToastTone, TypeExt};
+use crate::theme::{rem, Theme, H4};
+use crate::ui::{badge, button, icon_button, page_title, select, switch, tabs, BadgeTone, ButtonVariant, ControlSize, InputChanged, SurfaceKind, TabItem, TextInput, Toasts, ToastInput, ToastTone, TypeExt};
 use gpui::{div, prelude::*, AnyElement, App, Context, Entity, FontWeight, IntoElement, SharedString, Window};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -833,14 +833,11 @@ impl Render for MemoryPage {
                     .w_full()
                     .when(!embedded, |d| d.max_w(t.rem(rem::SPACE[7] * 16.)).mx_auto().px(t.space(4)).py(t.space(5)))
                     .when(!embedded, |d| {
-                        d.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(t.space(2))
-                                .child(icon_button("mem-back", "arrow_left", i.t("mem.back")).on_click(cx.listener(|s, _, _, cx| s.app.update(cx, |a, cx| a.push("/", cx)))))
-                                .child(div().typo(&t, H3).child(i.t("mem.title"))),
-                        )
+                        let back = icon_button("mem-back", "arrow_left", i.t("mem.back"))
+                            .variant(ButtonVariant::Ghost)
+                            .on_click(cx.listener(|s, _, _, cx| s.app.update(cx, |a, cx| a.push("/", cx))))
+                            .into_any_element();
+                        d.child(page_title(&t, Some(back), i.t("mem.title"), None, vec![]))
                     })
                     .child(
                         tabs(

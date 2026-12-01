@@ -113,12 +113,26 @@ fn clip(s: &str) -> String {
 }
 fn add(a: &TokenUsage, b: Option<&TokenUsage>) -> TokenUsage {
     match b {
-        Some(b) => TokenUsage { input: a.input + b.input, output: a.output + b.output, reasoning: a.reasoning + b.reasoning, total: a.total + b.total },
+        Some(b) => TokenUsage {
+            input: a.input + b.input,
+            output: a.output + b.output,
+            reasoning: a.reasoning + b.reasoning,
+            cache_read: a.cache_read + b.cache_read,
+            cache_write: a.cache_write + b.cache_write,
+            total: a.total + b.total,
+            cache_reported: a.cache_reported || b.cache_reported,
+        },
         None => a.clone(),
     }
 }
 fn tok_json(t: &TokenUsage) -> Value {
-    json!({ "input": t.input, "output": t.output, "reasoning": t.reasoning, "total": t.total })
+    json!({
+        "input": t.input,
+        "output": t.output,
+        "reasoning": t.reasoning,
+        "cache": { "read": t.cache_read, "write": t.cache_write },
+        "total": t.total,
+    })
 }
 
 pub fn duration_of(r: &Record) -> Option<f64> {
@@ -469,7 +483,7 @@ mod tests {
     use crate::core::types::{MessageError, MessageInfo, MessagePart, ToolState};
 
     fn info(id: &str, role: Role, created: f64, completed: Option<f64>) -> MessageInfo {
-        MessageInfo { id: id.into(), session_id: "s".into(), role, created, completed, parent_id: None, agent: Some("build".into()), provider_id: Some("p".into()), model_id: Some("m".into()), finish: None, error: None, tokens: Some(TokenUsage { input: 10., output: 5., reasoning: 0., total: 15. }), cost: Some(0.01) }
+        MessageInfo { id: id.into(), session_id: "s".into(), role, created, completed, parent_id: None, agent: Some("build".into()), provider_id: Some("p".into()), model_id: Some("m".into()), finish: None, error: None, tokens: Some(TokenUsage { input: 10., output: 5., reasoning: 0., cache_read: 0., cache_write: 0., total: 15., cache_reported: false }), cost: Some(0.01) }
     }
     fn part(id: &str, mid: &str, kind: PartKind) -> MessagePart {
         MessagePart { id: id.into(), message_id: mid.into(), session_id: "s".into(), kind }

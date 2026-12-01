@@ -8,6 +8,20 @@ Pengembangan aktif pindah ke **`apps/desktop-gpui`** (branch `zandor/rewrite-gpu
 `packages/*` dibekukan sebagai referensi paritas 1:1. Panduan: [`features/gpui.md`](../features/gpui.md). Bagian
 "Terbaru/Sebelumnya" di bawah mendeskripsikan perilaku versi React yang menjadi acuan port.
 
+- **Identitas & logo Zandor untuk notifikasi sistem Windows (30-11-2026, belum di-commit):** `host/sound.rs` kini
+  mendaftarkan AUMID per pengguna (`id.web.zandor.app` + `"Zandor"` untuk rilis; `id.web.zandor.dev` + `"Zandor Dev"`
+  untuk debug, terisolasi penuh) di `HKCU\Software\Classes\AppUserModelId\<AUMID>` beserta ikon PNG 256×256
+  (`assets/icon.png` → `<app_data>/toast_icon.png`) dan memanggil `SetCurrentProcessExplicitAppUserModelID` saat
+  startup (`main.rs`), menggantikan `Toast::POWERSHELL_APP_ID` yang sebelumnya memunculkan ikon terminal PowerShell.
+  `installer/zandor.nsi` ikut menghapus entri registry AUMID saat uninstall. Unit tes `sound::tests` (5/5) lulus.
+- **Perbaikan latar baris item pemilih model (30-11-2026, belum di-commit):** di `shell/model_picker.rs` (`model_row`), latar terpilih (`active`), latar hover (`hover`), radius konsentris (`inner_radius`), tinggi minimum (`CONTROL_MD`), dan padding kanan dipindah dari area teks kiri (`pick`) ke wadah baris penuh (`mrow-*`) sehingga latar membungkus logo, nama, status ping, tombol uji (petir), dan tombol semat (pin) sekaligus (dengan radius tombol `RADIUS_SM` dan `selected` mengikuti `picker_model` agar konsisten dengan sesi anak).
+- **Usage — halaman Pemakaian (30-11-2026, ADR-087, branch `zandor/ui-redesign`, belum di-commit):** halaman penuh
+  `/usage` (`shell/usage_page.rs`) dari menu pengguna Sidebar dan palet (`app.usage`): tab Biaya, Token, Batas, Aktivitas,
+  filter sumber/project/rentang, rincian Model/Hari/Project/Sesi; komponen grafik reusable `ui/chart.rs` (area, batang
+  tersegmentasi, heatmap) + palet `Theme::chart_series`. Detail & batasan: [`features/usage.md`](../features/usage.md) §5.
+  Penanda "rincian cache tidak tersedia" untuk catatan ACP tanpa token cache, tab Batas dari `quota::limit_providers`,
+  kurva monotone, arsir waktu di batang kuota. `cargo test` 423 lulus; diuji di jendela dev.67 (gelap/terang, zoom 75–150%,
+  jendela sempit).
 - **Mode Orkestrator multi-agent (30-11-2026, ADR-086, branch `zandor/ui-redesign`, belum di-commit):**
   - Mode per project (`single`/`orchestrator`) + roster peran (Planner/Coder/Reviewer/Tester, bisa diubah) di dialog
     "Orkestrator…" (menu ⋯ project). Sesi baru di project orkestrator = sesi utama; "Sesi biasa baru" tetap ada.
@@ -220,12 +234,37 @@ Pengembangan aktif pindah ke **`apps/desktop-gpui`** (branch `zandor/rewrite-gpu
 
 ## Terbaru (21-11-2026, GPUI)
 
-- **Gaya permukaan Solid/Kaca** (pengaturan `surface`, Pengaturan > Tampilan). Kaca (hanya Windows): jendela memakai
-  `WindowBackgroundAppearance::Blurred` dan `Colors::glassify` menurunkan alpha latar (frame/bg/surface/raised/segment/composer/bubble);
-  teks dan warna status tidak berubah. **Ditunda (21-11-2026): belum berfungsi.** Pengaturan dan panggilan DWM sukses
-  (HRESULT 0), alpha panel benar, tetapi di komputer pemilik (Windows 11 build 26200) latar tetap putih/solid di semua mode
-  (Kaca, Mica, Transparan) — penyebab belum diketahui. Mode lain: `mica`, `clear`; ada log diagnostik `[zandor] kaca:` dan
-  `%TEMP%/zandor-kaca.log`. Default tetap Solid, jadi tidak memengaruhi pemakaian biasa.
+- **Gaya permukaan Solid/Kaca** (pengaturan `surface`, Pengaturan > Tampilan; hanya Windows). Atas permintaan pemilik
+  (30-11-2026) hanya dua opsi: Solid dan Kaca (acrylic: jendela di belakang Zandor terlihat buram); Mica dan Transparan
+  dihapus (nilai lama dianggap Kaca). Pengaturan baru **`surfaceTransparency`** (0–100, bawaan 70) = kekuatan
+  transparansi, berupa slider yang hanya tampil saat Kaca (slider generik untuk properti skema `x-zandor.control =
+  "slider"` di `settings_page.rs`). `Colors::glassify(dark, strength)` menurunkan alpha latar sesuai kekuatan
+  (composer/gelembung tetap lebih padat); `apply_backdrop` (`shell/root.rs`) memasang bahan latar DWM.
+  Acrylic sistem pada jendela GPUI sering jatuh ke warna cadangan polos (abu-abu) walau semua panggilan sukses; urutan
+  pemasangan yang terbukti mengaburkan jendela di belakang (blur-behind → accent BLURBEHIND sesaat tanpa perluasan
+  bingkai → perluas bingkai + accent mati + acrylic) didokumentasikan di `apply_backdrop`. DWM hanya disentuh saat
+  mode/tema berubah (menyetel ulang atribut saat acrylic aktif merusaknya), jadi slider tidak menyentuh DWM.
+  Keadaan Solid harus **sempat tampil ≥ ~300 ms** sebelum acrylic dipasang (`GLASS_DELAY_MS` = 500); panel baru dibuat
+  tembus setelah acrylic aktif (`backdrop_ready`). Saat aplikasi dibuka, acrylic dipasang ulang 1,2 dtk setelah aktivasi
+  pertama (cadangan 3 dtk). Diverifikasi 01-12-2026 dengan jendela merah muda di belakang: baru dibuka 4/4, Solid↔Kaca,
+  dan slider 30–100% berhasil.
+  **Ikon min/maks/tutup ganda** (01-12-2026): bingkai yang diperluas membuat DWM menggambar tombol bawaannya di bawah
+  tombol Zandor. `set_sysmenu` melepas `WS_SYSMENU` selama mode Kaca (dipasang lagi saat Solid); tombol ganda hilang
+  dan Alt+F4 tetap berfungsi (diuji tangkapan layar). **Terbuka:** sejak 01-12-2026 ~00:05 blur Windows jatuh ke warna
+  cadangan polos di seluruh sistem (jendela WinForms uji dan panel Pengaturan Cepat Windows juga polos; listrik AC,
+  transparansi aktif, bukan RDP), jadi blur dan masalah "efek hilang saat jendela digeser" belum bisa diverifikasi
+  ulang sampai blur sistem pulih (sign out/restart). Penyebab blur sistem mati: **MuMuPlayer Virtual Display Adapter**
+  — setelah pemilik menonaktifkannya di Device Manager, blur kembali. Blur juga hilang setelah jendela digeser dan pulih
+  dengan Solid → Kaca; kini `Root::new` mengamati perubahan bounds jendela dan, 400 ms setelah gerakan berhenti, memasang
+  ulang latar dari Solid (`reset_backdrop_state` + `apply_settings`). Belum diverifikasi pemilik.
+  **Diperbaiki 30-11-2026** — dua penyebab: (1) `DwmExtendFrameIntoClientArea(-1)` tanpa bahan latar sistem membuat
+  lembar bingkai HITAM (Transparan tampak hitam); (2) `WindowBackgroundAppearance::Blurred/Transparent` GPUI memasang
+  accent policy lama (`SetWindowCompositionAttribute`) yang menimpa Mica/acrylic dan tampil abu-abu polos. Kini: GPUI
+  diberi `MicaBackdrop` (hanya agar kanvas dibersihkan dengan alpha 0), lalu Kaca = `DWMSBT_TRANSIENTWINDOW` (acrylic
+  sistem), Mica = `DWMSBT_TABBEDWINDOW`, keduanya dengan bingkai diperluas; Transparan = tanpa bahan latar dan tanpa
+  perluasan bingkai; `DWMWA_USE_IMMERSIVE_DARK_MODE` mengikuti tema Zandor. Windows < 22H2: Kaca jatuh ke `Blurred`.
+  Diverifikasi dengan tangkapan layar (jendela berwarna di belakang). Catatan: Mica/acrylic menjadi warna polos saat
+  jendela tidak aktif (perilaku Windows); Mica mengambil warna wallpaper, bukan jendela di belakang.
 
 ## Terbaru (20-11-2026, GPUI)
 

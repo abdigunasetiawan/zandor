@@ -10,7 +10,12 @@ pub struct TokenUsage {
     pub input: f64,
     pub output: f64,
     pub reasoning: f64,
+    pub cache_read: f64,
+    pub cache_write: f64,
     pub total: f64,
+    /// `true` bila objek token sumber memuat rincian cache (`cache.{read,write}` atau `cache_read`/`cache_write`),
+    /// termasuk saat nilainya `0`. `false` bila sumber atau transkrip lama tidak melaporkannya.
+    pub cache_reported: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -273,7 +278,23 @@ fn usage(v: Option<&Obj>) -> TokenUsage {
     let e = Obj::new();
     let o = v.unwrap_or(&e);
     let (input, output, reasoning) = (n(o, "input", 0.), n(o, "output", 0.), n(o, "reasoning", 0.));
-    TokenUsage { input, output, reasoning, total: n(o, "total", input + output + reasoning) }
+    let has_num = |m: &Obj, k: &str| m.get(k).and_then(Value::as_f64).is_some_and(f64::is_finite);
+    let cache = obj(o, "cache");
+    let cache_reported = cache.is_some_and(|c| has_num(c, "read") || has_num(c, "write"))
+        || has_num(o, "cache_read")
+        || has_num(o, "cache_write");
+    let cache_read = cache.map(|c| n(c, "read", 0.)).unwrap_or_else(|| n(o, "cache_read", 0.));
+    let cache_write = cache.map(|c| n(c, "write", 0.)).unwrap_or_else(|| n(o, "cache_write", 0.));
+    let default_total = input + output + reasoning + cache_read + cache_write;
+    TokenUsage {
+        input,
+        output,
+        reasoning,
+        cache_read,
+        cache_write,
+        total: n(o, "total", default_total),
+        cache_reported,
+    }
 }
 
 pub fn to_message_error(v: Option<&Value>) -> Option<MessageError> {
@@ -554,5 +575,71 @@ mod tests {
                      {"id":"a","messageID":"m","sessionID":"s","type":"weird"}]})).unwrap();
         assert_eq!(m.parts[0].id, "a");
         assert!(matches!(m.parts[0].kind, PartKind::Other { .. }));
+    }
+
+    #[test]
+    fn parsing_cache_token_engine_dan_step_finish() {
+        let m = to_message(&json!({
+            "info": {
+                "id": "m1",
+                "sessionID": "s1",
+                "role": "assistant",
+                "providerID": "anthropic",
+                "modelID": "claude-sonnet-4-5",
+                "time": { "created": 1000.0, "completed": 2000.0 },
+                "cost": 0.0123,
+                "tokens": {
+                    "input": 120.0,
+                    "output": 45.0,
+                    "reasoning": 10.0,
+                    "cache": { "read": 5000.0, "write": 300.0 }
+                }
+            },
+            "parts": [
+                {
+                    "id": "p1",
+                    "messageID": "m1",
+                    "sessionID": "s1",
+                    "type": "step-finish",
+                    "reason": "stop",
+                    "cost": 0.0123,
+                    "tokens": {
+                        "input": 120.0,
+                        "output": 45.0,
+                        "reasoning": 10.0,
+                        "cache": { "read": 5000.0, "write": 300.0 }
+                    }
+                }
+            ]
+        }))
+        .unwrap();
+        let tk = m.info.tokens.as_ref().unwrap();
+        assert_eq!(tk.input, 120.0);
+        assert_eq!(tk.output, 45.0);
+        assert_eq!(tk.reasoning, 10.0);
+        assert_eq!(tk.cache_read, 5000.0);
+        assert_eq!(tk.cache_write, 300.0);
+        assert_eq!(tk.total, 5475.0);
+        assert!(tk.cache_reported);
+        assert!(matches!(&m.parts[0].kind, PartKind::StepFinish { tokens, .. } if tokens.cache_read == 5000.0 && tokens.cache_write == 300.0 && tokens.cache_reported));
+
+        // Transkrip tanpa objek `cache` (mis. transkrip ACP lama / agent tanpa info cache) -> cache_reported = false
+        let m_no_cache = to_message(&json!({
+            "info": {
+                "id": "m2",
+                "sessionID": "s1",
+                "role": "assistant",
+                "providerID": "acp-antigravity",
+                "modelID": "gemini-4-argon",
+                "time": { "created": 1000.0, "completed": 2000.0 },
+                "tokens": { "input": 50000.0, "output": 400.0, "reasoning": 0.0, "total": 50400.0 }
+            },
+            "parts": []
+        }))
+        .unwrap();
+        let tk2 = m_no_cache.info.tokens.as_ref().unwrap();
+        assert!(!tk2.cache_reported);
+        assert_eq!(tk2.cache_read, 0.0);
+        assert_eq!(tk2.cache_write, 0.0);
     }
 }

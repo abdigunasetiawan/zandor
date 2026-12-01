@@ -180,11 +180,146 @@ fn play_file(_: &std::path::Path, _: f64) -> bool {
     false
 }
 
+/// Identitas notifikasi Windows (AUMID): terpisah penuh antara Zandor Dev dan Zandor rilis.
+pub const APP_USER_MODEL_ID: &str = if cfg!(debug_assertions) { "id.web.zandor.dev" } else { "id.web.zandor.app" };
+#[cfg(any(windows, test))]
+const APP_DISPLAY_NAME: &str = if cfg!(debug_assertions) { "Zandor Dev" } else { "Zandor" };
+#[cfg(any(windows, test))]
+const APP_ICON_PNG: &[u8] = include_bytes!("../../assets/icon.png");
+
+#[cfg(any(windows, test))]
+fn write_toast_icon(dir: &std::path::Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(dir)?;
+    let path = dir.join("toast_icon.png");
+    if std::fs::read(&path).ok().as_deref() != Some(bytes) {
+        std::fs::write(&path, bytes)?;
+    }
+    Ok(path)
+}
+
+#[cfg(any(windows, test))]
+fn clean_win_path(path: &std::path::Path) -> String {
+    let s = path.to_string_lossy();
+    s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
+}
+
+#[cfg(windows)]
+mod win_aumid {
+    use std::path::PathBuf;
+    use std::sync::OnceLock;
+
+    const HKEY_CURRENT_USER: isize = -2147483647i32 as isize;
+    const KEY_WRITE: u32 = 0x20006;
+    const REG_OPTION_NON_VOLATILE: u32 = 0;
+    const REG_SZ: u32 = 1;
+    const ERROR_SUCCESS: u32 = 0;
+
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn RegCreateKeyExW(
+            hkey: isize,
+            lpsubkey: *const u16,
+            reserved: u32,
+            lpclass: *mut u16,
+            dwoptions: u32,
+            samdesired: u32,
+            lpsecurityattributes: *const core::ffi::c_void,
+            phkresult: *mut isize,
+            lpdwdisposition: *mut u32,
+        ) -> u32;
+        fn RegSetValueExW(hkey: isize, lpvaluename: *const u16, reserved: u32, dwtype: u32, lpdata: *const u8, cbdata: u32) -> u32;
+        fn RegCloseKey(hkey: isize) -> u32;
+        #[cfg(test)]
+        fn RegDeleteKeyW(hkey: isize, lpsubkey: *const u16) -> u32;
+    }
+
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn SetCurrentProcessExplicitAppUserModelID(appid: *const u16) -> i32;
+    }
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    fn set_reg_sz(hkey: isize, name: &str, value: &str) -> Result<(), u32> {
+        let k = wide(name);
+        let v = wide(value);
+        // SAFETY: `hkey` adalah handle kunci registry sah; `k` dan `v` berakhiran NUL UTF-16.
+        let rc = unsafe { RegSetValueExW(hkey, k.as_ptr(), 0, REG_SZ, v.as_ptr() as *const u8, (v.len() * 2) as u32) };
+        if rc == ERROR_SUCCESS { Ok(()) } else { Err(rc) }
+    }
+
+    pub(super) fn register_aumid(aumid: &str, display_name: &str, icon_uri: Option<&str>) -> Result<(), u32> {
+        let subkey = wide(&format!(r"Software\Classes\AppUserModelId\{aumid}"));
+        let mut hkey: isize = 0;
+        // SAFETY: `subkey` berakhiran NUL UTF-16; `hkey` ditulis oleh Windows bila berhasil.
+        let rc = unsafe { RegCreateKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, std::ptr::null_mut(), REG_OPTION_NON_VOLATILE, KEY_WRITE, std::ptr::null(), &mut hkey, std::ptr::null_mut()) };
+        if rc != ERROR_SUCCESS {
+            return Err(rc);
+        }
+        let res = set_reg_sz(hkey, "DisplayName", display_name).and_then(|()| match icon_uri {
+            Some(uri) => set_reg_sz(hkey, "IconUri", uri),
+            None => Ok(()),
+        });
+        // SAFETY: `hkey` dibuka oleh RegCreateKeyExW di atas.
+        unsafe { RegCloseKey(hkey) };
+        res
+    }
+
+    #[cfg(test)]
+    pub(super) fn delete_aumid(aumid: &str) -> u32 {
+        let subkey = wide(&format!(r"Software\Classes\AppUserModelId\{aumid}"));
+        // SAFETY: `subkey` berakhiran NUL UTF-16.
+        unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, subkey.as_ptr()) }
+    }
+
+    pub(super) struct NotificationIdentity {
+        pub(super) aumid_registered: bool,
+        pub(super) icon_path: Option<PathBuf>,
+    }
+
+    static IDENTITY: OnceLock<NotificationIdentity> = OnceLock::new();
+
+    pub(super) fn ensure_ready() -> &'static NotificationIdentity {
+        IDENTITY.get_or_init(|| {
+            let id_w = wide(super::APP_USER_MODEL_ID);
+            // SAFETY: `id_w` berakhiran NUL UTF-16.
+            unsafe {
+                let _ = SetCurrentProcessExplicitAppUserModelID(id_w.as_ptr());
+            }
+            let icon_path = super::write_toast_icon(&crate::core::services::app_data_dir(), super::APP_ICON_PNG).ok();
+            let icon_uri = icon_path.as_deref().map(super::clean_win_path);
+            let aumid_registered = register_aumid(super::APP_USER_MODEL_ID, super::APP_DISPLAY_NAME, icon_uri.as_deref()).is_ok();
+            NotificationIdentity { aumid_registered, icon_path }
+        })
+    }
+}
+
+/// Daftarkan identitas aplikasi (AUMID + ikon logo Zandor) untuk notifikasi sistem Windows.
+pub fn init_notifications() {
+    #[cfg(windows)]
+    {
+        let _ = win_aumid::ensure_ready();
+    }
+}
+
 /// Notifikasi sistem (toast Windows). Mengembalikan galat bila tidak bisa ditampilkan.
 #[cfg(windows)]
 pub fn system_notify(title: &str, body: &str) -> Result<(), String> {
-    use tauri_winrt_notification::Toast;
-    Toast::new(Toast::POWERSHELL_APP_ID).title(title).text1(body).show().map_err(|e| e.to_string())
+    use tauri_winrt_notification::{IconCrop, Toast};
+    let id = win_aumid::ensure_ready();
+    let mut toast = if id.aumid_registered {
+        Toast::new(APP_USER_MODEL_ID)
+    } else {
+        let mut fallback = Toast::new(Toast::POWERSHELL_APP_ID);
+        if let Some(p) = &id.icon_path {
+            fallback = fallback.icon(p, IconCrop::Square, APP_DISPLAY_NAME);
+        }
+        fallback
+    };
+    toast = toast.title(title).text1(body);
+    toast.show().map_err(|e| e.to_string())
 }
 #[cfg(not(windows))]
 pub fn system_notify(_: &str, _: &str) -> Result<(), String> {
@@ -200,5 +335,43 @@ mod tests {
         assert_eq!(w.len(), 44 + ((0.67f64 * 44100.) as usize) * 2);
         assert!(super::synth_wav("none", 1.).is_none());
         assert!(!super::play("none", 1., "done"));
+    }
+
+    #[test]
+    fn toast_icon_written_and_idempotent() {
+        let dir = std::env::temp_dir().join(format!("zandor-toast-icon-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let p1 = super::write_toast_icon(&dir, super::APP_ICON_PNG).unwrap();
+        assert!(p1.exists());
+        assert_eq!(std::fs::read(&p1).unwrap(), super::APP_ICON_PNG);
+        assert_eq!(&super::APP_ICON_PNG[0..8], b"\x89PNG\r\n\x1a\n");
+        let p2 = super::write_toast_icon(&dir, super::APP_ICON_PNG).unwrap();
+        assert_eq!(p1, p2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clean_win_path_strips_verbatim_prefix() {
+        assert_eq!(super::clean_win_path(std::path::Path::new(r"\\?\C:\Users\demo\toast_icon.png")), r"C:\Users\demo\toast_icon.png");
+        assert_eq!(super::clean_win_path(std::path::Path::new(r"C:\Users\demo\toast_icon.png")), r"C:\Users\demo\toast_icon.png");
+    }
+
+    #[test]
+    fn dev_aumid_isolated_from_release() {
+        if cfg!(debug_assertions) {
+            assert_eq!(super::APP_USER_MODEL_ID, "id.web.zandor.dev");
+            assert_eq!(super::APP_DISPLAY_NAME, "Zandor Dev");
+        } else {
+            assert_eq!(super::APP_USER_MODEL_ID, "id.web.zandor.app");
+            assert_eq!(super::APP_DISPLAY_NAME, "Zandor");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn register_aumid_roundtrip() {
+        let test_id = format!("id.web.zandor.test.{}", std::process::id());
+        super::win_aumid::register_aumid(&test_id, "Zandor Test", Some(r"C:\Temp\toast_icon.png")).unwrap();
+        assert_eq!(super::win_aumid::delete_aumid(&test_id), 0);
     }
 }

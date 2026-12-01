@@ -5,7 +5,7 @@
 use super::icon::{icon, IconSize};
 use super::tooltip::text_tooltip;
 use super::typo::TypeExt;
-use crate::theme::{rem, Theme, H4, LABEL, P, SMALL};
+use crate::theme::{rem, Theme, H3, H4, LABEL, P, SMALL};
 use gpui::{
     div, prelude::*, px, Animation, AnimationExt, AnyElement, App, ClickEvent, Div, ElementId,
     FontWeight, Hsla, IntoElement, SharedString, Window,
@@ -180,6 +180,38 @@ pub fn section_header(
                 }),
         )
         .when(!actions.is_empty(), |d| d.child(div().flex().flex_none().items_center().gap(t.space(1)).children(actions)))
+        .into_any_element()
+}
+
+// ---------- PageTitle ----------
+
+/// Baris judul halaman penuh (Pemakaian, Memori, Otomasi): diletakkan **di dalam kolom isi** agar sejajar dengan konten.
+/// `[tombol kembali] Judul (+ subjudul redup) …… [aksi]`. Tombol kembali dibuat pemanggil (`icon_button` panah kiri)
+/// karena handler-nya berbeda per halaman. Teks panjang terpotong elipsis; aksi tidak pernah menyusut.
+pub fn page_title(
+    t: &Theme,
+    back: Option<AnyElement>,
+    title: impl Into<SharedString>,
+    subtitle: Option<SharedString>,
+    actions: Vec<AnyElement>,
+) -> AnyElement {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(t.space(2))
+        .min_h(t.rem(rem::CONTROL_MD))
+        .when_some(back, |d, b| d.child(div().flex_none().child(b)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(div().typo(t, H3).truncate().child(title.into()))
+                .when_some(subtitle, |d, s| d.child(div().small(t).text_color(t.colors.fg_muted).truncate().child(s))),
+        )
+        .when(!actions.is_empty(), |d| d.child(div().flex().flex_none().items_center().gap(t.space(2)).children(actions)))
         .into_any_element()
 }
 

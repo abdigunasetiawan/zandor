@@ -181,18 +181,21 @@ impl Colors {
     }
 
     /// Gaya Kaca: permukaan tembus pandang di atas latar jendela buram (alpha, bukan warna baru).
-    /// Teks, border, dan warna status tidak diubah; kontras teks tetap dari `fg`.
-    pub fn glassify(&mut self, dark: bool, clear: bool) {
+    /// `strength` 0..=1 = kekuatan transparansi (0 hampir buram, 1 paling tembus). Teks, border, dan warna
+    /// status tidak diubah; kontras teks tetap dari `fg`. Composer dan gelembung tetap lebih padat agar teks terbaca.
+    pub fn glassify(&mut self, dark: bool, strength: f32) {
+        let s = strength.clamp(0., 1.);
         let k = |x: Hsla, al: f32| Hsla { a: al, ..x };
-        let (base, layer, pop) = if clear { (0.18, 0.24, 0.92) } else if dark { (0.3, 0.38, 0.9) } else { (0.3, 0.4, 0.92) };
+        let base = 1. - 0.9 * s;
+        let layer = base + (1. - base) * 0.2;
         self.frame = k(self.frame, 0.0);
         self.bg = k(self.bg, base);
         self.surface = k(self.surface, layer);
-        self.chrome = k(self.chrome, if clear { 0.14 } else { 0.24 });
+        self.chrome = k(self.chrome, base * 0.85);
         self.raised = k(self.raised, layer);
         self.segment = k(self.segment, layer);
-        self.composer = k(self.composer, pop);
-        self.bubble = k(self.bubble, 0.5);
+        self.composer = k(self.composer, 1. - 0.25 * s);
+        self.bubble = k(self.bubble, 1. - 0.5 * s);
         self.border = k(self.border, if dark { 0.16 } else { 0.14 });
     }
 }
@@ -360,6 +363,16 @@ impl Theme {
             blur_radius: self.rem(blur),
             spread_radius: px(0.),
             inset: false,
+        }
+    }
+    /// Palet seri grafik (satu-satunya sumber warna seri/titik sumber di grafik). Chrome tetap monokrom; seri boleh
+    /// berwarna merek: 0 = netral (OpenCode/lainnya), 1 = Claude (jingga), 2 = Codex (hijau), 3 = Gemini/Antigravity
+    /// (biru), 4 = ungu, 5 = merah muda. Nilai terang digelapkan agar tetap kontras di latar putih.
+    pub fn chart_series(&self) -> [Hsla; 6] {
+        if self.dark {
+            [c(0xb4b4b4), c(0xe0875f), c(0x3fbf8f), c(0x6ea2f7), c(0xb08cf0), c(0xec7fb0)]
+        } else {
+            [c(0x5c5c5c), c(0xc2603a), c(0x15845c), c(0x2f6bd8), c(0x7c4fd0), c(0xc2457e)]
         }
     }
     /// --z-shadow-1: 0 0.0625rem 0.125rem

@@ -167,11 +167,13 @@ impl ChatPanel {
     /// Baris model (ModelRow): pilih, status ping, uji, sematkan.
     fn model_row(&self, t: &Theme, i: &I18n, m: &ModelOption, show_provider: bool, scope: &str, cx: &mut Context<Self>) -> AnyElement {
         let key = model_key(m);
-        let c = self.chat.read(cx);
-        let selected = c.model.as_ref().is_some_and(|r| r.provider_id == m.provider_id && r.model_id == m.model_id);
-        let pinned = c.pinned_models.contains(&key);
+        let cur = self.picker_model(cx).0;
+        let selected = cur.as_ref().is_some_and(|r| r.provider_id == m.provider_id && r.model_id == m.model_id);
+        let pinned = self.chat.read(cx).pinned_models.contains(&key);
         let ping = PingStore::global(cx).read(cx).get(&m.provider_id, &m.model_id).cloned();
         let id = format!("mrow-{scope}-{key}");
+        let row_radius = t.inner_radius(rem::RADIUS_LG, rem::SPACE[1]);
+        let btn_radius = t.rem(rem::RADIUS_SM);
         let pick = {
             let mc = m.clone();
             div()
@@ -179,16 +181,15 @@ impl ChatPanel {
                 .flex()
                 .flex_1()
                 .min_w_0()
+                .min_h(t.rem(rem::CONTROL_MD))
                 .items_center()
                 .gap(t.space(2))
-                .px(t.space(2))
+                .pl(t.space(2))
+                .pr(t.space(1))
                 .py(t.space(1))
-                .rounded(t.inner_radius(rem::RADIUS_LG, rem::SPACE[1]))
                 .cursor_pointer()
-                .hover(|s| s.bg(t.colors.hover))
-                .when(selected, |d| d.bg(t.colors.active))
                 .on_click(cx.listener(move |s, _, _, cx| s.choose_model(&mc, cx)))
-                .child(model_logo(t, cx, Some(&m.provider_id), Some(&m.model_id), &m.provider_name, false, &id))
+                .child(model_logo(t, cx, Some(&m.provider_id), Some(&m.model_id), &m.provider_name, false, &format!("{id}-logo")))
                 .child(
                     div()
                         .flex()
@@ -215,20 +216,29 @@ impl ChatPanel {
         let (pp, pm) = (m.provider_id.clone(), m.model_id.clone());
         let r = ModelRef { provider_id: m.provider_id.clone(), model_id: m.model_id.clone() };
         div()
+            .id(SharedString::from(id.clone()))
+            .w_full()
+            .min_h(t.rem(rem::CONTROL_MD))
             .flex()
             .items_center()
             .gap(t.space(1))
+            .pr(t.space(1))
+            .rounded(row_radius)
+            .when(selected, |d| d.bg(t.colors.active))
+            .when(!selected, |d| d.hover(|s| s.bg(t.colors.hover)))
             .child(pick)
             .children(status)
             .child(
                 icon_button(SharedString::from(format!("{id}-ping")), "ping", i.tp("pv.ping", &[("name", &m.name)]))
                     .size(ControlSize::Sm)
+                    .radius(btn_radius)
                     .disabled(ping == Some(PingState::Pending))
                     .on_click(cx.listener(move |_, _, _, cx| PingStore::global(cx).update(cx, |p, cx| p.ping(&pp, &pm, cx)))),
             )
             .child(
                 icon_button(SharedString::from(format!("{id}-pin")), "pin", i.tp(if pinned { "mp.unpin" } else { "mp.pin" }, &[("name", &m.name)]))
                     .size(ControlSize::Sm)
+                    .radius(btn_radius)
                     .pressed(pinned)
                     .on_click(cx.listener(move |s, _, _, cx| s.chat.update(cx, |c, cx| c.toggle_model_pin(&r, cx)))),
             )
@@ -365,7 +375,7 @@ impl ChatPanel {
                     MpEntry::Empty => crate::ui::empty_state("bot", "", i.t("mp.none")).compact(true).into_any_element(),
                     MpEntry::Sec(id, title, n) => this.section_head(&t, id, title, n, cx),
                     MpEntry::Group(id, name, n, o) => this.group_head(&t, &id, &name, n, o, cx),
-                    MpEntry::Row(m, prov, scope, indent) => div().pb(t.space(1)).when(indent, |d| d.pl(t.space(5))).child(this.model_row(&t, &i, &m, prov, scope, cx)).into_any_element(),
+                    MpEntry::Row(m, prov, scope, indent) => div().w_full().pb(t.space(1)).when(indent, |d| d.pl(t.space(5))).child(this.model_row(&t, &i, &m, prov, scope, cx)).into_any_element(),
                 }
             })
         })
@@ -630,7 +640,7 @@ impl ChatPanel {
             cx.processor(move |this: &mut Self, range: std::ops::Range<usize>, _w, cx| {
                 let t = cx.global::<Theme>().clone();
                 let i = cx.global::<I18n>().clone();
-                range.map(|ix| div().pb(t.space(1)).child(this.model_row(&t, &i, &rows[ix], false, "prov", cx))).collect::<Vec<_>>()
+                range.map(|ix| div().w_full().pb(t.space(1)).child(this.model_row(&t, &i, &rows[ix], false, "prov", cx))).collect::<Vec<_>>()
             }),
         )
         .flex_1()
@@ -944,7 +954,7 @@ mod picker_tests {
     use super::*;
     use crate::netprobe::ProbeResult;
     fn m(p: &str, id: &str, name: &str) -> ModelOption {
-        ModelOption { provider_id: p.into(), provider_name: p.to_uppercase(), model_id: id.into(), name: name.into(), variants: vec![], default_variant: None, context_limit: None, output_limit: None, reasoning: None, tool_call: None, attachment: None, inputs: vec![] }
+        ModelOption { provider_id: p.into(), provider_name: p.to_uppercase(), model_id: id.into(), name: name.into(), variants: vec![], default_variant: None, context_limit: None, output_limit: None, reasoning: None, tool_call: None, attachment: None, inputs: vec![], price: None }
     }
     fn done(ok: bool, kind: &str, ms: u64) -> Option<PingState> {
         Some(PingState::Done(ProbeResult { ok, status: Some(200), latency_ms: ms, models: vec![], info: Default::default(), kind: kind.into(), error: None }))

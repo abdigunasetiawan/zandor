@@ -42,6 +42,7 @@ pub struct Sidebar {
     /// Urutan kustom hasil seret-lepas per kelompok (`projects`, id project, `CHAT_KEY`). Pref `sidebarOrder`.
     order: std::collections::HashMap<String, Vec<String>>,
     open_menu: Option<String>,
+    hovered_row: Option<String>,
     dialog: Option<SbDialog>,
     /// Aktif selama `dialog` terbuka agar webview Browser disembunyikan dan tidak menutupi dialog.
     dialog_modal: Option<crate::ui::ModalGuard>,
@@ -95,6 +96,7 @@ impl Sidebar {
             pinned: crate::core::chat_store::read_pref("sidebarPinned").and_then(|v| serde_json::from_str::<Vec<String>>(&v).ok()).unwrap_or_default().into_iter().collect(),
             order: crate::core::chat_store::read_pref("sidebarOrder").and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default(),
             open_menu: None,
+            hovered_row: None,
             dialog: None,
             dialog_modal: None,
             pstyle: None,
@@ -106,6 +108,18 @@ impl Sidebar {
 
     fn weak(cx: &Context<Self>) -> WeakEntity<Self> {
         cx.entity().downgrade()
+    }
+
+    fn set_hovered_row(&mut self, key: &str, hovered: bool, cx: &mut Context<Self>) {
+        if hovered {
+            if self.hovered_row.as_deref() != Some(key) {
+                self.hovered_row = Some(key.to_string());
+                cx.notify();
+            }
+        } else if self.hovered_row.as_deref() == Some(key) {
+            self.hovered_row = None;
+            cx.notify();
+        }
     }
 
     fn pick_folder(&mut self, cx: &mut Context<Self>) {
@@ -255,6 +269,7 @@ struct Ctx<'a> {
     i: &'a I18n,
     me: WeakEntity<Sidebar>,
     open_menu: Option<String>,
+    hovered_row: Option<String>,
     sel: (Option<String>, Option<String>),
     query: String,
     ind: std::collections::HashMap<String, crate::core::attention::Indicator>,
@@ -316,6 +331,8 @@ impl Render for DragSb {
             .py(t.space(1))
             .rounded(t.rem(rem::RADIUS_MD))
             .bg(t.colors.raised)
+            .text_color(t.colors.fg)
+            .text_size(t.rem(crate::theme::LABEL.size))
             .border_1()
             .border_color(t.colors.border)
             .shadow(t.shadow_2())
@@ -323,9 +340,15 @@ impl Render for DragSb {
     }
 }
 
-/// Penanda lokasi jatuh: garis fokus di atas baris, hanya untuk seretan dari kelompok yang sama.
+/// Penanda lokasi jatuh: garis fokus lurus (tanpa radius sudut atas) di atas baris, hanya untuk seretan dari kelompok yang sama.
 fn drop_marker(group: String) -> impl Fn(gpui::StyleRefinement, &DragSb, &mut Window, &mut App) -> gpui::StyleRefinement + 'static {
-    move |s, d, _, cx| if d.group == group { s.border_t_2().border_color(cx.global::<Theme>().colors.focus) } else { s }
+    move |s, d, _, cx| {
+        if d.group == group {
+            s.rounded_t_none().border_t_2().border_color(cx.global::<Theme>().colors.focus)
+        } else {
+            s
+        }
+    }
 }
 
 #[cfg(test)]
@@ -555,8 +578,8 @@ fn row_base_styled(
     d
 }
 
-/// Tombol ⋯ baris. Bila `pinned`, ikon pin menempati kotak yang sama (kolom kanan) dan digantikan ⋯ saat hover/menu terbuka,
-/// sehingga tidak ada ruang kosong dan ikon kanan tetap satu kolom.
+/// Tombol ⋯ baris. Bila `pinned`, ikon pin menempati kotak yang sama (kolom kanan) dan digantikan ⋯ saat hover/menu terbuka.
+/// Saat tidak di-hover, tidak disematkan, dan menu tertutup, kembalikan `None` agar ikon lain (mis. orkestrator) rapat di ujung kanan.
 fn menu_trigger(
     cx: &Ctx,
     key: String,
@@ -564,53 +587,59 @@ fn menu_trigger(
     pinned: bool,
     label: String,
     on_surface: Option<gpui::Hsla>,
-) -> AnyElement {
+) -> Option<AnyElement> {
     let open = cx.open_menu.as_deref() == Some(key.as_str());
+    let hovered = cx.hovered_row.as_deref() == Some(key.as_str());
+    if !pinned && !open && !hovered {
+        return None;
+    }
+    let pin_color = on_surface.map(|c| c.opacity(0.75)).unwrap_or(cx.t.colors.fg_subtle);
+    if pinned && !open && !hovered {
+        return Some(
+            div()
+                .flex_none()
+                .size(cx.t.rem(rem::CONTROL_SM))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(pin_color)
+                .child(icon("pin").size(IconSize::Sm).color(pin_color))
+                .into_any_element(),
+        );
+    }
     let me = cx.me.clone();
     let me2 = cx.me.clone();
     let k2 = key.clone();
-    let pin_color = on_surface.map(|c| c.opacity(0.75)).unwrap_or(cx.t.colors.fg_subtle);
-    // Pin = saudara (bukan anak) tombol: `invisible` pada tombol ikut menyembunyikan anak-anaknya.
-    let pin_overlay = (pinned && !open).then(|| {
+    Some(
         div()
-            .absolute()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_color(pin_color)
-            .group_hover("row", |s| s.invisible())
-            .child(icon("pin").size(IconSize::Sm).color(pin_color))
-    });
-    let trigger = div()
-        .relative()
-        .flex_none()
-        .when(!open, |d| d.invisible().group_hover("row", |s| s.visible()))
-        .child(
-            icon_button(SharedString::from(format!("mt-{key}")), "more", label)
-                .variant(ButtonVariant::Ghost)
-                .size(ControlSize::Sm)
-                .on_surface(on_surface)
-                .pressed(open)
-                .on_click(move |_, _, cx| {
-                    let k = k2.clone();
-                    me.update(cx, |s, cx| {
-                        s.open_menu = if s.open_menu.as_deref() == Some(k.as_str()) { None } else { Some(k) };
+            .relative()
+            .flex_none()
+            .child(
+                icon_button(SharedString::from(format!("mt-{key}")), "more", label)
+                    .variant(ButtonVariant::Ghost)
+                    .size(ControlSize::Sm)
+                    .on_surface(on_surface)
+                    .pressed(open)
+                    .on_click(move |_, _, cx| {
+                        let k = k2.clone();
+                        me.update(cx, |s, cx| {
+                            s.open_menu = if s.open_menu.as_deref() == Some(k.as_str()) { None } else { Some(k) };
+                            cx.notify();
+                        })
+                        .ok();
+                    }),
+            )
+            .when(open, |d| {
+                d.child(menu_popup(SharedString::from(format!("m-{key}")), cx.t, entries, Anchor::TopRight, move |_, cx| {
+                    me2.update(cx, |s, cx| {
+                        s.open_menu = None;
                         cx.notify();
                     })
                     .ok();
-                }),
-        )
-        .when(open, |d| {
-            d.child(menu_popup(SharedString::from(format!("m-{key}")), cx.t, entries, Anchor::TopRight, move |_, cx| {
-                me2.update(cx, |s, cx| {
-                    s.open_menu = None;
-                    cx.notify();
-                })
-                .ok();
-            }))
-        });
-    div().relative().flex_none().children(pin_overlay).child(trigger).into_any_element()
+                }))
+            })
+            .into_any_element(),
+    )
 }
 
 /// Titik status sesi (port SessionDot): idle redup, bekerja = indikator grid, butuh aksi = titik berdenyut,
@@ -670,12 +699,20 @@ fn session_row(cx: &Ctx, key: &str, s: &SessionInfo) -> AnyElement {
         .danger(),
     ];
     let me = cx.me.clone();
+    let hme = cx.me.clone();
     let (k, id) = (key.to_string(), s.id.clone());
+    let skey = format!("s:{key}:{}", s.id);
+    let hskey = skey.clone();
+    let s_hovered = cx.hovered_row.as_deref() == Some(skey.as_str()) || cx.open_menu.as_deref() == Some(skey.as_str());
     let drag = DragSb { group: key.to_string(), id: s.id.clone(), label: title.clone().into() };
     let (dg, did) = (key.to_string(), s.id.clone());
     let dme = cx.me.clone();
     row_base(t, format!("s-{key}-{}", s.id), active)
         .text_color(t.colors.fg)
+        .on_hover(move |h, _, cx| {
+            let k = hskey.clone();
+            hme.update(cx, |sb, cx| sb.set_hovered_row(&k, *h, cx)).ok();
+        })
         .on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone()))
         .drag_over::<DragSb>(drop_marker(key.to_string()))
         .on_drop(move |d: &DragSb, _, cx| {
@@ -693,31 +730,46 @@ fn session_row(cx: &Ctx, key: &str, s: &SessionInfo) -> AnyElement {
         })
         .child(session_dot(t, cx.i, cx.ind.get(&s.id).copied().unwrap_or(crate::core::attention::Indicator::Idle), &s.id))
         .child(div().flex_1().min_w_0().truncate().child(title.clone()))
-        .children(cx.orch.main.contains(&s.id).then(|| {
-            div()
-                .id(SharedString::from(format!("smain-{}", s.id)))
-                .flex_none()
-                .tooltip(crate::ui::tooltip::text_tooltip(cx.i.t("orch.mainSession").into()))
-                .child(icon("bot").size(IconSize::Sm).color(t.colors.fg_subtle))
-        }))
-        .children(cx.orch.children.get(&s.id).map(|tasks| {
-            let open = nest_open(cx.orch.nest.get(&s.id).copied(), tasks);
-            let me = cx.me.clone();
-            let sid = s.id.clone();
-            icon_button(SharedString::from(format!("snest-{}", s.id)), if open { "chevron_down" } else { "chevron_right" }, cx.i.t(if open { "orch.collapseChildren" } else { "orch.expandChildren" }))
-                .variant(ButtonVariant::Ghost)
-                .size(ControlSize::Sm)
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    let sid = sid.clone();
-                    me.update(cx, |sb, cx| {
-                        sb.nest.insert(sid, !open);
-                        cx.notify();
+        .when(s_hovered || is_pinned, |d| {
+            d.child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(t.space(1))
+                    .when(s_hovered, |d| {
+                        d.children(cx.orch.main.contains(&s.id).then(|| {
+                            div()
+                                .id(SharedString::from(format!("smain-{}", s.id)))
+                                .flex_none()
+                                .size(t.rem(rem::CONTROL_SM))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .tooltip(crate::ui::tooltip::text_tooltip(cx.i.t("orch.mainSession").into()))
+                                .child(icon("bot").size(IconSize::Sm).color(t.colors.fg_subtle))
+                        }))
+                        .children(cx.orch.children.get(&s.id).map(|tasks| {
+                            let open = nest_open(cx.orch.nest.get(&s.id).copied(), tasks);
+                            let me = cx.me.clone();
+                            let sid = s.id.clone();
+                            icon_button(SharedString::from(format!("snest-{}", s.id)), if open { "chevron_down" } else { "chevron_right" }, cx.i.t(if open { "orch.collapseChildren" } else { "orch.expandChildren" }))
+                                .variant(ButtonVariant::Ghost)
+                                .size(ControlSize::Sm)
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    let sid = sid.clone();
+                                    me.update(cx, |sb, cx| {
+                                        sb.nest.insert(sid, !open);
+                                        cx.notify();
+                                    })
+                                    .ok();
+                                })
+                        }))
                     })
-                    .ok();
-                })
-        }))
-        .child(menu_trigger(cx, format!("s:{key}:{}", s.id), entries, is_pinned, cx.i.tp("sb.menuFor", &[("name", &title)]), None))
+                    .children(menu_trigger(cx, skey, entries, is_pinned, cx.i.tp("sb.menuFor", &[("name", &title)]), None)),
+            )
+        })
         .into_any_element()
 }
 
@@ -803,7 +855,7 @@ fn child_row(cx: &Ctx, key: &str, tk: &crate::core::orchestrator::DelegatedTask)
 
 fn section_head(t: &Theme, (label, n): (String, usize), extra: Vec<AnyElement>) -> AnyElement {
     div()
-        .pr(t.space(1))
+        .pr(t.space(2))
         .mt(t.space(2))
         .mb(t.space(1))
         .child(section_header(t, label, Some(n), extra))
@@ -863,7 +915,7 @@ impl Render for Sidebar {
                 }
             }
         }
-        let ctx = Ctx { t: &t, i: &i, me: me.clone(), open_menu: self.open_menu.clone(), sel, query, ind, pinned: self.pinned.clone(), order: self.order.clone(), orch };
+        let ctx = Ctx { t: &t, i: &i, me: me.clone(), open_menu: self.open_menu.clone(), hovered_row: self.hovered_row.clone(), sel, query, ind, pinned: self.pinned.clone(), order: self.order.clone(), orch };
         let mut projects = projects;
         arrange(&mut projects, |p| p.id.clone(), self.order.get("projects").map(Vec::as_slice).unwrap_or(&[]), |p| self.pinned.contains(&format!("p:{}", p.id)));
 
@@ -1083,7 +1135,11 @@ impl Render for Sidebar {
                             .when(row_active, |d| d.bg(active_sheen))
                             .when(!row_active, |d| d.group_hover("row", move |s| s.bg(hover_sheen)))
                     });
+                    let pkey = format!("p:{}", p.id);
+                    let hpkey = pkey.clone();
+                    let p_hovered = self.hovered_row.as_deref() == Some(pkey.as_str()) || self.open_menu.as_deref() == Some(pkey.as_str());
                     let row = row_base_styled(&t, format!("p-{}", p.id), row_active, has_custom_bg, pfg)
+                        .on_hover(cx.listener(move |s, h, _, cx| s.set_hovered_row(&hpkey, *h, cx)))
                         .on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone()))
                         .drag_over::<DragSb>(drop_marker("projects".into()))
                         .on_drop(move |d: &DragSb, _, cx| {
@@ -1109,40 +1165,57 @@ impl Render for Sidebar {
                             (None, None) => super::project_style_dialog::tinted(icon(if open { "folder_open" } else { "folder" }).size(IconSize::Md), pfg).into_any_element(),
                         })
                         .child(div().flex_1().min_w_0().truncate().child(p.name.clone()))
-                        .children(p_orch.then(|| {
-                            div()
-                                .id(SharedString::from(format!("porch-{}", p.id)))
-                                .flex_none()
-                                .tooltip(crate::ui::tooltip::text_tooltip(i.t("orch.badge").into()))
-                                .child(icon("bot").size(IconSize::Sm).color(pfg.unwrap_or(t.colors.fg_subtle)))
-                        }))
-                        .children(p.engine.as_ref().map(|eid| {
-                            use crate::core::projects::RemoteStatus;
-                            let st = ProjectStore::global(cx).read(cx);
-                            let name = st.remote_by_id(eid).map(|r| r.name.clone()).unwrap_or_else(|| eid.clone());
-                            let (status, color) = match st.remote_status.get(eid) {
-                                Some(RemoteStatus::Ready(v)) => (i.tp("remote.ready", &[("version", if v.is_empty() { "?" } else { v })]), t.colors.success),
-                                Some(RemoteStatus::Error(e)) => (format!("{}: {e}", i.t("remote.failed")), t.colors.danger),
-                                _ => (i.t("remote.checking"), t.colors.fg_subtle),
-                            };
-                            let tip = format!("{} · {status}", i.tp("remote.badge", &[("name", &name)]));
-                            div()
-                                .id(SharedString::from(format!("prm-{}", p.id)))
-                                .flex_none()
-                                .text_color(color)
-                                .tooltip(crate::ui::tooltip::text_tooltip(tip.into()))
-                                .child(icon("globe").size(IconSize::Sm))
-                        }))
-                        .child(
-                            div().flex_none().invisible().group_hover("row", |s| s.visible()).child(
-                                icon_button(SharedString::from(format!("pn-{}", p.id)), "plus", i.tp("sb.newSessionIn", &[("name", &p.name)]))
-                                    .variant(ButtonVariant::Ghost)
-                                    .size(ControlSize::Sm)
-                                    .on_surface(pfg)
-                                    .on_click(cx.listener(move |s, _, _, cx| s.new_session(pid2.clone(), cx))),
-                            ),
-                        )
-                        .child(menu_trigger(&ctx, format!("p:{}", p.id), entries, p_pinned, i.tp("sb.menuFor", &[("name", &p.name)]), pfg));
+                        .when(p_hovered || p_pinned, |d| {
+                            d.child(
+                                div()
+                                    .flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .gap(t.space(1))
+                                    .when(p_hovered, |d| {
+                                        d.children(p_orch.then(|| {
+                                            div()
+                                                .id(SharedString::from(format!("porch-{}", p.id)))
+                                                .flex_none()
+                                                .size(t.rem(rem::CONTROL_SM))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .tooltip(crate::ui::tooltip::text_tooltip(i.t("orch.badge").into()))
+                                                .child(icon("bot").size(IconSize::Sm).color(pfg.unwrap_or(t.colors.fg_subtle)))
+                                        }))
+                                        .children(p.engine.as_ref().map(|eid| {
+                                            use crate::core::projects::RemoteStatus;
+                                            let st = ProjectStore::global(cx).read(cx);
+                                            let name = st.remote_by_id(eid).map(|r| r.name.clone()).unwrap_or_else(|| eid.clone());
+                                            let (status, color) = match st.remote_status.get(eid) {
+                                                Some(RemoteStatus::Ready(v)) => (i.tp("remote.ready", &[("version", if v.is_empty() { "?" } else { v })]), t.colors.success),
+                                                Some(RemoteStatus::Error(e)) => (format!("{}: {e}", i.t("remote.failed")), t.colors.danger),
+                                                _ => (i.t("remote.checking"), t.colors.fg_subtle),
+                                            };
+                                            let tip = format!("{} · {status}", i.tp("remote.badge", &[("name", &name)]));
+                                            div()
+                                                .id(SharedString::from(format!("prm-{}", p.id)))
+                                                .flex_none()
+                                                .size(t.rem(rem::CONTROL_SM))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .text_color(color)
+                                                .tooltip(crate::ui::tooltip::text_tooltip(tip.into()))
+                                                .child(icon("globe").size(IconSize::Sm))
+                                        }))
+                                        .child(
+                                            icon_button(SharedString::from(format!("pn-{}", p.id)), "plus", i.tp("sb.newSessionIn", &[("name", &p.name)]))
+                                                .variant(ButtonVariant::Ghost)
+                                                .size(ControlSize::Sm)
+                                                .on_surface(pfg)
+                                                .on_click(cx.listener(move |s, _, _, cx| s.new_session(pid2.clone(), cx))),
+                                        )
+                                    })
+                                    .children(menu_trigger(&ctx, pkey, entries, p_pinned, i.tp("sb.menuFor", &[("name", &p.name)]), pfg)),
+                            )
+                        });
                     inner = inner.child(row.mt(t.space(if first_project { 0 } else { 1 })));
                     first_project = false;
                     if open {
@@ -1186,6 +1259,7 @@ impl Render for Sidebar {
             entry(i.t("settings.title"), nav("/settings")).icon("settings"),
             entry(i.t("pv.manage"), nav("/settings/models")).icon("globe"),
             entry(i.t("mem.manage"), nav("/memory")).icon("brain"),
+            entry(i.t("usage.page.menu"), nav("/usage")).icon("activity"),
             entry(i.t("cmd.appearance"), nav("/appearance")).icon("eye"),
         ];
         let foot = div()

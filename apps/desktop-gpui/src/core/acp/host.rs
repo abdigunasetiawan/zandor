@@ -429,6 +429,7 @@ impl AcpHost {
                     tool_call: Some(true),
                     attachment: Some(m.image),
                     inputs: if m.image { vec!["text".into(), "image".into()] } else { vec!["text".into()] },
+                    price: None,
                 });
             }
         }
@@ -611,6 +612,31 @@ impl AcpHost {
         }
         let mut st = lock(&self.0.st);
         self.load_sess(&mut st, zsid, None).messages.iter().filter_map(to_message).collect()
+    }
+
+    /// Daftar semua sesi ACP yang tersimpan di `<app_data>/acp/sessions/*.json` sebagai `(session_id, dir)`.
+    /// Dipakai oleh backfill ledger pemakaian agar riwayat ACP tetap terpindai meski tidak terambil dari engine.
+    pub fn stored_sessions(&self) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        let Ok(entries) = std::fs::read_dir(self.0.root.join("sessions")) else {
+            return out;
+        };
+        for ent in entries.flatten() {
+            let p = ent.path();
+            if p.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            let Some(stem) = p.file_stem().and_then(|s| s.to_str()).filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            let dir = std::fs::read_to_string(&p)
+                .ok()
+                .and_then(|t| serde_json::from_str::<SessFile>(&t).ok())
+                .map(|f| f.dir)
+                .unwrap_or_default();
+            out.push((stem.to_string(), dir));
+        }
+        out
     }
 
     /// Perubahan berkas dari tool edit/write agent ACP (OpenCode tidak melihatnya, jadi diff sesi engine kosong).
@@ -1302,7 +1328,11 @@ impl AcpHost {
                         "max_tokens" => "length",
                         other => other,
                     });
-                    if let Some(tk) = res.get("usage").and_then(convert::tokens_from_usage) {
+                    if let Some(tk) = res
+                        .get("usage")
+                        .or_else(|| res.pointer("/_meta/quota/token_count"))
+                        .and_then(convert::tokens_from_usage)
+                    {
                         m["info"]["tokens"] = tk;
                     }
                     if stop == "cancelled" || turn.cancelled {

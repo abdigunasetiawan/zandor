@@ -29,16 +29,24 @@ pub struct Select {
     flat_left: bool,
     /// Hanya ikon depan (label + chevron disembunyikan) — untuk ruang sempit; wajib ada `lead_icon`.
     icon_only: bool,
+    /// Samakan tinggi pemicu dengan `TextInput` (`input_height_rem()`), cocok untuk form yang sejajar input teks.
+    match_input: bool,
 }
 
 /// `items`: (nilai, label).
 pub fn select(id: impl Into<ElementId>, items: Vec<(SharedString, SharedString)>, value: impl Into<SharedString>) -> Select {
-    Select { id: id.into(), items, value: value.into(), size: ControlSize::Sm, disabled: false, on_change: None, icons: None, pill: false, lead: None, lead_color: None, descs: None, up: false, flat_left: false, icon_only: false }
+    Select { id: id.into(), items, value: value.into(), size: ControlSize::Sm, disabled: false, on_change: None, icons: None, pill: false, lead: None, lead_color: None, descs: None, up: false, flat_left: false, icon_only: false, match_input: false }
 }
 
 impl Select {
     pub fn size(mut self, s: ControlSize) -> Self {
         self.size = s;
+        self
+    }
+    /// Samakan tinggi dengan `TextInput` default (`ControlSize::Md`, 36px) agar sejajar di dalam form.
+    pub fn match_input(mut self) -> Self {
+        self.size = ControlSize::Md;
+        self.match_input = true;
         self
     }
     pub fn disabled(mut self, d: bool) -> Self {
@@ -98,7 +106,7 @@ impl RenderOnce for Select {
                     .flex()
                     .items_center()
                     .gap(t.space(2))
-                    .h(t.rem(self.size.height_rem()))
+                    .h(t.rem(if self.match_input && !self.pill { self.size.input_height_rem() } else { self.size.height_rem() }))
                     .when(!self.pill, |d| d.min_w(t.rem(rem::SPACE[7] * 2.5)).px(t.space(3)).border_color(t.colors.border_soft).rounded(t.rem(rem::RADIUS_MD)).bg(if is_open { t.colors.hover } else { t.colors.surface }))
                     .when(self.pill, |d| d.flex_none().gap(t.space(1)).px(t.space(2)).border_color(t.colors.border_soft).rounded_full().when(is_open, |d| d.bg(t.colors.hover)))
                     .when(self.flat_left, |d| d.rounded_tl_none().rounded_bl_none().rounded_tr_full().rounded_br_full().border_color(gpui::transparent_black()))

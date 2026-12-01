@@ -113,6 +113,31 @@ impl DesignSystemPage {
     }
 }
 
+/// Demo komponen grafik `ui::chart` dengan pola nilai deterministik (bukan data pemakaian).
+fn chart_demo(t: &Theme) -> AnyElement {
+    use crate::ui::chart::{area_chart, heat_legend, heatmap, segment_bar, ChartSeries, HeatCell};
+    let p = t.chart_series();
+    let wave = |k: f64, a: f64| (0..14).map(|x| (a * (1.2 + ((x as f64) * k).sin())).max(0.)).collect::<Vec<_>>();
+    let cols = (0..20)
+        .map(|w| std::array::from_fn(|d| Some(HeatCell { level: ((w * 7 + d) * 37 % 5) as u8, tip: format!("{w}/{d}").into() })))
+        .collect::<Vec<_>>();
+    div()
+        .flex()
+        .flex_col()
+        .gap(t.space(4))
+        .w_full()
+        .child(
+            area_chart("ds-chart", vec![ChartSeries { color: p[1], values: wave(0.6, 3.) }, ChartSeries { color: p[3], values: wave(0.9, 2.) }])
+                .x_labels(vec!["1".into(), "7".into(), "14".into()])
+                .tooltips((1..=14).map(|n| format!("#{n}").into()).collect())
+                .height_rem(8.),
+        )
+        .child(segment_bar(t, &[(4., p[3]), (2., p[2]), (1., p[4]), (3., p[1])]))
+        .child(heatmap("ds-heat", cols, t.colors.accent))
+        .child(heat_legend(t, t.colors.accent, "−", "+"))
+        .into_any_element()
+}
+
 fn section(t: &Theme, id: &str, title: &str, subtitle: &str, body: impl IntoElement) -> AnyElement {
     div()
         .id(SharedString::from(format!("ds-{id}")))
@@ -674,6 +699,7 @@ impl DesignSystemPage {
                             .children([WorkingVariant::Wave, WorkingVariant::Ripple, WorkingVariant::Orbit, WorkingVariant::Grid].into_iter().enumerate().map(|(n, v)| working(format!("ds-w{n}")).variant(v))),
                     ),
             ))
+            .child(demo(t, "Chart (area, segment bar, heatmap)", chart_demo(t)))
             .child(demo(
                 t,
                 "ProgressBar, Kbd, Avatar, Skeleton & Divider",

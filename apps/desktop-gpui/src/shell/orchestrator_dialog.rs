@@ -83,7 +83,7 @@ impl OrchestratorDialog {
             .into_iter()
             .map(|r| RoleEdit {
                 name: input(cx, &r.name, i.t("orch.role.namePh"), false),
-                desc: input(cx, &r.description, i.t("orch.role.descPh"), false),
+                desc: input(cx, &r.description, i.t("orch.role.descPh"), true),
                 instr: input(cx, &r.instructions, i.t("orch.role.instrPh"), true),
                 variant: input(cx, r.variant.as_deref().unwrap_or(""), i.t("orch.role.variantPh"), false),
                 role: r,
@@ -129,7 +129,7 @@ impl OrchestratorDialog {
         };
         self.roles.push(RoleEdit {
             name: input(cx, &role.name, i.t("orch.role.namePh"), false),
-            desc: input(cx, "", i.t("orch.role.descPh"), false),
+            desc: input(cx, "", i.t("orch.role.descPh"), true),
             instr: input(cx, "", i.t("orch.role.instrPh"), true),
             variant: input(cx, "", i.t("orch.role.variantPh"), false),
             role,
@@ -213,7 +213,7 @@ impl OrchestratorDialog {
                 items.push((cur_key.clone().into(), cur_key.clone().into()));
             }
             let me = cx.entity().downgrade();
-            let model_sel = select(SharedString::from(format!("orr-model-{ix}")), items, cur_key).on_change({
+            let model_sel = select(SharedString::from(format!("orr-model-{ix}")), items, cur_key).match_input().on_change({
                 let me = me.clone();
                 move |v, _, cx| {
                     me.update(cx, |s, cx| {
@@ -231,7 +231,7 @@ impl OrchestratorDialog {
             for m in crate::core::composer::PERMISSION_MODES {
                 perm_items.push((m.into(), i.t(&format!("chat.mode.{m}")).into()));
             }
-            let perm_sel = select(SharedString::from(format!("orr-perm-{ix}")), perm_items, r.role.permission_mode.clone().unwrap_or_default()).on_change({
+            let perm_sel = select(SharedString::from(format!("orr-perm-{ix}")), perm_items, r.role.permission_mode.clone().unwrap_or_default()).match_input().on_change({
                 let me = me.clone();
                 move |v, _, cx| {
                     me.update(cx, |s, cx| {
@@ -244,7 +244,7 @@ impl OrchestratorDialog {
                 }
             });
             let iso_items: Vec<(SharedString, SharedString)> = vec![("shared".into(), i.t("orch.iso.shared").into()), ("worktree".into(), i.t("orch.iso.worktree").into())];
-            let iso_sel = select(SharedString::from(format!("orr-iso-{ix}")), iso_items, r.role.isolation.as_str()).on_change({
+            let iso_sel = select(SharedString::from(format!("orr-iso-{ix}")), iso_items, r.role.isolation.as_str()).match_input().on_change({
                 let me = me.clone();
                 move |v, _, cx| {
                     me.update(cx, |s, cx| {
@@ -275,7 +275,7 @@ impl OrchestratorDialog {
                     .pt(t.space(1))
                     .pb(t.space(3))
                     .child(div().flex().gap(t.space(3)).child(col(lbl(i.t("orch.role.name")).into_any_element(), r.name.clone().into_any_element())).child(col(lbl(i.t("orch.role.model")).into_any_element(), model_sel.into_any_element())))
-                    .child(col(lbl(i.t("orch.role.desc")).into_any_element(), r.desc.clone().into_any_element()))
+                    .child(col(lbl(i.t("orch.role.desc")).into_any_element(), div().max_h(t.rem(6.)).child(r.desc.clone()).into_any_element()))
                     .child(
                         div()
                             .flex()

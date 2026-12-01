@@ -18,6 +18,9 @@ const RENEW_COOLDOWN_MS: i64 = 60_000;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const CLI_RENEW_TIMEOUT: Duration = Duration::from_secs(12);
+const HOUR_MS: i64 = 3_600_000;
+const FIVE_HOURS_MS: i64 = 5 * HOUR_MS;
+const SEVEN_DAYS_MS: i64 = 7 * 24 * HOUR_MS;
 
 /// Satu jendela kuota/limit (mis. Sesi 5 jam, Mingguan, Kredit, Saldo, atau batas permintaan/token).
 #[derive(Clone, Debug, PartialEq)]
@@ -32,6 +35,9 @@ pub struct QuotaWindow {
     pub detail: Option<String>,
     /// Waktu reset berikutnya (epoch ms).
     pub resets_at_ms: Option<i64>,
+    /// Panjang jendela kuota dalam milidetik (mis. 5 jam, 7 hari) bila diketahui dari API atau jelas
+    /// dari jenis jendelanya; `None` bila tidak diketahui (mis. saldo/kredit tanpa periode reset).
+    pub period_ms: Option<i64>,
     /// Petunjuk keluarga model untuk memprioritaskan jendela yang relevan dengan model aktif (huruf kecil).
     pub model_hint: Option<String>,
 }
@@ -69,6 +75,10 @@ impl Default for QuotaEntry {
 
 pub struct QuotaStore {
     entries: HashMap<String, QuotaEntry>,
+    /// Daftar `provider_id` yang dilaporkan terhubung (`connected`) oleh engine OpenCode (`/provider`).
+    connected_providers: Vec<String>,
+    connected_in_flight: bool,
+    connected_synced: bool,
 }
 
 struct QuotaHandle(Entity<QuotaStore>);
@@ -76,8 +86,25 @@ impl Global for QuotaHandle {}
 
 impl QuotaStore {
     pub fn init(cx: &mut App) -> Entity<Self> {
-        let entity = cx.new(|_| Self { entries: HashMap::new() });
+        let entity = cx.new(|_| Self {
+            entries: HashMap::new(),
+            connected_providers: Vec::new(),
+            connected_in_flight: false,
+            connected_synced: false,
+        });
         cx.set_global(QuotaHandle(entity.clone()));
+
+        if let Some(projects) = crate::core::projects::ProjectStore::try_global(cx) {
+            let weak = entity.downgrade();
+            cx.observe(&projects, move |_, cx| {
+                if let Some(store) = weak.upgrade() {
+                    store.update(cx, |s, cx| s.sync_connected(false, cx));
+                }
+            })
+            .detach();
+            entity.update(cx, |s, cx| s.sync_connected(false, cx));
+        }
+
         entity
     }
 
@@ -92,6 +119,64 @@ impl QuotaStore {
 
     pub fn get(&self, provider_id: &str) -> Option<&QuotaEntry> {
         self.entries.get(provider_id)
+    }
+
+    /// Semua entri kuota yang sudah pernah dimuat/diperiksa (untuk tampilan halaman Batas/Usage).
+    #[allow(dead_code)]
+    pub fn entries(&self) -> &HashMap<String, QuotaEntry> {
+        &self.entries
+    }
+
+    /// Segarkan daftar provider terhubung dari engine OpenCode (`/provider`) di latar secara non-blocking.
+    fn sync_connected(&mut self, force: bool, cx: &mut Context<Self>) {
+        if self.connected_in_flight || (!force && self.connected_synced) {
+            return;
+        }
+        let Some(api) = crate::core::projects::ProjectStore::try_global(cx).and_then(|p| p.read(cx).api()) else {
+            return;
+        };
+        self.connected_in_flight = true;
+        let task = cx.background_spawn(async move {
+            api.list_catalog().map(|list| {
+                list.into_iter()
+                    .filter(|c| c.connected && !c.id.is_empty())
+                    .map(|c| c.id)
+                    .collect::<Vec<String>>()
+            })
+        });
+        cx.spawn(async move |this, cx| {
+            let res = task.await;
+            this.update(cx, |s, cx| {
+                s.connected_in_flight = false;
+                if let Ok(list) = res {
+                    s.connected_synced = true;
+                    if s.connected_providers != list {
+                        s.connected_providers = list;
+                        cx.notify();
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Pastikan kuota seluruh `provider_ids` yang diberikan sudah dimuat (memakai TTL 90 detik).
+    #[allow(dead_code)]
+    pub fn ensure_many(&mut self, provider_ids: &[String], cx: &mut Context<Self>) {
+        self.sync_connected(false, cx);
+        for pid in provider_ids {
+            self.ensure(pid, cx);
+        }
+    }
+
+    /// Paksa muat ulang kuota seluruh `provider_ids` yang diberikan.
+    #[allow(dead_code)]
+    pub fn refresh_many(&mut self, provider_ids: &[String], cx: &mut Context<Self>) {
+        self.sync_connected(true, cx);
+        for pid in provider_ids {
+            self.refresh(pid, cx);
+        }
     }
 
     /// Muat kuota provider bila belum pernah dicek atau sudah lebih tua dari TTL.
@@ -164,6 +249,163 @@ impl QuotaStore {
         })
         .detach();
     }
+}
+
+/// Ringkasan satu provider tersimpan di `ProviderStore` untuk penyaringan daftar tab Batas.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConfiguredProviderInfo {
+    pub id: String,
+    pub kind: Kind,
+    pub has_base_url: bool,
+}
+
+/// Apakah `provider_id` didukung oleh pembaca kuota bawaan (agent ACP atau provider API builtin yang
+/// memiliki endpoint saldo/kredit di `quota.rs`).
+pub fn supports_builtin_quota(provider_id: &str) -> bool {
+    matches!(provider_id, "acp-claude" | "acp-codex" | "acp-antigravity")
+        || known_builtin_base_url(provider_id).is_some()
+}
+
+/// Fungsi murni penentu daftar `provider_id` untuk tab **Batas**.
+///
+/// Menggabungkan tiga sumber tanpa memasukkan provider yang tidak relevan (tanpa pembaca & tanpa pemakaian):
+/// (a) `detected_acp`: agent ACP yang terpasang/terdeteksi (CLI/adaptor tersedia atau diaktifkan),
+/// (b) `connected_engine` dan `configured`: provider yang terhubung di engine OpenCode atau tersimpan di
+///     `ProviderStore` **dan** didukung oleh pembaca kuota (`acp-*`, builtin ber-API kuota seperti
+///     OpenRouter/DeepSeek/Moonshot/SiliconFlow, atau endpoint `Kind::Custom` yang memiliki `base_url`),
+/// (c) `ledger_providers`: seluruh `provider_id` yang pernah tercatat di ledger pemakaian Usage.
+///
+/// Hasil dideduplikasi dengan urutan stabil: agent ACP terlebih dahulu (mengikuti urutan definisi
+/// `crate::core::acp::agents::AGENTS`, lalu `acp-*` lain secara alfabetis), diikuti provider lainnya alfabetis.
+pub fn collect_limit_providers(
+    detected_acp: &[String],
+    connected_engine: &[String],
+    configured: &[ConfiguredProviderInfo],
+    ledger_providers: &[String],
+) -> Vec<String> {
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut out: Vec<String> = Vec::new();
+    let mut push = |raw: &str| {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let key = trimmed.to_ascii_lowercase();
+        if seen.insert(key) {
+            out.push(trimmed.to_string());
+        }
+    };
+
+    // (a) Agent ACP yang terpasang/terdeteksi
+    for pid in detected_acp {
+        push(pid);
+    }
+
+    // (b1) Provider tersimpan di ProviderStore yang didukung pembaca kuota
+    let mut custom_with_url: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for p in configured {
+        let pid = p.id.trim();
+        if pid.is_empty() {
+            continue;
+        }
+        match p.kind {
+            Kind::Local => {}
+            Kind::Custom => {
+                if p.has_base_url {
+                    custom_with_url.insert(pid.to_ascii_lowercase());
+                    push(pid);
+                }
+            }
+            Kind::Builtin => {
+                if supports_builtin_quota(pid) || p.has_base_url {
+                    push(pid);
+                }
+            }
+        }
+    }
+
+    // (b2) Provider terhubung di engine/OpenCode (atau lewat env var) yang didukung pembaca kuota
+    for pid in connected_engine {
+        let trimmed = pid.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if supports_builtin_quota(trimmed) || custom_with_url.contains(&trimmed.to_ascii_lowercase()) {
+            push(trimmed);
+        }
+    }
+
+    // (c) Provider yang pernah dipakai di ledger Usage
+    for pid in ledger_providers {
+        push(pid);
+    }
+
+    let acp_order = |pid: &str| -> (u8, usize, String) {
+        let lower = pid.to_ascii_lowercase();
+        if let Some(idx) = crate::core::acp::agents::AGENTS
+            .iter()
+            .position(|a| a.provider_id.eq_ignore_ascii_case(pid))
+        {
+            (0, idx, lower)
+        } else if lower.starts_with("acp-") {
+            (1, usize::MAX, lower)
+        } else {
+            (2, usize::MAX, lower)
+        }
+    };
+    out.sort_by(|a, b| acp_order(a).cmp(&acp_order(b)).then_with(|| a.cmp(b)));
+    out
+}
+
+/// Daftar `provider_id` untuk tab **Batas** pada halaman Pemakaian:
+/// (a) agent ACP yang terpasang/terdeteksi, (b) provider yang terhubung di engine/OpenCode atau tersimpan di
+/// `ProviderStore` yang didukung pembaca kuota, dan (c) provider yang tercatat di ledger Usage.
+/// Dideduplikasi dengan urutan stabil: ACP dulu, lalu lainnya alfabetis.
+pub fn limit_providers(cx: &App) -> Vec<String> {
+    let host = crate::core::acp::host();
+    let detected_acp: Vec<String> = crate::core::acp::agents::AGENTS
+        .iter()
+        .filter(|def| {
+            host.status(def.id)
+                .is_some_and(|st| st.enabled || st.cli.is_some() || st.launch.is_ok())
+        })
+        .map(|def| def.provider_id.to_string())
+        .collect();
+
+    let mut connected_engine: Vec<String> = QuotaStore::try_global(cx)
+        .map(|q| q.read(cx).connected_providers.clone())
+        .unwrap_or_default();
+    for pid in ["openrouter", "deepseek", "moonshot", "moonshotai", "siliconflow"] {
+        if known_builtin_env(pid)
+            .and_then(|k| std::env::var(k).ok())
+            .is_some_and(|v| !v.trim().is_empty())
+        {
+            connected_engine.push(pid.to_string());
+        }
+    }
+
+    let data_dir = app_data_dir();
+    let (providers, _) = provider_store(&data_dir).load();
+    let configured: Vec<ConfiguredProviderInfo> = providers
+        .into_iter()
+        .map(|p| ConfiguredProviderInfo {
+            id: p.id,
+            kind: p.kind,
+            has_base_url: p.base_url.as_deref().is_some_and(|s| !s.trim().is_empty()),
+        })
+        .collect();
+
+    let ledger_providers: Vec<String> = crate::core::usage_ledger::UsageStore::try_global(cx)
+        .map(|u| {
+            u.read(cx)
+                .records()
+                .iter()
+                .map(|r| r.provider_id.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    collect_limit_providers(&detected_acp, &connected_engine, &configured, &ledger_providers)
 }
 
 #[derive(Debug, PartialEq)]
@@ -290,6 +532,19 @@ pub fn quota_level(remaining_percent: Option<f64>) -> &'static str {
         Some(r) if r <= 20. => "warn",
         _ => "ok",
     }
+}
+
+/// Fraksi waktu yang sudah berlalu pada jendela kuota saat ini (`0.0..=1.0`), untuk arsir waktu pada
+/// batang kuota: `1.0 - (resets_at_ms - now_ms) / period_ms`, di-clamp ke `0.0..=1.0`.
+/// Mengembalikan `None` bila `resets_at_ms` atau `period_ms` tidak tersedia atau `period_ms <= 0`.
+pub fn elapsed_fraction(w: &QuotaWindow, now_ms: i64) -> Option<f64> {
+    let resets_at = w.resets_at_ms?;
+    let period = w.period_ms.filter(|&p| p > 0)?;
+    let frac = 1.0 - ((resets_at - now_ms) as f64 / period as f64);
+    if !frac.is_finite() {
+        return None;
+    }
+    Some(frac.clamp(0.0, 1.0))
 }
 
 /// Format sisa waktu menuju reset (mis. "2j 15m" / "3 hr 4j" untuk ID; "2h 15m" / "3d 4h" untuk EN).
@@ -514,7 +769,7 @@ fn fetch_claude_acp(retried: bool) -> FetchOutcome {
 
 pub fn parse_claude_usage(v: &Value) -> Vec<QuotaWindow> {
     let mut out = vec![];
-    let push_bucket = |out: &mut Vec<QuotaWindow>, id: &str, label: &str, obj: &Value, hint: Option<String>| {
+    let push_bucket = |out: &mut Vec<QuotaWindow>, id: &str, label: &str, obj: &Value, period_ms: Option<i64>, hint: Option<String>| {
         let Some(util) = obj.get("utilization").and_then(Value::as_f64) else {
             return;
         };
@@ -528,22 +783,23 @@ pub fn parse_claude_usage(v: &Value) -> Vec<QuotaWindow> {
             used_percent: Some(used),
             detail: None,
             resets_at_ms: resets,
+            period_ms,
             model_hint: hint,
         });
     };
 
     if let Some(fh) = v.get("five_hour").filter(|x| x.is_object()) {
-        push_bucket(&mut out, "five_hour", "Sesi (5 jam)", fh, None);
+        push_bucket(&mut out, "five_hour", "Sesi (5 jam)", fh, Some(FIVE_HOURS_MS), None);
     }
     if let Some(sd) = v.get("seven_day").filter(|x| x.is_object()) {
-        push_bucket(&mut out, "seven_day", "Mingguan", sd, None);
+        push_bucket(&mut out, "seven_day", "Mingguan", sd, Some(SEVEN_DAYS_MS), None);
     }
     for (key, label, hint) in [
         ("seven_day_sonnet", "Mingguan · Sonnet", "sonnet"),
         ("seven_day_opus", "Mingguan · Opus", "opus"),
     ] {
         if let Some(obj) = v.get(key).filter(|x| x.is_object()) {
-            push_bucket(&mut out, key, label, obj, Some(hint.into()));
+            push_bucket(&mut out, key, label, obj, Some(SEVEN_DAYS_MS), Some(hint.into()));
         }
     }
     if let Some(limits) = v.get("limits").and_then(Value::as_array) {
@@ -568,6 +824,7 @@ pub fn parse_claude_usage(v: &Value) -> Vec<QuotaWindow> {
                 used_percent: Some(used),
                 detail: None,
                 resets_at_ms: resets,
+                period_ms: Some(SEVEN_DAYS_MS),
                 model_hint: Some(name.to_lowercase()),
             });
         }
@@ -589,6 +846,7 @@ pub fn parse_claude_usage(v: &Value) -> Vec<QuotaWindow> {
                     used_percent: Some(used),
                     detail: Some(format!("${rem_usd:.2} / ${lim_usd:.2}")),
                     resets_at_ms: None,
+                    period_ms: None,
                     model_hint: None,
                 });
             }
@@ -715,6 +973,7 @@ pub fn parse_codex_usage(v: &Value) -> (Option<String>, Vec<QuotaWindow>) {
                     let rem = clamp_pct(100. - used);
                     let secs = w.get("limit_window_seconds").and_then(Value::as_i64).unwrap_or(default_secs);
                     let resets = w.get("reset_at").and_then(Value::as_i64).filter(|&t| t > 0).map(|t| t * 1000);
+                    let period_ms = secs.checked_mul(1000).filter(|&p| p > 0);
                     out.push(QuotaWindow {
                         id: key.into(),
                         label: label_for_secs(secs),
@@ -722,6 +981,7 @@ pub fn parse_codex_usage(v: &Value) -> (Option<String>, Vec<QuotaWindow>) {
                         used_percent: Some(used),
                         detail: None,
                         resets_at_ms: resets,
+                        period_ms,
                         model_hint: None,
                     });
                 }
@@ -738,6 +998,7 @@ pub fn parse_codex_usage(v: &Value) -> (Option<String>, Vec<QuotaWindow>) {
                 used_percent: None,
                 detail: Some(format!("${bal:.2}")),
                 resets_at_ms: None,
+                period_ms: None,
                 model_hint: None,
             });
         }
@@ -1083,6 +1344,7 @@ pub fn parse_antigravity_summary(v: &Value, requested_at_ms: i64) -> Vec<QuotaWi
                 used_percent: Some(used),
                 detail: None,
                 resets_at_ms: resets,
+                period_ms: win_mins.map(|m| m * 60_000),
                 model_hint: hint.map(String::from),
             });
         }
@@ -1106,7 +1368,10 @@ pub fn parse_antigravity_models(v: &Value) -> Vec<QuotaWindow> {
         } else {
             continue;
         };
-        for (suffix, field, wlabel) in [("quota", "quotaInfo", "Kuota"), ("weekly", "weeklyQuotaInfo", "Mingguan")] {
+        for (suffix, field, wlabel, period_ms) in [
+            ("quota", "quotaInfo", "Kuota", None),
+            ("weekly", "weeklyQuotaInfo", "Mingguan", Some(SEVEN_DAYS_MS)),
+        ] {
             let Some(q) = info.get(field) else {
                 continue;
             };
@@ -1124,6 +1389,7 @@ pub fn parse_antigravity_models(v: &Value) -> Vec<QuotaWindow> {
                 used_percent: Some(used),
                 detail: None,
                 resets_at_ms: resets,
+                period_ms,
                 model_hint: Some(hint.into()),
             };
             let replace = best.get(&id).is_none_or(|prev| prev.remaining_percent.unwrap_or(100.) > rem);
@@ -1267,6 +1533,7 @@ pub fn parse_openrouter_usage(key_v: Option<&Value>, credits_v: Option<&Value>) 
                 used_percent: Some(clamp_pct(100. - rem_pct)),
                 detail: Some(format!("${:.2} / ${:.2}", r.max(0.), lim)),
                 resets_at_ms: None,
+                period_ms: None,
                 model_hint: None,
             });
         } else if let Some(u) = usage {
@@ -1282,6 +1549,7 @@ pub fn parse_openrouter_usage(key_v: Option<&Value>, credits_v: Option<&Value>) 
                 used_percent: None,
                 detail: Some(detail),
                 resets_at_ms: None,
+                period_ms: None,
                 model_hint: None,
             });
         }
@@ -1302,6 +1570,7 @@ pub fn parse_openrouter_usage(key_v: Option<&Value>, credits_v: Option<&Value>) 
                         used_percent: Some(clamp_pct(100. - rem_pct)),
                         detail: Some(format!("${rem_usd:.2} / ${t:.2}")),
                         resets_at_ms: None,
+                        period_ms: None,
                         model_hint: None,
                     },
                 );
@@ -1354,6 +1623,7 @@ pub fn parse_deepseek_balance(v: &Value) -> Vec<QuotaWindow> {
             used_percent: None,
             detail: Some(detail),
             resets_at_ms: None,
+            period_ms: None,
             model_hint: None,
         });
     }
@@ -1374,6 +1644,7 @@ fn fetch_moonshot(agent: &ureq::Agent, base: &str, key: &str) -> FetchOutcome {
                         used_percent: None,
                         detail: Some(format!("${bal:.2}")),
                         resets_at_ms: None,
+                        period_ms: None,
                         model_hint: None,
                     }],
                     checked_at_ms: now_ms(),
@@ -1403,6 +1674,7 @@ fn fetch_siliconflow(agent: &ureq::Agent, base: &str, key: &str) -> FetchOutcome
                         used_percent: None,
                         detail: Some(b),
                         resets_at_ms: None,
+                        period_ms: None,
                         model_hint: None,
                     }],
                     checked_at_ms: now_ms(),
@@ -1509,6 +1781,7 @@ pub fn parse_openai_billing_subscription(hard_limit_usd: f64, used_usd: Option<f
                 used_percent: Some(clamp_pct(100. - rem_pct)),
                 detail: Some(format!("${rem_usd:.2} / ${hard_limit_usd:.2}")),
                 resets_at_ms: None,
+                period_ms: None,
                 model_hint: None,
             }]
         }
@@ -1519,6 +1792,7 @@ pub fn parse_openai_billing_subscription(hard_limit_usd: f64, used_usd: Option<f
             used_percent: None,
             detail: Some(format!("${hard_limit_usd:.2}")),
             resets_at_ms: None,
+            period_ms: None,
             model_hint: None,
         }],
     }
@@ -1542,6 +1816,7 @@ pub fn parse_credit_grants(v: &Value) -> Vec<QuotaWindow> {
         used_percent: Some(clamp_pct(100. - rem_pct)),
         detail: Some(format!("${:.2} / ${:.2}", rem.max(0.), g)),
         resets_at_ms: None,
+        period_ms: None,
         model_hint: None,
     }]
 }
@@ -1561,6 +1836,7 @@ pub fn parse_litellm_key_info(v: &Value) -> Vec<QuotaWindow> {
                 used_percent: Some(clamp_pct(100. - rem_pct)),
                 detail: Some(format!("${rem:.2} / ${lim:.2}")),
                 resets_at_ms: None,
+                period_ms: None,
                 model_hint: None,
             }]
         }
@@ -1571,6 +1847,7 @@ pub fn parse_litellm_key_info(v: &Value) -> Vec<QuotaWindow> {
             used_percent: None,
             detail: Some(format!("Terpakai ${used:.2}")),
             resets_at_ms: None,
+            period_ms: None,
             model_hint: None,
         }],
         _ => vec![],
@@ -1600,6 +1877,7 @@ pub fn parse_ratelimit_headers(headers: &BTreeMap<String, String>) -> Vec<QuotaW
                     used_percent: Some(clamp_pct(100. - rem_pct)),
                     detail: Some(format!("{} / {} {unit}", rem.round() as i64, lim.round() as i64)),
                     resets_at_ms: None,
+                    period_ms: None,
                     model_hint: None,
                 });
             }
@@ -1648,12 +1926,16 @@ mod tests {
         assert_eq!(w.len(), 4);
         assert_eq!(w[0].id, "five_hour");
         assert_eq!(w[0].remaining_percent, Some(72.0));
+        assert_eq!(w[0].period_ms, Some(FIVE_HOURS_MS));
         assert_eq!(w[1].id, "seven_day");
         assert_eq!(w[1].remaining_percent, Some(84.5));
+        assert_eq!(w[1].period_ms, Some(SEVEN_DAYS_MS));
         assert_eq!(w[2].label, "Mingguan · Sonnet");
         assert_eq!(w[2].remaining_percent, Some(40.0));
+        assert_eq!(w[2].period_ms, Some(SEVEN_DAYS_MS));
         assert_eq!(w[3].id, "extra_usage");
         assert_eq!(w[3].remaining_percent, Some(75.0));
+        assert_eq!(w[3].period_ms, None);
         assert_eq!(w[3].detail.as_deref(), Some("$7.50 / $10.00"));
     }
 
@@ -1672,8 +1954,10 @@ mod tests {
         assert_eq!(w[0].label, "Sesi (5 jam)");
         assert_eq!(w[0].remaining_percent, Some(39.0));
         assert_eq!(w[0].resets_at_ms, Some(1777429830_000));
+        assert_eq!(w[0].period_ms, Some(18_000_000));
         assert_eq!(w[1].label, "Mingguan");
         assert_eq!(w[1].remaining_percent, Some(77.0));
+        assert_eq!(w[1].period_ms, Some(604_800_000));
     }
 
     #[test]
@@ -1693,10 +1977,13 @@ mod tests {
         assert_eq!(w.len(), 3);
         assert_eq!(w[0].remaining_percent, Some(100.0));
         assert_eq!(w[0].resets_at_ms, None); // untouched rolling reset suppressed
+        assert_eq!(w[0].period_ms, Some(FIVE_HOURS_MS));
         assert_eq!(w[1].remaining_percent, Some(65.0));
         assert!(w[1].resets_at_ms.is_some());
+        assert_eq!(w[1].period_ms, Some(SEVEN_DAYS_MS));
         assert_eq!(w[2].label, "Claude & GPT · 5 jam");
         assert_eq!(w[2].remaining_percent, Some(20.0));
+        assert_eq!(w[2].period_ms, Some(FIVE_HOURS_MS));
 
         // Memilih jendela sesuai model aktif: gemini memilih gemini-weekly (65%), bukan 3p (20%)
         let p_gem = pick_primary_window(&w, Some("gemini-3-pro")).unwrap();
@@ -1763,5 +2050,104 @@ mod tests {
         assert_eq!(format_reset(now + (2 * 60 + 15) * 60_000, now, false), "2h 15m");
         assert_eq!(format_reset(now + (26 * 60) * 60_000, now, true), "1 hr 2j");
         assert_eq!(format_reset(now + (26 * 60) * 60_000, now, false), "1d 2h");
+    }
+
+    #[test]
+    fn daftar_provider_batas_dedupe_urutan_dan_penyaringan() {
+        let detected_acp = vec!["acp-antigravity".into(), "acp-claude".into()];
+        let connected_engine = vec![
+            "anthropic".into(),   // tidak punya pembaca & tidak ada di ledger -> abaikan
+            "openai".into(),      // tidak punya pembaca & tidak ada di ledger -> abaikan
+            "openrouter".into(),  // didukung pembaca builtin -> masuk
+            "deepseek".into(),    // didukung pembaca builtin -> masuk
+            "opencode".into(),    // tidak punya pembaca -> hanya masuk bila ada di ledger
+        ];
+        let configured = vec![
+            ConfiguredProviderInfo { id: "ollama".into(), kind: Kind::Local, has_base_url: true }, // lokal belum dipakai -> abaikan
+            ConfiguredProviderInfo { id: "proxy-kantor".into(), kind: Kind::Custom, has_base_url: true }, // custom ber-URL -> masuk
+            ConfiguredProviderInfo { id: "custom-kosong".into(), kind: Kind::Custom, has_base_url: false }, // tanpa URL -> abaikan
+            ConfiguredProviderInfo { id: "google".into(), kind: Kind::Builtin, has_base_url: false }, // builtin tanpa pembaca -> abaikan
+            ConfiguredProviderInfo { id: "moonshot".into(), kind: Kind::Builtin, has_base_url: false }, // builtin didukung -> masuk
+        ];
+        let ledger = vec![
+            "opencode".into(),       // pernah dipakai di ledger -> masuk
+            "acp-claude".into(),     // duplikat dari detected_acp -> dedupe
+            "acp-codex".into(),      // pernah dipakai walau tidak terdeteksi sekarang -> masuk di kelompok ACP
+            "deepseek".into(),       // duplikat -> dedupe
+            "ollama".into(),         // lokal yang pernah dipakai -> masuk
+        ];
+
+        let res = collect_limit_providers(&detected_acp, &connected_engine, &configured, &ledger);
+        assert_eq!(
+            res,
+            vec![
+                "acp-claude",
+                "acp-codex",
+                "acp-antigravity",
+                "deepseek",
+                "moonshot",
+                "ollama",
+                "opencode",
+                "openrouter",
+                "proxy-kantor",
+            ]
+        );
+    }
+
+    #[test]
+    fn fraksi_waktu_berlalu_dan_periode_jendela_kuota() {
+        let now = 1_700_000_000_000_i64;
+        let mk = |resets_at_ms: Option<i64>, period_ms: Option<i64>| QuotaWindow {
+            id: "w".into(),
+            label: "Sesi (5 jam)".into(),
+            remaining_percent: Some(50.0),
+            used_percent: Some(50.0),
+            detail: None,
+            resets_at_ms,
+            period_ms,
+            model_hint: None,
+        };
+
+        // Baru mulai (sisa 1 penuh periode) -> 0.0
+        assert!((elapsed_fraction(&mk(Some(now + FIVE_HOURS_MS), Some(FIVE_HOURS_MS)), now).unwrap() - 0.0).abs() < 1e-9);
+        // Setengah periode berlalu -> 0.5
+        assert!((elapsed_fraction(&mk(Some(now + FIVE_HOURS_MS / 2), Some(FIVE_HOURS_MS)), now).unwrap() - 0.5).abs() < 1e-9);
+        // 75% berlalu (sisa 25%) -> 0.75
+        assert!((elapsed_fraction(&mk(Some(now + FIVE_HOURS_MS / 4), Some(FIVE_HOURS_MS)), now).unwrap() - 0.75).abs() < 1e-9);
+        // Tepat waktu reset -> 1.0
+        assert!((elapsed_fraction(&mk(Some(now), Some(FIVE_HOURS_MS)), now).unwrap() - 1.0).abs() < 1e-9);
+        // Sudah melewati reset -> clamp 1.0
+        assert_eq!(elapsed_fraction(&mk(Some(now - 60_000), Some(FIVE_HOURS_MS)), now), Some(1.0));
+        // Reset lebih jauh dari 1 periode -> clamp 0.0
+        assert_eq!(elapsed_fraction(&mk(Some(now + FIVE_HOURS_MS * 2), Some(FIVE_HOURS_MS)), now), Some(0.0));
+        // Tanpa resets_at_ms atau tanpa period_ms atau period <= 0 -> None
+        assert_eq!(elapsed_fraction(&mk(None, Some(FIVE_HOURS_MS)), now), None);
+        assert_eq!(elapsed_fraction(&mk(Some(now + 1000), None), now), None);
+        assert_eq!(elapsed_fraction(&mk(Some(now + 1000), Some(0)), now), None);
+        assert_eq!(elapsed_fraction(&mk(Some(now + 1000), Some(-100)), now), None);
+
+        // Saldo/kredit tidak menebak period_ms (harus None)
+        let or = parse_openrouter_usage(
+            Some(&json!({"data": {"limit": 20.0, "limit_remaining": 15.0}})),
+            Some(&json!({"data": {"total_credits": 50.0, "total_usage": 10.0}})),
+        );
+        assert!(or.iter().all(|w| w.period_ms.is_none()));
+        let ds = parse_deepseek_balance(&json!({"balance_infos": [{"currency": "USD", "total_balance": "10.00"}]}));
+        assert!(ds.iter().all(|w| w.period_ms.is_none()));
+
+        // Antigravity fallback models: weekly diketahui (7 hari), quota umum tidak diketahui (None)
+        let agm = parse_antigravity_models(&json!({
+            "models": {
+                "gemini-3-pro": {
+                    "modelProvider": "MODEL_PROVIDER_GOOGLE",
+                    "quotaInfo": { "remainingFraction": 0.8, "resetTime": "2026-11-29T18:00:00Z" },
+                    "weeklyQuotaInfo": { "remainingFraction": 0.6, "resetTime": "2026-12-05T00:00:00Z" }
+                }
+            }
+        }));
+        let q_gen = agm.iter().find(|w| w.id == "gemini-quota").unwrap();
+        let q_wk = agm.iter().find(|w| w.id == "gemini-weekly").unwrap();
+        assert_eq!(q_gen.period_ms, None);
+        assert_eq!(q_wk.period_ms, Some(SEVEN_DAYS_MS));
     }
 }

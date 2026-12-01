@@ -161,29 +161,29 @@ impl Default for OrchestratorConfig {
     }
 }
 
-/// Preset roster bawaan (Planner, Coder, Reviewer, Tester). Model kosong = warisi model induk.
+/// Preset roster bawaan (Planner, Executor, Reviewer, Tester). Model kosong = warisi model induk.
 pub fn default_roster() -> Vec<AgentRole> {
     vec![
         AgentRole {
             id: "planner".into(),
             name: "Planner".into(),
-            description: "Merancang arsitektur, memecah masalah, dan menyusun rencana kerja tanpa mengubah kode produksi.".into(),
+            description: "Merancang pendekatan, memecah masalah, dan menyusun rencana kerja tanpa mengubah berkas proyek.".into(),
             provider_id: String::new(),
             model_id: String::new(),
             variant: None,
-            instructions: "Anda berperan sebagai Planner. Analisis kebutuhan dan basis kode, identifikasi risiko serta ketergantungan, lalu susun rencana langkah demi langkah yang konkret dan dapat diverifikasi. Jangan mengubah berkas kode kecuali diminta secara eksplisit.".into(),
+            instructions: "Anda berperan sebagai Planner. Analisis kebutuhan dan konteks proyek, identifikasi risiko serta ketergantungan, lalu susun rencana langkah demi langkah yang konkret dan dapat diverifikasi. Jangan mengubah berkas kecuali diminta secara eksplisit.".into(),
             permission_mode: None,
             isolation: Isolation::Shared,
             enabled: true,
         },
         AgentRole {
-            id: "coder".into(),
-            name: "Coder".into(),
-            description: "Menulis, mengubah, dan merapikan kode sesuai spesifikasi.".into(),
+            id: "executor".into(),
+            name: "Executor".into(),
+            description: "Mengerjakan dan mengeksekusi tugas utama—seperti menulis kode, dokumen, analisis, atau mengubah berkas—sesuai spesifikasi.".into(),
             provider_id: String::new(),
             model_id: String::new(),
             variant: None,
-            instructions: "Anda berperan sebagai Coder. Implementasikan perubahan secara bersih sesuai spesifikasi dan konvensi proyek. Jalankan pengecekan dasar (compile/lint/tes terkait) sebelum melapor selesai.".into(),
+            instructions: "Anda berperan sebagai Executor. Kerjakan tugas secara bersih dan tuntas sesuai spesifikasi serta konvensi proyek. Lakukan pengecekan dasar yang relevan sebelum melapor selesai.".into(),
             permission_mode: Some("auto-edit".into()),
             isolation: Isolation::Shared,
             enabled: true,
@@ -1199,6 +1199,11 @@ impl OrchestratorStore {
     /// ID sesi induk dari sesi anak `sid` (bila ada).
     pub fn parent_of(&self, sid: &str) -> Option<String> {
         self.tasks.iter().find(|t| t.child_session_id == sid).map(|t| t.parent_session_id.clone())
+    }
+
+    /// Semua tugas delegasi yang tersimpan (untuk inspeksi/backfill ledger pemakaian).
+    pub fn all_tasks(&self) -> &[DelegatedTask] {
+        &self.tasks
     }
 
     /// Jumlah tugas aktif (`pending | running | waiting`) milik sesi induk (termasuk delegasi in-flight).

@@ -122,4 +122,5 @@ Section "Uninstall"
   RMDir /r "$LOCALAPPDATA\Zandor\updates"
   DeleteRegKey HKCU "${UNINST_KEY}"
   DeleteRegKey HKCU "Software\Zandor"
+  DeleteRegKey HKCU "Software\Classes\AppUserModelId\id.web.zandor.app"
 SectionEnd

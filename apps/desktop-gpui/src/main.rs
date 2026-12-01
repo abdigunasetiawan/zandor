@@ -118,6 +118,8 @@ fn main() {
     if core::update::apply_pending_at_start() {
         return;
     }
+    // Daftarkan AUMID + logo Zandor untuk notifikasi sistem Windows (terpisah antara Dev dan Rilis).
+    sound::init_notifications();
     gpui_platform::application()
         .with_assets(assets::Assets)
         .run(|cx: &mut App| {

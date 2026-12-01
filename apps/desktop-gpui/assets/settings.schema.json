@@ -95,12 +95,10 @@
     "surface": {
       "type": "string",
       "title": "Gaya permukaan",
-      "description": "Solid memakai latar buram; Kaca membuat panel tembus pandang dengan latar jendela buram (Windows).",
+      "description": "Solid memakai latar tidak tembus; Kaca membuat jendela tembus pandang sehingga jendela di belakang Zandor terlihat buram (Windows 11).",
       "enum": [
         "solid",
-        "glass",
-        "mica",
-        "clear"
+        "glass"
       ],
       "default": "solid",
       "x-zandor": {
@@ -108,10 +106,23 @@
         "group": "appearance",
         "enumLabelKeys": {
           "solid": "surface.solid",
-          "glass": "surface.glass",
-          "mica": "surface.mica",
-          "clear": "surface.clear"
+          "glass": "surface.glass"
         }
+      }
+    },
+    "surfaceTransparency": {
+      "type": "number",
+      "title": "Kekuatan transparansi",
+      "description": "Seberapa tembus panel pada gaya permukaan Kaca, dalam persen. 0 = hampir buram, 100 = paling tembus.",
+      "minimum": 0,
+      "maximum": 100,
+      "default": 70,
+      "x-zandor": {
+        "titleKey": "surface.transparency",
+        "descriptionKey": "surface.transparencyBody",
+        "group": "appearance",
+        "control": "slider",
+        "step": 5
       }
     },
     "distinctChrome": {

@@ -4,8 +4,8 @@ use super::state::AppState;
 use crate::core::automation::{fmt_time, next_run, parse_local, run_task, AutomationStore, Schedule, Task};
 use crate::core::projects::{now_ms, ProjectStore};
 use crate::i18n::I18n;
-use crate::theme::{rem, Theme, H3};
-use crate::ui::{banner, button, card, empty_state, icon_button, select, switch, BannerTone, ButtonVariant, ControlSize, SurfaceKind, TextInput, TypeExt};
+use crate::theme::{rem, Theme};
+use crate::ui::{banner, button, card, empty_state, icon_button, page_title, select, switch, BannerTone, ButtonVariant, ControlSize, SurfaceKind, TextInput, TypeExt};
 use gpui::{div, prelude::*, AnyElement, Context, Entity, FontWeight, IntoElement, SharedString, Window};
 
 const DAYS: [&str; 7] = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"];
@@ -284,18 +284,18 @@ impl Render for AutomationPage {
             .gap(t.space(4))
             .w_full()
             .when(!embedded, |d| d.max_w(t.rem(rem::SPACE[7] * 16.)).mx_auto().px(t.space(4)).py(t.space(5)))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(t.space(2))
-                    .when(!embedded, |d| {
-                        d.child(icon_button("auto-back", "arrow_left", i.t("mem.back")).on_click(cx.listener(|s, _, _, cx| s.app.update(cx, |a, cx| a.push("/", cx)))))
-                            .child(div().flex_1().typo(&t, H3).child(i.t("auto.title")))
-                    })
-                    .when(embedded, |d| d.child(div().flex_1()))
-                    .child(button("auto-new").label(i.t("auto.new")).variant(ButtonVariant::Solid).size(ControlSize::Sm).on_click(cx.listener(|s, _, _, cx| s.open_form(None, cx)))),
-            )
+            .child({
+                let new_btn = button("auto-new").label(i.t("auto.new")).variant(ButtonVariant::Solid).size(ControlSize::Sm).on_click(cx.listener(|s, _, _, cx| s.open_form(None, cx))).into_any_element();
+                if embedded {
+                    div().flex().items_center().child(div().flex_1()).child(new_btn).into_any_element()
+                } else {
+                    let back = icon_button("auto-back", "arrow_left", i.t("mem.back"))
+                        .variant(ButtonVariant::Ghost)
+                        .on_click(cx.listener(|s, _, _, cx| s.app.update(cx, |a, cx| a.push("/", cx))))
+                        .into_any_element();
+                    page_title(&t, Some(back), i.t("auto.title"), None, vec![new_btn])
+                }
+            })
             .child(body);
         if embedded {
             return div().w_full().child(col).into_any_element();

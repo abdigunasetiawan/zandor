@@ -44,7 +44,7 @@ struct DragEntry {
 impl Render for DragEntry {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.global::<Theme>().clone();
-        div().max_w(t.rem(20.)).truncate().px(t.space(2)).py(t.space(1)).rounded(t.rem(rem::RADIUS_MD)).bg(t.colors.raised).border_1().border_color(t.colors.border).shadow(t.shadow_2()).child(self.label.clone())
+        div().max_w(t.rem(20.)).truncate().px(t.space(2)).py(t.space(1)).rounded(t.rem(rem::RADIUS_MD)).bg(t.colors.raised).text_color(t.colors.fg).text_size(t.rem(crate::theme::LABEL.size)).border_1().border_color(t.colors.border).shadow(t.shadow_2()).child(self.label.clone())
     }
 }
 

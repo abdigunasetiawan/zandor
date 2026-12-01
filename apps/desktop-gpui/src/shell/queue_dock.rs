@@ -22,6 +22,8 @@ impl Render for DragPreview {
             .py(t.space(1))
             .rounded(t.rem(rem::RADIUS_MD))
             .bg(t.colors.raised)
+            .text_color(t.colors.fg)
+            .text_size(t.rem(crate::theme::LABEL.size))
             .border_1()
             .border_color(t.colors.border)
             .shadow(t.shadow_2())

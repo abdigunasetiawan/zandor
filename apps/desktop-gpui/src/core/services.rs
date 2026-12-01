@@ -197,6 +197,7 @@ pub fn init(cx: &mut App) {
     let initial = to_state(&manager.snapshot());
     let status = cx.new(|_| EngineStatus { state: initial, manager: manager.clone() });
     cx.set_global(EngineHandle(status.clone()));
+    super::usage_ledger::UsageStore::init(data.join("usage"), cx);
 
     let (tx, mut rx) = futures::channel::mpsc::unbounded::<EngineSnapshot>();
     manager.on_change(move |s| {
@@ -236,6 +237,7 @@ pub fn init(cx: &mut App) {
 
 /// Hentikan engine saat aplikasi keluar (tanpa proses yatim).
 pub fn shutdown(cx: &mut App) {
+    super::usage_ledger::UsageStore::shutdown(cx);
     if let Some(h) = cx.try_global::<EngineHandle>() {
         h.0.read(cx).manager.shutdown();
     }

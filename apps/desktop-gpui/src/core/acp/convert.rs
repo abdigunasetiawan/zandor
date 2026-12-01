@@ -61,16 +61,36 @@ pub fn text_part(id: &str, mid: &str, sid: &str, kind: &str, text: &str, synthet
 }
 
 /// Token dari `usage` balasan `session/prompt` (ACP: inputTokens, outputTokens, cachedReadTokens, cachedWriteTokens,
-/// thoughtTokens, totalTokens). Input = semua token masuk termasuk cache = ukuran konteks permintaan terakhir.
+/// thoughtTokens, totalTokens; juga mengenali alias umum seperti cachedInputTokens / cacheReadInputTokens).
+/// `input` tetap memuat semua token masuk termasuk cache agar ukuran konteks (`context_policy`/composer) tidak berubah.
+/// Objek `cache.{read,write}` hanya disertakan apabila salah satu field cache benar-benar ADA pada `usage`, sehingga
+/// pemanggil dapat membedakan "agent melaporkan cache = 0" vs "agent tidak melaporkan rincian cache".
 pub fn tokens_from_usage(u: &Value) -> Option<Value> {
-    let n = |k: &str| u.get(k).and_then(Value::as_f64).unwrap_or(0.);
-    let input = n("inputTokens") + n("cachedReadTokens") + n("cachedWriteTokens");
-    let (output, reasoning) = (n("outputTokens"), n("thoughtTokens"));
+    let opt = |keys: &[&str]| -> Option<f64> {
+        keys.iter().find_map(|k| u.get(*k).and_then(Value::as_f64).filter(|x| x.is_finite() && *x >= 0.))
+    };
+    let cr_opt = opt(&["cachedReadTokens", "cachedInputTokens", "cacheReadInputTokens", "cached_read_tokens", "cached_input_tokens", "cache_read_input_tokens"]);
+    let cw_opt = opt(&["cachedWriteTokens", "cacheWriteInputTokens", "cacheCreationInputTokens", "cached_write_tokens", "cache_write_input_tokens", "cache_creation_input_tokens"]);
+    let has_cache = cr_opt.is_some() || cw_opt.is_some();
+    let cache_read = cr_opt.unwrap_or(0.);
+    let cache_write = cw_opt.unwrap_or(0.);
+    let input = opt(&["inputTokens", "input_tokens"]).unwrap_or(0.) + cache_read + cache_write;
+    let output = opt(&["outputTokens", "output_tokens"]).unwrap_or(0.);
+    let reasoning = opt(&["thoughtTokens", "reasoningOutputTokens", "thought_tokens", "reasoning_output_tokens"]).unwrap_or(0.);
     if input == 0. && output == 0. {
         return None;
     }
-    let total = u.get("totalTokens").and_then(Value::as_f64).unwrap_or(input + output + reasoning);
-    Some(json!({ "input": input, "output": output, "reasoning": reasoning, "total": total }))
+    let total = opt(&["totalTokens", "total_tokens"]).unwrap_or(input + output + reasoning);
+    let mut out = json!({
+        "input": input,
+        "output": output,
+        "reasoning": reasoning,
+        "total": total,
+    });
+    if has_cache {
+        out["cache"] = json!({ "read": cache_read, "write": cache_write });
+    }
+    Some(out)
 }
 
 /// Nama tool Zandor untuk `kind` ACP (read, edit, delete, move, search, execute, think, fetch, switch_mode, other).
@@ -717,10 +737,64 @@ mod tests {
 
     #[test]
     fn token_dari_usage() {
-        let t = tokens_from_usage(&json!({"inputTokens":2,"outputTokens":4,"cachedReadTokens":10,"cachedWriteTokens":39139,"totalTokens":39155})).unwrap();
+        let t = tokens_from_usage(&json!({"inputTokens":2,"outputTokens":4,"cachedReadTokens":10,"cachedWriteTokens":39139,"thoughtTokens":7,"totalTokens":39162})).unwrap();
         assert_eq!(t["input"], 39151.0);
         assert_eq!(t["output"], 4.0);
+        assert_eq!(t["reasoning"], 7.0);
+        assert_eq!(t["cache"]["read"], 10.0);
+        assert_eq!(t["cache"]["write"], 39139.0);
+        assert_eq!(t["total"], 39162.0);
+        let parsed = crate::core::types::to_message_info(Some(&json!({
+            "id": "m_acp",
+            "sessionID": "s",
+            "role": "assistant",
+            "providerID": "acp-claude",
+            "modelID": "claude-sonnet-4-5",
+            "time": { "created": 10.0, "completed": 20.0 },
+            "tokens": t,
+        })))
+        .unwrap();
+        let tk = parsed.tokens.unwrap();
+        assert_eq!(tk.input, 39151.0);
+        assert_eq!(tk.cache_read, 10.0);
+        assert_eq!(tk.cache_write, 39139.0);
+        assert_eq!(tk.reasoning, 7.0);
+        assert!(tk.cache_reported);
         assert!(tokens_from_usage(&json!({})).is_none());
+
+        // ACP kirim cache = 0 secara eksplisit -> objek `cache` tetap disertakan (cache_reported = true)
+        let t_zero = tokens_from_usage(&json!({"inputTokens": 500, "outputTokens": 50, "cachedReadTokens": 0, "cachedWriteTokens": 0})).unwrap();
+        assert_eq!(t_zero["input"], 500.0);
+        assert_eq!(t_zero["cache"]["read"], 0.0);
+        assert_eq!(t_zero["cache"]["write"], 0.0);
+        let tk_zero = crate::core::types::to_message_info(Some(&json!({
+            "id": "m_zero", "sessionID": "s", "role": "assistant", "providerID": "acp-claude", "modelID": "haiku",
+            "time": { "created": 10.0, "completed": 20.0 }, "tokens": t_zero
+        })))
+        .unwrap()
+        .tokens
+        .unwrap();
+        assert!(tk_zero.cache_reported);
+
+        // ACP TIDAK mengirim field cache sama sekali -> objek `cache` tidak disertakan (cache_reported = false)
+        let t_no_cache = tokens_from_usage(&json!({"inputTokens": 70644, "outputTokens": 3245, "thoughtTokens": 467, "totalTokens": 73889})).unwrap();
+        assert_eq!(t_no_cache["input"], 70644.0);
+        assert!(t_no_cache.get("cache").is_none());
+        let tk_no = crate::core::types::to_message_info(Some(&json!({
+            "id": "m_nocache", "sessionID": "s", "role": "assistant", "providerID": "acp-antigravity", "modelID": "gemini-4-neon",
+            "time": { "created": 10.0, "completed": 20.0 }, "tokens": t_no_cache
+        })))
+        .unwrap()
+        .tokens
+        .unwrap();
+        assert!(!tk_no.cache_reported);
+
+        // Alias field cache (mis. dari _meta.quota.token_count atau snake_case) tetap tertangkap
+        let t_alias = tokens_from_usage(&json!({"inputTokens": 100, "outputTokens": 20, "cachedInputTokens": 4000, "cacheWriteInputTokens": 500, "reasoningOutputTokens": 12})).unwrap();
+        assert_eq!(t_alias["input"], 4600.0);
+        assert_eq!(t_alias["cache"]["read"], 4000.0);
+        assert_eq!(t_alias["cache"]["write"], 500.0);
+        assert_eq!(t_alias["reasoning"], 12.0);
     }
 
     #[test]

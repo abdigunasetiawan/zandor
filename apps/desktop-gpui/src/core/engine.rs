@@ -59,6 +59,8 @@ pub struct ModelOption {
     pub tool_call: Option<bool>,
     pub attachment: Option<bool>,
     pub inputs: Vec<String>,
+    /// Tarif API model dari katalog engine (USD per 1 juta token), bila tersedia.
+    pub price: Option<super::pricing::ModelPrice>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -407,12 +409,31 @@ impl EngineApi {
                         .and_then(Value::as_object)
                         .map(|o| o.iter().filter(|(_, v)| v.as_bool() == Some(true)).map(|(k, _)| k.clone()).collect())
                         .unwrap_or_default(),
+                    price: super::pricing::model_price(&sv(m, "id"), m.get("cost")),
                 });
             }
         }
         // Model agent CLI (ACP) yang diaktifkan pengguna: memakai login langganan CLI masing-masing.
         out.extend(super::acp::host().models());
         Ok(out)
+    }
+
+    /// Katalog harga seluruh model dari engine (`/provider` mencakup semua provider resmi termasuk yang belum
+    /// terhubung API key-nya, ditimpa `/config/providers` bila ada override konfigurasi pengguna).
+    pub fn list_catalog_prices(&self) -> Result<super::pricing::PriceBook> {
+        let mut book = super::pricing::PriceBook::new();
+        if let Ok(r) = self.get("/provider", None, &[])
+            && let Some(all) = r.get("all").and_then(Value::as_array)
+        {
+            book.entries.extend(super::pricing::parse_providers_prices(all));
+        }
+        if let Ok(r) = self.get("/config/providers", None, &[])
+            && let Some(providers) = r.get("providers").and_then(Value::as_array)
+        {
+            book.entries.extend(super::pricing::parse_providers_prices(providers));
+        }
+        book.updated_at_ms = super::quota::now_ms();
+        Ok(book)
     }
     /// Pesan sesi: dari engine, digabung dengan giliran agent ACP (urut menurut id menaik).
     pub fn list_messages(&self, dir: &str, id: &str) -> Result<Vec<ChatMessage>> {

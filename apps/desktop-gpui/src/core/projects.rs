@@ -343,6 +343,9 @@ impl ProjectStore {
     pub fn global(cx: &App) -> Entity<ProjectStore> {
         cx.global::<ProjectStoreHandle>().0.clone()
     }
+    pub fn try_global(cx: &App) -> Option<Entity<ProjectStore>> {
+        cx.try_global::<ProjectStoreHandle>().map(|h| h.0.clone())
+    }
     pub fn api(&self) -> Option<EngineApi> {
         self.api.clone()
     }
@@ -1014,6 +1017,45 @@ impl ProjectStore {
             .ok();
         })
         .detach();
+    }
+
+    /// Daftar semua folder yang memuat sesi Chat (folder utama `chats/`, jalur legacy ADR-084 bila ada,
+    /// dan seluruh subfolder sesi `chat-*`).
+    pub fn chat_dirs(&self) -> Vec<String> {
+        let mut dirs = Vec::new();
+        let mut push = |s: String| {
+            if !s.is_empty() && !dirs.contains(&s) {
+                dirs.push(s);
+            }
+        };
+        if let Some(d) = &self.chat_dir {
+            push(d.clone());
+        }
+        if let Some(l) = &self.host.legacy_chats {
+            push(normalize_path(&l.to_string_lossy()));
+        }
+        for p in crate::files::chat_folder_list(&self.host.chats) {
+            push(p.to_string_lossy().into_owned());
+            if let (Some(l), Some(name)) = (&self.host.legacy_chats, p.file_name()) {
+                push(l.join(name).to_string_lossy().into_owned());
+            }
+        }
+        dirs
+    }
+
+    /// Cari metadata `(project_id, project_name, session_title)` untuk sebuah `session_id`.
+    /// Untuk sesi Chat (tanpa project), `project_id` dan `project_name` bernilai `None`.
+    pub fn session_meta(&self, session_id: &str) -> Option<(Option<String>, Option<String>, Option<String>)> {
+        for (key, group) in &self.sessions {
+            let Some(s) = group.items.iter().find(|it| it.id == session_id) else { continue };
+            let title = session_title(s).map(str::to_string);
+            if key == CHAT_KEY {
+                return Some((None, None, title));
+            }
+            let pname = self.projects.iter().find(|p| p.id == *key).map(|p| p.name.clone());
+            return Some((Some(key.clone()), pname, title));
+        }
+        None
     }
 
     /// Sesi terpilih beserta project-nya.

@@ -165,24 +165,27 @@ impl Render for FontPicker {
                     }
                 }
             }
-            el = el.child(crate::ui::overlay_deferred(
-                anchored().anchor(gpui::Anchor::TopRight).snap_to_window_with_margin(px(8.)).child(
-                    crate::ui::popup(&t)
-                        .occlude()
-                        .mt(t.space(1))
-                        .w(t.rem(18.))
-                        .flex()
-                        .flex_col()
-                        .gap(t.space(1))
-                        .on_mouse_down_out(cx.listener(|s, _, _, cx| {
-                            s.open = false;
-                            s.query.update(cx, |q, cx| q.set_text("", cx));
-                            cx.notify();
-                        }))
-                        .child(div().p(t.space(1)).child(self.query.clone()))
-                        .child(list),
-                ),
-            ));
+            el = el.child(
+                crate::ui::overlay_deferred(
+                    anchored().anchor(gpui::Anchor::TopRight).snap_to_window_with_margin(px(8.)).child(
+                        crate::ui::popup(&t)
+                            .occlude()
+                            .mt(t.space(1))
+                            .w(t.rem(18.))
+                            .flex()
+                            .flex_col()
+                            .gap(t.space(1))
+                            .on_mouse_down_out(cx.listener(|s, _, _, cx| {
+                                s.open = false;
+                                s.query.update(cx, |q, cx| q.set_text("", cx));
+                                cx.notify();
+                            }))
+                            .child(div().p(t.space(1)).child(self.query.clone()))
+                            .child(list),
+                    ),
+                )
+                .with_priority(65),
+            );
         }
         el
     }

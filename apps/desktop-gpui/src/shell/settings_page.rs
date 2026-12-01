@@ -8,7 +8,7 @@ use crate::i18n::I18n;
 use crate::theme::{rem, Theme, H4};
 use crate::ui::{
     button, card, icon, icon_button, list_row, search_box, select, settings_group, settings_row, switch, tabs, ButtonVariant,
-    ControlSize, IconSize, InputChanged, SurfaceKind, TabItem, TextInput, ToastInput, ToastTone, Toasts, TypeExt,
+    ControlSize, IconSize, InputChanged, Slider, SliderChanged, SurfaceKind, TabItem, TextInput, ToastInput, ToastTone, Toasts, TypeExt,
 };
 use gpui::{div, prelude::*, AnyElement, App, ClipboardItem, Context, Entity, FontWeight, IntoElement, ScrollHandle, SharedString, Window};
 use serde_json::Value;
@@ -56,7 +56,9 @@ pub struct SettingsPage {
     memory: Entity<super::memory_page::MemoryPage>,
     automation: Entity<super::automation_page::AutomationPage>,
     show_json: bool,
-    pub on_reset_layout: Option<std::rc::Rc<dyn Fn(&mut Window, &mut App)>>,
+    /// Slider untuk properti skema angka ber-`x-zandor.control = "slider"` (mis. kekuatan transparansi).
+    sliders: Vec<(&'static str, Entity<Slider>)>,
+    pub on_reset_layout:Option<std::rc::Rc<dyn Fn(&mut Window, &mut App)>>,
 }
 
 impl SettingsPage {
@@ -121,7 +123,31 @@ impl SettingsPage {
                 a
             }
         });
-        let mut me = Self { memory, automation, app, settings, search, active: "general", ap_tab: "themes", scroll: ScrollHandle::new(), models: None, show_json: false, on_reset_layout: None, providers, agents, update, models_sec, notif, profile, voice, themes, typography, chat_style, keys, pstyles, editor, remote, docs_style, browser_agent };
+        let mut sliders = vec![];
+        for k in crate::core::settings::keys().into_iter().filter(|k| properties()[*k]["x-zandor"]["control"] == "slider") {
+            let p = &properties()[k];
+            let f = |n: &str, d: f64| p[n].as_f64().or_else(|| p["x-zandor"][n].as_f64()).unwrap_or(d) as f32;
+            let cur = settings.read(cx).num(k) as f32;
+            let label = cx.global::<I18n>().t(p["x-zandor"]["titleKey"].as_str().unwrap_or(k));
+            let s = cx.new(|_| Slider::new(cur, f("minimum", 0.), f("maximum", 100.), f("step", 1.), label));
+            let key: &'static str = k;
+            cx.subscribe(&s, move |me, _, e: &SliderChanged, cx| me.set(key, Value::from(e.0 as f64), cx)).detach();
+            sliders.push((key, s));
+        }
+        // Nilai berubah dari luar (reset, impor, agent): samakan posisi slider.
+        cx.observe(&settings, |me, st, cx| {
+            for (k, s) in me.sliders.clone() {
+                let v = st.read(cx).num(k) as f32;
+                s.update(cx, |s, cx| {
+                    if (s.value - v).abs() > f32::EPSILON {
+                        s.value = v;
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+        let mut me = Self { sliders, memory, automation, app, settings, search, active: "general", ap_tab: "themes", scroll: ScrollHandle::new(), models: None, show_json: false, on_reset_layout: None, providers, agents, update, models_sec, notif, profile, voice, themes, typography, chat_style, keys, pstyles, editor, remote, docs_style, browser_agent };
         me.load_models(cx);
         me
     }
@@ -253,9 +279,29 @@ impl Render for SettingsPage {
                 if !matches_q(&q, &[&title, desc.as_deref().unwrap_or(""), k]) {
                     continue;
                 }
+                // Kekuatan transparansi hanya berarti pada gaya Kaca (dan hanya di Windows).
+                if k == "surfaceTransparency" && (!cfg!(windows) || st.str("surface") == "solid") {
+                    continue;
+                }
                 let value = st.get(k);
                 let key: &'static str = k;
-                let control: AnyElement = if p["type"] == "boolean" {
+                let slider = self.sliders.iter().find(|(sk, _)| *sk == k).map(|(_, s)| s.clone());
+                let control: AnyElement = if let Some(s) = slider {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(t.space(2))
+                        .child(div().w(t.rem(12.)).child(s))
+                        .child(
+                            div()
+                                .min_w(t.rem(2.5))
+                                .text_right()
+                                .text_size(t.rem(crate::theme::SMALL.size))
+                                .text_color(t.colors.fg_muted)
+                                .child(format!("{}%", value.as_f64().unwrap_or(0.).round())),
+                        )
+                        .into_any_element()
+                } else if p["type"] == "boolean" {
                     let me = cx.entity().downgrade();
                     switch(SharedString::from(format!("sw-{k}")), "", value.as_bool().unwrap_or(false))
                         .on_change(move |v, _, cx| {
