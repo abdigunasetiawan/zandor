@@ -939,7 +939,8 @@ impl Render for Sidebar {
                     .child(icon("app_logo").size(IconSize::Md).color(c.on_accent)),
             )
             .child(div().typo(&t, H4).child("Zandor"))
-            .child(if cfg!(debug_assertions) { badge("Dev").tone(BadgeTone::Warning) } else { badge("BETA").tone(BadgeTone::Outline) })
+            // Lencana hanya di build dev (pembeda dari Zandor terpasang); build rilis tanpa lencana.
+            .when(cfg!(debug_assertions), |d| d.child(badge("Dev").tone(BadgeTone::Warning)))
             .child(div().flex_1())
             .child(
                 icon_button("sb-search", "search", i.t("sb.searchToggle"))

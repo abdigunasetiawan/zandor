@@ -1,0 +1,76 @@
+<!doctype html>
+<!-- Sumber banner README (.github/assets/hero.png). Render ulang:
+     msedge --headless=new --hide-scrollbars --force-device-scale-factor=2 --window-size=1280,720 --screenshot=hero.png hero.html -->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { margin: 0; box-sizing: border-box; }
+  html, body { width: 1280px; height: 720px; overflow: hidden; background: #07070a; }
+  body { position: relative; font-family: "Segoe UI Variable Display", "Segoe UI", Inter, Arial, sans-serif; color: #fff; }
+
+  .aurora { position: absolute; inset: 0; background:
+      radial-gradient(60% 55% at 50% 108%, rgba(124, 92, 255, .55), transparent 70%),
+      radial-gradient(35% 40% at 12% 100%, rgba(34, 211, 238, .28), transparent 70%),
+      radial-gradient(35% 40% at 88% 100%, rgba(244, 114, 182, .25), transparent 70%),
+      radial-gradient(50% 40% at 50% -10%, rgba(255, 255, 255, .08), transparent 70%); }
+  .grid { position: absolute; inset: 0;
+      background-image: linear-gradient(rgba(255,255,255,.05) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.05) 1px, transparent 1px);
+      background-size: 48px 48px;
+      -webkit-mask-image: radial-gradient(70% 60% at 50% 35%, #000 20%, transparent 75%); }
+
+  header { position: absolute; top: 54px; left: 0; right: 0; text-align: center; }
+  .mark { display: inline-flex; align-items: center; gap: 18px; }
+  .logo { width: 58px; height: 58px; border-radius: 15px; background: linear-gradient(145deg, #2a2933, #111116);
+      border: 1px solid rgba(255,255,255,.16); display: grid; place-items: center;
+      box-shadow: 0 0 0 6px rgba(124,92,255,.10), 0 10px 30px rgba(124,92,255,.35); }
+  .logo svg { width: 36px; height: 36px; }
+  h1 { font-size: 64px; font-weight: 700; letter-spacing: -2.5px; line-height: 1;
+      background: linear-gradient(180deg, #ffffff 30%, #b9b0ff); -webkit-background-clip: text; color: transparent; }
+  .tag { margin-top: 16px; font-size: 22px; color: #aeabc0; letter-spacing: .1px; }
+  .tag b { color: #fff; font-weight: 600; }
+
+  .stage { position: absolute; left: 50%; top: 214px; width: 1060px; margin-left: -530px; perspective: 1800px; }
+  .win { transform: rotateX(16deg); transform-origin: 50% 0; border-radius: 16px; overflow: hidden;
+      border: 1px solid rgba(255,255,255,.18);
+      box-shadow: 0 0 0 1px rgba(0,0,0,.6), 0 -10px 80px rgba(124,92,255,.35), 0 40px 120px rgba(0,0,0,.8); }
+  .win img { display: block; width: 100%; }
+  .shine { position: absolute; inset: 0; transform: rotateX(16deg); transform-origin: 50% 0; border-radius: 16px; pointer-events: none;
+      background: linear-gradient(180deg, rgba(255,255,255,.10), transparent 18%); }
+  .fade { position: absolute; left: 0; right: 0; bottom: 0; height: 260px;
+      background: linear-gradient(180deg, transparent, #07070a 82%); }
+
+  .chip { position: absolute; padding: 9px 16px; border-radius: 999px; font-size: 15px; font-weight: 600; color: #ecebf5;
+      background: rgba(22, 21, 30, .78); border: 1px solid rgba(255,255,255,.16); backdrop-filter: blur(8px);
+      box-shadow: 0 10px 30px rgba(0,0,0,.5); display: flex; align-items: center; gap: 9px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; }
+  .c1 { left: 70px; top: 300px; transform: rotate(-4deg); }
+  .c2 { left: 40px; top: 470px; transform: rotate(3deg); }
+  .c3 { right: 64px; top: 292px; transform: rotate(4deg); }
+  .c4 { right: 44px; top: 462px; transform: rotate(-3deg); }
+</style>
+</head>
+<body>
+  <div class="aurora"></div>
+  <div class="grid"></div>
+
+  <div class="stage">
+    <div class="win"><img src="screenshots/semua-panel.png" alt=""></div>
+    <div class="shine"></div>
+  </div>
+  <div class="fade"></div>
+
+  <div class="chip c1"><span class="dot" style="background:#a78bfa"></span>Multi-agent orchestrator</div>
+  <div class="chip c2"><span class="dot" style="background:#22d3ee"></span>Bring your own key</div>
+  <div class="chip c3"><span class="dot" style="background:#f472b6"></span>Browser agent</div>
+  <div class="chip c4"><span class="dot" style="background:#34d399"></span>Native · Rust + GPUI</div>
+
+  <header>
+    <div class="mark">
+      <div class="logo"><svg viewBox="0 0 64 64" fill="#fff"><rect x="10" y="10" width="44" height="10"/><polygon points="40,23 54,23 24,41 10,41"/><rect x="10" y="44" width="44" height="10"/></svg></div>
+      <h1>Zandor</h1>
+    </div>
+    <div class="tag">One native workspace for <b>every AI agent</b> — code, docs, browser, terminal.</div>
+  </header>
+</body>
+</html>
