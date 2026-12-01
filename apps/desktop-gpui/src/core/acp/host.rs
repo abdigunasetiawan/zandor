@@ -19,11 +19,17 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub type EventFn = Arc<dyn Fn(EngineEvent) + Send + Sync>;
 
 const PROTOCOL_VERSION: u64 = 1;
+/// Proses agent untuk sesi yang menganggur selama ini dimatikan (dinyalakan lagi otomatis saat prompt berikutnya;
+/// sesi dilanjutkan lewat `session/resume`/`session/load`, riwayat tetap ada di transkrip Zandor).
+const IDLE_SESSION: Duration = Duration::from_secs(10 * 60);
+/// Proses agent di folder scratch (judul otomatis, uji ping, daftar model, perpanjang token kuota) cepat dimatikan.
+const IDLE_SCRATCH: Duration = Duration::from_secs(2 * 60);
+const REAP_EVERY: Duration = Duration::from_secs(30);
 /// Batas transkrip yang dikirim untuk diringkas (compact Zandor).
 const COMPACT_CHARS: usize = 120_000;
 use convert::SUMMARY_TITLE as COMPACT_TITLE;
@@ -79,6 +85,12 @@ struct AgentRt {
     conn: Arc<Conn>,
     caps: Value,
     epoch: u64,
+    /// Folder kerja proses (kunci `path_key`), untuk mencocokkan job latar yang masih hidup.
+    dir_key: String,
+    /// Proses di folder scratch (tugas sekali jalan), bukan sesi pengguna.
+    scratch: bool,
+    /// Terakhir dipakai: permintaan baru atau pesan dari agent.
+    last_used: Instant,
 }
 
 struct Turn {
@@ -196,7 +208,11 @@ static HOST: OnceLock<AcpHost> = OnceLock::new();
 
 /// Host global (dibuat saat pertama dipakai, data di `<app data>/acp`).
 pub fn host() -> &'static AcpHost {
-    HOST.get_or_init(|| AcpHost::new(crate::core::services::app_data_dir().join("acp")))
+    HOST.get_or_init(|| {
+        let h = AcpHost::new(crate::core::services::app_data_dir().join("acp"));
+        h.start_reaper();
+        h
+    })
 }
 
 fn now() -> f64 {
@@ -205,6 +221,44 @@ fn now() -> f64 {
 
 fn key(dir: &str) -> String {
     crate::core::projects::path_key(dir)
+}
+
+/// Keputusan reaper untuk satu proses agent (dipisah agar bisa diuji tanpa proses sungguhan).
+fn idle_victim(idle_for: Duration, limit: Duration, in_flight: usize, waiting_user: bool, live_job: bool) -> bool {
+    idle_for >= limit && in_flight == 0 && !waiting_user && !live_job
+}
+
+/// Folder kerja (`path_key`) yang punya job latar berstatus berjalan dengan server MCP pemiliknya masih hidup.
+fn live_job_dirs(jobs: &Path) -> HashSet<String> {
+    let Ok(rd) = std::fs::read_dir(jobs) else { return HashSet::new() };
+    rd.flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .filter_map(|e| serde_json::from_str::<super::jobs_rt::JobMeta>(&std::fs::read_to_string(e.path()).ok()?).ok())
+        .filter(|m| matches!(m.status.as_str(), "running" | "starting") && pid_alive(m.owner))
+        .map(|m| key(&m.directory))
+        .collect()
+}
+
+#[cfg(windows)]
+fn pid_alive(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    // SAFETY: handle dari OpenProcess hanya dipakai di blok ini lalu ditutup.
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return false;
+        }
+        let mut code = 0u32;
+        let ok = GetExitCodeProcess(h, &mut code) != 0;
+        CloseHandle(h);
+        ok && code == STILL_ACTIVE as u32
+    }
+}
+
+#[cfg(not(windows))]
+fn pid_alive(_: u32) -> bool {
+    true // TODO(port): kill(pid, 0)
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -667,8 +721,9 @@ impl AcpHost {
         let _g = lock(&self.0.spawn_lock);
         let rt_key = format!("{}|{}", def.id, key(&cwd.display().to_string()));
         let cfg = {
-            let st = lock(&self.0.st);
-            if let Some(rt) = st.agents.get(&rt_key).filter(|a| a.conn.alive()) {
+            let mut st = lock(&self.0.st);
+            if let Some(rt) = st.agents.get_mut(&rt_key).filter(|a| a.conn.alive()) {
+                rt.last_used = Instant::now();
                 return Ok((rt.conn.clone(), rt.caps.clone(), rt.epoch));
             }
             st.config.get(def.id)
@@ -699,8 +754,45 @@ impl AcpHost {
                 auth_hint(def, &e)
             })?;
         let caps = init.get("agentCapabilities").cloned().unwrap_or(Value::Null);
-        lock(&self.0.st).agents.insert(rt_key, AgentRt { agent: def.id, conn: conn.clone(), caps: caps.clone(), epoch });
+        let dir_key = key(&cwd.display().to_string());
+        let scratch = dir_key == key(&self.scratch_dir().display().to_string());
+        lock(&self.0.st).agents.insert(rt_key, AgentRt { agent: def.id, conn: conn.clone(), caps: caps.clone(), epoch, dir_key, scratch, last_used: Instant::now() });
         Ok((conn, caps, epoch))
+    }
+
+    /// Thread latar yang mematikan proses agent menganggur (lihat `IDLE_SESSION`/`IDLE_SCRATCH`).
+    fn start_reaper(&self) {
+        let weak: Weak<Inner> = Arc::downgrade(&self.0);
+        let _ = std::thread::Builder::new().name("zandor-acp-reaper".into()).spawn(move || loop {
+            std::thread::sleep(REAP_EVERY);
+            let Some(inner) = weak.upgrade() else { return };
+            AcpHost(inner).reap_idle(Instant::now());
+        });
+    }
+
+    /// Matikan proses agent yang menganggur. Proses tidak disentuh selama ada giliran/permintaan berjalan, izin
+    /// yang menunggu jawaban, atau job latar (dev server, dll.) yang masih hidup di foldernya.
+    fn reap_idle(&self, now: Instant) -> usize {
+        let live_jobs = live_job_dirs(&zandor::Paths::new(self.0.root.parent().unwrap_or(&self.0.root)).jobs());
+        let victims: Vec<AgentRt> = {
+            let mut st = lock(&self.0.st);
+            let keys: Vec<String> = st
+                .agents
+                .iter()
+                .filter(|(_, rt)| {
+                    let limit = if rt.scratch { IDLE_SCRATCH } else { IDLE_SESSION };
+                    let turn = st.sessions.values().any(|s| s.live_gen == Some(rt.epoch) && s.turn.is_some());
+                    let perm = st.perms.values().any(|p| p.epoch == rt.epoch);
+                    idle_victim(now.saturating_duration_since(rt.last_used), limit, rt.conn.in_flight(), turn || perm, live_jobs.contains(&rt.dir_key))
+                })
+                .map(|(k, _)| k.clone())
+                .collect();
+            keys.iter().filter_map(|k| st.agents.remove(k)).collect()
+        };
+        for rt in &victims {
+            rt.conn.kill();
+        }
+        victims.len()
     }
 
     fn close_session(&self, conn: &Conn, caps: &Value, sid: &str) {
@@ -710,6 +802,11 @@ impl AcpHost {
     }
 
     fn incoming(&self, def: &'static AgentDef, epoch: u64, m: Incoming) {
+        if !matches!(m, Incoming::Closed) {
+            if let Some(rt) = lock(&self.0.st).agents.values_mut().find(|a| a.epoch == epoch) {
+                rt.last_used = Instant::now();
+            }
+        }
         match m {
             Incoming::Notification { method, params } if method == "session/update" => {
                 let sid = params.get("sessionId").and_then(Value::as_str).unwrap_or("").to_string();
@@ -1871,6 +1968,37 @@ impl AcpHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reaper_hanya_mematikan_proses_yang_benar_benar_menganggur() {
+        let m = |n: u64| Duration::from_secs(n * 60);
+        assert!(idle_victim(m(11), IDLE_SESSION, 0, false, false));
+        assert!(!idle_victim(m(9), IDLE_SESSION, 0, false, false), "belum lewat batas");
+        assert!(!idle_victim(m(60), IDLE_SESSION, 1, false, false), "masih ada giliran/permintaan berjalan");
+        assert!(!idle_victim(m(60), IDLE_SESSION, 0, true, false), "menunggu izin/jawaban pengguna");
+        assert!(!idle_victim(m(60), IDLE_SESSION, 0, false, true), "job latar (dev server) masih hidup");
+        assert!(idle_victim(m(3), IDLE_SCRATCH, 0, false, false), "scratch cepat dimatikan");
+    }
+
+    #[test]
+    fn job_hidup_menahan_folder_dari_reaper() {
+        let dir = tmp("jobs");
+        std::fs::create_dir_all(&dir).unwrap();
+        let job = |id: &str, directory: &str, status: &str, owner: u32| {
+            let v = json!({ "id": id, "name": id, "command": "x", "cwd": directory, "sessionID": "s", "directory": directory,
+                "pid": null, "owner": owner, "status": status, "exitCode": null, "ports": [], "startedAt": 1, "endedAt": null, "restarts": 0 });
+            std::fs::write(dir.join(format!("{id}.json")), v.to_string()).unwrap();
+        };
+        job("a", "C:/proj/hidup", "running", std::process::id());
+        job("b", "C:/proj/selesai", "exited", std::process::id());
+        job("c", "C:/proj/yatim", "running", u32::MAX - 7); // pemilik (server MCP) sudah mati
+        std::fs::write(dir.join("rusak.json"), "{").unwrap();
+        let live = live_job_dirs(&dir);
+        assert!(live.contains(&key("C:/proj/hidup")));
+        assert!(!live.contains(&key("C:/proj/selesai")));
+        assert!(!live.contains(&key("C:/proj/yatim")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn tmp(name: &str) -> PathBuf {
         let p = std::env::temp_dir().join(format!("zandor-acp-{name}-{}-{}", std::process::id(), now() as u64));

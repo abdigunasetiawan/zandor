@@ -41,9 +41,20 @@ pub fn classify(name: &str, is_self: bool) -> Kind {
     match n {
         _ if n.starts_with("msedgewebview2") => Kind::Browser,
         _ if n.starts_with("opencode") => Kind::Engine,
-        "node" | "bun" | "deno" | "claude" | "codex" | "gemini" | "qwen" | "uv" | "uvx" | "python" | "npx" => Kind::Agent,
+        "node" | "bun" | "deno" | "claude" | "codex" | "gemini" | "agy" | "qwen" | "uv" | "uvx" | "python" | "npx" => Kind::Agent,
         "cmd" | "powershell" | "pwsh" | "bash" | "sh" | "wsl" | "conhost" | "openconsole" => Kind::Terminal,
         _ => Kind::Other,
+    }
+}
+
+/// Jenis proses di dalam pohon: proses yang tidak dikenali (server MCP, `figcraft-cli`, `conhost`, salinan
+/// `zandor-gpui --zandor-mcp`) ikut jenis induknya, supaya memori agent tidak tercecer ke "Lainnya"/"Terminal".
+pub fn classify_in_tree(name: &str, is_self: bool, parent: Option<Kind>) -> Kind {
+    let own = classify(name, is_self);
+    match (own, parent) {
+        (Kind::Other, Some(p)) if p != Kind::App => p,
+        (Kind::Terminal, Some(p)) if name.to_ascii_lowercase().trim_end_matches(".exe") == "conhost" && p != Kind::App => p,
+        _ => own,
     }
 }
 
@@ -126,24 +137,21 @@ fn run() {
         }
         let mut procs = Vec::new();
         if let Some(root) = me {
-            let mut q = VecDeque::from([root]);
+            let mut q = VecDeque::from([(root, None)]);
             let mut seen = std::collections::HashSet::new();
-            while let Some(pid) = q.pop_front() {
+            while let Some((pid, parent)) = q.pop_front() {
                 if !seen.insert(pid) {
                     continue;
                 }
+                let mut kind = parent;
                 if let Some(p) = sys.process(pid) {
                     let name = p.name().to_string_lossy().into_owned();
-                    procs.push(Proc {
-                        pid: pid.as_u32(),
-                        kind: classify(&name, pid == root),
-                        name,
-                        cpu: p.cpu_usage() / cores as f32,
-                        mem: p.memory(),
-                    });
+                    let k = classify_in_tree(&name, pid == root, parent);
+                    kind = Some(k);
+                    procs.push(Proc { pid: pid.as_u32(), kind: k, name, cpu: p.cpu_usage() / cores as f32, mem: p.memory() });
                 }
                 if let Some(c) = children.get(&pid) {
-                    q.extend(c.iter().copied());
+                    q.extend(c.iter().map(|c| (*c, kind)));
                 }
             }
         }
@@ -187,6 +195,19 @@ mod tests {
         assert_eq!(classify("pwsh.exe", false), Kind::Terminal);
         assert_eq!(classify("zandor-gpui.exe", true), Kind::App);
         assert_eq!(classify("foo.exe", false), Kind::Other);
+        assert_eq!(classify("agy.exe", false), Kind::Agent);
+    }
+
+    #[test]
+    fn turunan_agent_ikut_jenis_induk() {
+        // figcraft & server MCP Zandor di bawah agy dihitung sebagai Agent ACP, bukan "Lainnya".
+        assert_eq!(classify_in_tree("figcraft-cli.exe", false, Some(Kind::Agent)), Kind::Agent);
+        assert_eq!(classify_in_tree("zandor-gpui.exe", false, Some(Kind::Agent)), Kind::Agent);
+        assert_eq!(classify_in_tree("conhost.exe", false, Some(Kind::Engine)), Kind::Engine);
+        // Shell yang dijalankan agent tetap Terminal; anak langsung aplikasi tidak mewarisi "Aplikasi".
+        assert_eq!(classify_in_tree("cmd.exe", false, Some(Kind::Agent)), Kind::Terminal);
+        assert_eq!(classify_in_tree("conhost.exe", false, Some(Kind::App)), Kind::Terminal);
+        assert_eq!(classify_in_tree("foo.exe", false, Some(Kind::App)), Kind::Other);
     }
 
     #[test]

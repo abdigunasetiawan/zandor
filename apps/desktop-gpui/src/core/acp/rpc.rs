@@ -81,6 +81,9 @@ pub struct Conn {
     alive: AtomicBool,
     child: Mutex<Child>,
     stderr_tail: Arc<Mutex<VecDeque<String>>>,
+    /// Job Object Windows berisi proses agent dan seluruh turunannya (CLI agent, server MCP, figcraft, dll.):
+    /// `kill` menghentikan satu pohon sekaligus, dan bila Zandor berhenti mendadak pohon itu ikut mati.
+    tree: Option<job::Job>,
 }
 
 const STDERR_LINES: usize = 40;
@@ -113,6 +116,7 @@ impl Conn {
         let mut c = command(launch);
         c.current_dir(cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = c.spawn().map_err(|e| format!("gagal menjalankan {}: {e}", launch.display()))?;
+        let tree = job::Job::for_child(&child);
         let stdin = child.stdin.take().ok_or("stdin agent tidak tersedia")?;
         let stdout = child.stdout.take().ok_or("stdout agent tidak tersedia")?;
         let stderr = child.stderr.take();
@@ -123,6 +127,7 @@ impl Conn {
             alive: AtomicBool::new(true),
             child: Mutex::new(child),
             stderr_tail: Arc::new(Mutex::new(VecDeque::new())),
+            tree,
         });
         if let Some(err) = stderr {
             let tail = conn.stderr_tail.clone();
@@ -241,15 +246,130 @@ impl Conn {
         let _ = self.write(&msg);
     }
 
+    /// Jumlah permintaan yang masih menunggu balasan (giliran prompt yang berjalan termasuk di sini).
+    pub fn in_flight(&self) -> usize {
+        self.pending.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+
+    /// Hentikan proses agent beserta seluruh turunannya.
     pub fn kill(&self) {
         self.alive.store(false, Ordering::Relaxed);
+        if let Some(t) = &self.tree {
+            t.terminate();
+        }
         let _ = self.child.lock().unwrap_or_else(|e| e.into_inner()).kill();
     }
 }
 
 impl Drop for Conn {
     fn drop(&mut self) {
-        let _ = self.child.lock().unwrap_or_else(|e| e.into_inner()).kill();
+        self.kill();
+    }
+}
+
+/// Job Object Windows lewat FFI manual (tanpa menambah fitur `windows-sys`, agar cache dependensi tidak dibangun ulang).
+#[cfg(windows)]
+mod job {
+    use std::ffi::c_void;
+    use std::ptr::{null, null_mut};
+
+    type Handle = *mut c_void;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct BasicLimit {
+        per_process_user_time_limit: i64,
+        per_job_user_time_limit: i64,
+        limit_flags: u32,
+        minimum_working_set_size: usize,
+        maximum_working_set_size: usize,
+        active_process_limit: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
+    }
+
+    /// `JOBOBJECT_EXTENDED_LIMIT_INFORMATION` (144 byte di x64).
+    #[repr(C)]
+    #[derive(Default)]
+    pub(super) struct ExtendedLimit {
+        basic: BasicLimit,
+        io_counters: [u64; 6],
+        process_memory_limit: usize,
+        job_memory_limit: usize,
+        peak_process_memory_used: usize,
+        peak_job_memory_used: usize,
+    }
+
+    const EXTENDED_LIMIT_INFORMATION: i32 = 9;
+    const KILL_ON_JOB_CLOSE: u32 = 0x2000;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateJobObjectW(attributes: *mut c_void, name: *const u16) -> Handle;
+        fn SetInformationJobObject(job: Handle, class: i32, info: *mut c_void, len: u32) -> i32;
+        fn AssignProcessToJobObject(job: Handle, process: Handle) -> i32;
+        fn TerminateJobObject(job: Handle, exit_code: u32) -> i32;
+        fn CloseHandle(handle: Handle) -> i32;
+    }
+
+    pub struct Job(Handle);
+
+    // Handle kernel boleh dipakai lintas thread.
+    unsafe impl Send for Job {}
+    unsafe impl Sync for Job {}
+
+    impl Job {
+        /// Masukkan proses anak ke job baru. None bila gagal (proses tetap berjalan; kill hanya mengenai anak langsung).
+        pub fn for_child(child: &std::process::Child) -> Option<Job> {
+            use std::os::windows::io::AsRawHandle;
+            // SAFETY: semua handle valid selama pemanggilan; struktur info berukuran dan bertata letak sesuai Win32.
+            unsafe {
+                let handle = CreateJobObjectW(null_mut(), null());
+                if handle.is_null() {
+                    return None;
+                }
+                let job = Job(handle);
+                let mut info = ExtendedLimit::default();
+                info.basic.limit_flags = KILL_ON_JOB_CLOSE;
+                let size = std::mem::size_of::<ExtendedLimit>() as u32;
+                if SetInformationJobObject(handle, EXTENDED_LIMIT_INFORMATION, (&mut info as *mut ExtendedLimit).cast(), size) == 0 {
+                    return None;
+                }
+                if AssignProcessToJobObject(handle, child.as_raw_handle() as Handle) == 0 {
+                    return None;
+                }
+                Some(job)
+            }
+        }
+
+        pub fn terminate(&self) {
+            // SAFETY: handle job milik struct ini dan masih terbuka.
+            unsafe {
+                TerminateJobObject(self.0, 1);
+            }
+        }
+    }
+
+    impl Drop for Job {
+        fn drop(&mut self) {
+            // SAFETY: handle dibuka oleh `for_child` dan hanya ditutup di sini.
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod job {
+    // TODO(port): padanan unix (process group + killpg).
+    pub struct Job;
+    impl Job {
+        pub fn for_child(_: &std::process::Child) -> Option<Job> {
+            None
+        }
+        pub fn terminate(&self) {}
     }
 }
 
@@ -277,6 +397,46 @@ pub fn strip_ansi(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(all(windows, target_pointer_width = "64"))]
+    #[test]
+    fn struktur_job_sesuai_win32() {
+        assert_eq!(std::mem::size_of::<job::ExtendedLimit>(), 144);
+    }
+
+    /// Mematikan Conn ikut mematikan cucu proses (mis. claude.exe di bawah node, figcraft di bawah agy).
+    #[cfg(windows)]
+    #[test]
+    fn kill_mematikan_seluruh_pohon_proses() {
+        use sysinfo::{ProcessesToUpdate, System};
+        let sys32 = std::path::Path::new(&std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())).join("System32");
+        let ping = sys32.join("PING.EXE").display().to_string();
+        let launch = Launch { program: sys32.join("cmd.exe"), args: vec!["/c".into(), ping, "-n".into(), "30".into(), "127.0.0.1".into()], ..Default::default() };
+        let conn = Conn::spawn(&launch, &std::env::temp_dir(), |_| {}).expect("cmd berjalan");
+        let parent = conn.child.lock().unwrap().id();
+        let mut sys = System::new();
+        let mut grandchild = None;
+        for _ in 0..50 {
+            sys.refresh_processes(ProcessesToUpdate::All);
+            grandchild = sys.processes().iter().find(|(_, p)| p.parent().map(|x| x.as_u32()) == Some(parent) && p.name().to_string_lossy().to_ascii_lowercase().starts_with("ping")).map(|(pid, _)| *pid);
+            if grandchild.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let grandchild = grandchild.expect("ping (cucu) muncul");
+        conn.kill();
+        let mut gone = false;
+        for _ in 0..50 {
+            sys.refresh_processes(ProcessesToUpdate::All);
+            if sys.process(grandchild).is_none() {
+                gone = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(gone, "cucu proses masih hidup setelah kill");
+    }
 
     #[test]
     fn ansi_dibuang() {
