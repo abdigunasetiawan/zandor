@@ -8,7 +8,7 @@ use crate::core::types::*;
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
 use crate::ui::{
-    badge, card, icon, icon_button, markdown, surface, working, BadgeTone, ButtonVariant, ControlSize, IconSize,
+    badge, card, icon, icon_button, surface, working, BadgeTone, ButtonVariant, ControlSize, IconSize,
     InputSubmit, SurfaceKind, TextInput, TypeExt,
 };
 use gpui::{
@@ -44,6 +44,12 @@ mod chat_scrollbar;
 #[path = "chat_welcome.rs"]
 mod chat_welcome;
 use chat_welcome::greeting;
+
+gpui::actions!(chat_select, [CopyChatSelection]);
+
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([gpui::KeyBinding::new("ctrl-c", CopyChatSelection, Some("ChatMsgs"))]);
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum VoicePhase {
@@ -101,6 +107,8 @@ pub struct ChatPanel {
     attach_menu: bool,
     voice_menu: bool,
     ticking: bool,
+    /// Fokus area pesan: dipegang saat memblok teks jawaban agar Ctrl+C menyalin seleksi (ui::text_select).
+    sel_focus: gpui::FocusHandle,
     /// Sesi yang sibuk pada render sebelumnya (mendeteksi peralihan sibuk → selesai).
     busy_sid: Option<String>,
     msg_menu: Option<(String, u8)>,
@@ -313,6 +321,7 @@ impl ChatPanel {
             attach_menu: false,
             voice_menu: false,
             ticking: false,
+            sel_focus: cx.focus_handle(),
             msg_menu: None,
             rewind: None,
             pins_open: false,
@@ -1536,10 +1545,25 @@ impl Render for ChatPanel {
             .children(turn_nav);
         let _ = &self.app;
 
+        crate::ui::text_select::set_focus(self.sel_focus.clone());
         div()
             .flex()
             .flex_col()
             .size_full()
+            .key_context("ChatMsgs")
+            .track_focus(&self.sel_focus)
+            .on_action(cx.listener(|s, _: &CopyChatSelection, window, cx| {
+                if let Some(text) = crate::ui::text_select::selected_text() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                }
+                // kembalikan fokus ke composer agar pengguna bisa langsung mengetik
+                gpui::Focusable::focus_handle(s.input.read(cx), cx).focus(window, cx);
+            }))
+            .on_mouse_down(gpui::MouseButton::Left, |e, window, _| {
+                if crate::ui::text_select::clear_on_outside_click(e.position) {
+                    window.refresh();
+                }
+            })
             .child(tabs_bar)
             .child(body)
             .child(div().w_full().max_w(t.rem(cw * ratio)).mx_auto().child(composer))

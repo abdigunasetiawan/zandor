@@ -23,6 +23,8 @@ struct Inline {
     segs: Vec<Seg>,
     /// Tema untuk merender rumus sebaris di `take`.
     theme: Option<Theme>,
+    /// Seleksi teks (hanya chat): hash isi pesan; `None` = tidak bisa diblok.
+    sel_scope: Option<u64>,
 }
 
 enum Seg {
@@ -148,6 +150,10 @@ impl Inline {
             self.segs.push(Seg::Text(text, hl, links));
         }
         self.seq += 1;
+        if let Some(sc) = self.sel_scope {
+            let joined: String = self.segs.iter().filter_map(|g| if let Seg::Text(x, ..) = g { Some(x.as_str()) } else { None }).collect();
+            super::text_select::register(sc, self.seq, &joined);
+        }
         let Some(t) = self.theme.clone() else {
             self.segs.clear();
             return div().into_any_element();
@@ -223,26 +229,40 @@ impl Inline {
             return None;
         }
         let text = std::mem::take(&mut self.text);
-        let hl = std::mem::take(&mut self.hl);
+        let mut hl = std::mem::take(&mut self.hl);
         let links = std::mem::take(&mut self.links);
         self.seq += 1;
+        let sel = self.sel_scope.map(|sc| (sc, self.seq));
+        if let (Some((sc, seq)), Some(t)) = (sel, self.theme.as_ref()) {
+            if let Some(r) = super::text_select::range_for(sc, seq, text.len()) {
+                let bg = HighlightStyle { background_color: Some(super::text_select::highlight_color(t.colors.accent)), ..HighlightStyle::default() };
+                hl = gpui::combine_highlights(hl, [(r, bg)]).collect();
+            }
+        }
+        let wrap = |layout: gpui::TextLayout, el: AnyElement| match sel {
+            Some((sc, seq)) => super::text_select::selectable(sc, seq, &text, layout, el),
+            None => el,
+        };
         if links.is_empty() {
-            return Some(StyledText::new(text).with_highlights(hl).into_any_element());
+            let st = StyledText::new(text.clone()).with_highlights(hl);
+            let layout = st.layout().clone();
+            return Some(wrap(layout, st.into_any_element()));
         }
         use std::hash::{Hash, Hasher};
         let mut hs = std::collections::hash_map::DefaultHasher::new();
         (self.seq, &text).hash(&mut hs);
         let id = gpui::ElementId::Name(format!("md-link-{:x}", hs.finish()).into());
         let (ranges, urls): (Vec<_>, Vec<_>) = links.into_iter().unzip();
-        Some(
-            gpui::InteractiveText::new(id, StyledText::new(text).with_highlights(hl))
-                .on_click(ranges, move |ix, window, cx| {
-                    if let Some(u) = urls.get(ix) {
-                        on_link(u, window, cx);
-                    }
-                })
-                .into_any_element(),
-        )
+        let st = StyledText::new(text.clone()).with_highlights(hl);
+        let layout = st.layout().clone();
+        let el = gpui::InteractiveText::new(id, st)
+            .on_click(ranges, move |ix, window, cx| {
+                if let Some(u) = urls.get(ix) {
+                    on_link(u, window, cx);
+                }
+            })
+            .into_any_element();
+        Some(wrap(layout, el))
     }
 }
 
@@ -257,9 +277,18 @@ enum Container {
 }
 
 pub fn markdown(src: &str, t: &Theme, i: &crate::i18n::I18n) -> AnyElement {
+    markdown_impl(src, t, i, false)
+}
+
+/// Seperti `markdown`, tetapi teksnya bisa diblok dengan mouse dan disalin (jawaban chat).
+pub fn markdown_selectable(src: &str, t: &Theme, i: &crate::i18n::I18n) -> AnyElement {
+    markdown_impl(src, t, i, true)
+}
+
+fn markdown_impl(src: &str, t: &Theme, i: &crate::i18n::I18n, selectable: bool) -> AnyElement {
     let opts = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_TABLES | Options::ENABLE_MATH;
     let mut stack: Vec<Block> = vec![Block::Container { kind: Container::Root, children: vec![] }];
-    let mut inl = Inline { theme: Some(t.clone()), ..Inline::default() };
+    let mut inl = Inline { theme: Some(t.clone()), sel_scope: selectable.then(|| super::text_select::scope_of(src)), ..Inline::default() };
     let mut heading: Option<HeadingLevel> = None;
     let mut code: Option<(String, String)> = None;
     let mut table_row: Vec<AnyElement> = vec![];

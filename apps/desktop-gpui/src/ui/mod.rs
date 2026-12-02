@@ -8,6 +8,7 @@ pub mod feedback;
 pub mod highlight;
 pub mod icon;
 pub mod markdown;
+pub mod text_select;
 pub mod math;
 pub mod menu;
 pub mod mermaid;
@@ -36,7 +37,7 @@ pub use surface::{
 pub use toast::{ToastAction, ToastInput, ToastTone, Toasts};
 pub use typo::TypeExt;
 pub use menu::{entry, menu_popup, MenuEntry};
-pub use markdown::markdown;
+pub use markdown::{markdown, markdown_selectable};
 pub use select::{select, Select};
 
 thread_local! {
