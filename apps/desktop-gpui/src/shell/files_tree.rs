@@ -654,6 +654,62 @@ impl FilesTree {
     }
 }
 
+/// Ikon asli File Explorer (diambil sekali dari `explorer.exe`, PNG). `None` = belum/gagal → ikon folder generik.
+static EXPLORER_ICON: std::sync::OnceLock<Option<std::sync::Arc<gpui::Image>>> = std::sync::OnceLock::new();
+
+#[cfg(windows)]
+fn load_explorer_icon() -> Option<std::sync::Arc<gpui::Image>> {
+    use std::os::windows::process::CommandExt;
+    let exe = std::env::var("WINDIR").map(|w| format!(r"{w}\explorer.exe")).unwrap_or_else(|_| r"C:\Windows\explorer.exe".into());
+    let script = format!(
+        "Add-Type -AssemblyName System.Drawing; $i=[System.Drawing.Icon]::ExtractAssociatedIcon('{exe}'); $ms=New-Object IO.MemoryStream; $i.ToBitmap().Save($ms,[System.Drawing.Imaging.ImageFormat]::Png); [Convert]::ToBase64String($ms.ToArray())"
+    );
+    let out = std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &script]).creation_flags(0x0800_0000).output().ok()?;
+    let b64 = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if !out.status.success() || b64.is_empty() {
+        return None;
+    }
+    crate::core::gradient::image_of(&format!("data:image/png;base64,{b64}"))
+}
+
+#[cfg(not(windows))]
+fn load_explorer_icon() -> Option<std::sync::Arc<gpui::Image>> {
+    None
+}
+
+impl FilesTree {
+    /// Tombol di bawah pohon: buka folder project/sesi di File Explorer.
+    fn explorer_button(&self, t: &Theme, i: &I18n, root: String, cx: &mut Context<Self>) -> AnyElement {
+        let lead = match EXPLORER_ICON.get() {
+            Some(Some(img)) => gpui::img(img.clone()).size(t.rem(1.)).into_any_element(),
+            got => {
+                if got.is_none() {
+                    let task = cx.background_spawn(async move { EXPLORER_ICON.get_or_init(load_explorer_icon); });
+                    cx.spawn(async move |this, cx| {
+                        task.await;
+                        this.update(cx, |_, cx| cx.notify()).ok();
+                    })
+                    .detach();
+                }
+                icon("folder_open").size(IconSize::Sm).into_any_element()
+            }
+        };
+        div()
+            .px(t.space(3))
+            .pb(t.space(3))
+            .child(
+                button("ftree-explorer")
+                    .size(ControlSize::Sm)
+                    .full_width(true)
+                    .child(lead)
+                    .label(i.t("files.openInExplorer"))
+                    .tooltip_text(root.clone())
+                    .on_click(move |_, _, cx| cx.open_with_system(Path::new(&root))),
+            )
+            .into_any_element()
+    }
+}
+
 impl Render for FilesTree {
     fn render(&mut self, _w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.global::<Theme>().clone();
@@ -851,10 +907,13 @@ impl Render for FilesTree {
                 let mode = if w.modifiers().control { Mode::Copy } else { Mode::Move };
                 s.transfer(vec![d.abs.clone()], String::new(), mode, cx);
             }))
-            .flex().flex_col().flex_1().min_h_0().mx(t.space(3)).mb(t.space(3))
+            .flex().flex_col().flex_1().min_h_0().mx(t.space(3))
             .when(root_empty, |d| d.child(div().flex_1().flex().items_center().justify_center().p(t.space(4)).child(empty_state("folder", "", i.t("files.empty")).compact(true))))
             .when(!root_empty, |d| d.child(div().id("ftree-tree").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().p(t.space(1)).children(rows)));
         col = col.child(tree_box);
+        if let Some(root) = self.root.clone() {
+            col = col.child(self.explorer_button(&t, &i, root, cx));
+        }
         if self.capped {
             col = col.child(Self::note(&t, i.tp("files.partial", &[("max", &MAX_EXPAND.to_string())]), 0.75));
         }

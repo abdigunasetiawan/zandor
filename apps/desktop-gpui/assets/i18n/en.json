@@ -1328,6 +1328,7 @@
  "files.newFolder": "New folder",
  "files.collapseAll": "Collapse all folders",
  "files.expandAll": "Expand all folders",
+ "files.openInExplorer": "Open in File Explorer",
  "files.refresh": "Refresh",
  "files.copy": "Copy",
  "files.cut": "Cut",

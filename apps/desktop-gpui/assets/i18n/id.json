@@ -1328,6 +1328,7 @@
  "files.newFolder": "Folder baru",
  "files.collapseAll": "Tutup semua folder",
  "files.expandAll": "Buka semua folder",
+ "files.openInExplorer": "Buka di File Explorer",
  "files.refresh": "Muat ulang",
  "files.copy": "Salin",
  "files.cut": "Potong",
