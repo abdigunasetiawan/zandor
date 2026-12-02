@@ -67,6 +67,8 @@ pub struct TextInput {
     marked_range: Option<Range<usize>>,
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
+    /// Tinggi baris saat lukis terakhir (gaya teks warisan bisa beda dari gaya jendela saat event mouse).
+    last_lh: Option<Pixels>,
     is_selecting: bool,
     pub size: super::ControlSize,
     pub invalid: bool,
@@ -496,7 +498,7 @@ impl TextInput {
 
     /// Offset satu baris visual di atas/bawah kursor (`dir` = -1/+1); di baris pertama/terakhir ke awal/akhir isi.
     fn wrapped_vertical(&self, dir: i32, window: &Window) -> usize {
-        let lh = window.line_height();
+        let lh = self.last_lh.unwrap_or_else(|| window.line_height());
         let Some(p) = self.wrapped_cursor(self.cursor_offset(), lh) else {
             return self.cursor_offset();
         };
@@ -514,12 +516,12 @@ impl TextInput {
     fn line_index_at(&self, position: Point<Pixels>, window: &Window) -> usize {
         let Some(bounds) = self.last_bounds.as_ref() else { return 0 };
         if self.wrapping() {
-            return self.wrapped_index_at(point(position.x - bounds.left(), position.y - bounds.top()), window.line_height());
+            return self.wrapped_index_at(point(position.x - bounds.left(), position.y - bounds.top()), self.last_lh.unwrap_or_else(|| window.line_height()));
         }
         if self.last_lines.is_empty() {
             return 0;
         }
-        let lh = window.line_height();
+        let lh = self.last_lh.unwrap_or_else(|| window.line_height());
         let row = ((position.y - bounds.top()) / lh).floor().max(0.) as usize;
         let (start, line) = &self.last_lines[row.min(self.last_lines.len() - 1)];
         start + line.closest_index_for_x(position.x - bounds.left())
@@ -1132,7 +1134,8 @@ impl Element for TextElement {
         }
         if input.multiline && !input.content.is_empty() {
             let lh = window.line_height();
-            let fg = cx.global::<Theme>().colors.fg;
+            // Editor kode punya tema sendiri: kursor & seleksi ikut warna teksnya, bukan fg tema UI.
+            let fg = if input.lang.is_some() { text_color } else { cx.global::<Theme>().colors.fg };
             let mut sel_c = fg;
             sel_c.a = 0.25;
             let (mut lines, mut quads, mut start) = (vec![], vec![], 0usize);
@@ -1303,6 +1306,7 @@ impl Element for TextElement {
                 input.last_lines = lines;
                 input.last_layout = None;
                 input.last_bounds = Some(bounds);
+                input.last_lh = Some(lh);
             });
             return;
         }
@@ -1476,6 +1480,7 @@ impl TextInput {
             marked_range: None,
             last_layout: None,
             last_bounds: None,
+            last_lh: None,
             is_selecting: false,
             size: super::ControlSize::Md,
             invalid: false,
