@@ -23,6 +23,7 @@ pub struct Root {
     palette: Option<Entity<super::command_center::CommandCenter>>,
     gsearch: Option<Entity<super::global_search::GlobalSearch>>,
     imagegen: Option<Entity<super::image_dialog::ImageDialog>>,
+    devtools: Option<Entity<super::dev_tools::DevTools>>,
     capturing_screens: bool,
     /// Dialog konfirmasi Dev Tools → hapus semua sesi Chat.
     confirm_chats: bool,
@@ -246,7 +247,7 @@ impl Root {
             }
         })
         .detach();
-        Self { app, titlebar, sidebar, layout, toasts, palette: None, gsearch: None, imagegen: None, capturing_screens: false, confirm_chats: false, settings_page, design_page, screens_page, labs_page, usage_page, onboarding_page }
+        Self { app, titlebar, sidebar, layout, toasts, palette: None, gsearch: None, imagegen: None, devtools: None, capturing_screens: false, confirm_chats: false, settings_page, design_page, screens_page, labs_page, usage_page, onboarding_page }
     }
 
     /// Perintah yang dipicu pengguna (menu, palet, pintasan): dicatat ke "Terakhir digunakan" lalu dijalankan.
@@ -263,6 +264,18 @@ impl Root {
         let app = self.app.clone();
         let toggle = |p: PanelId, cx: &mut Context<Self>| app.update(cx, |a, cx| a.toggle(p, cx));
         match id {
+            "dev.tools" => {
+                if self.devtools.take().is_none() {
+                    let d = cx.new(super::dev_tools::DevTools::new);
+                    cx.subscribe(&d, |r, _, _: &super::dev_tools::DevToolsEvent, cx| {
+                        r.devtools = None;
+                        cx.notify();
+                    })
+                    .detach();
+                    self.devtools = Some(d);
+                }
+                cx.notify();
+            }
             "image.generate" => {
                 if self.imagegen.is_none() {
                     let g = cx.new(|cx| super::image_dialog::ImageDialog::new(window, cx));
@@ -680,15 +693,19 @@ impl Render for Root {
             .size_full()
             .overflow_hidden()
             // Esc saat konfirmasi aksi browser agent tampil = tolak (pilihan aman).
-            .capture_key_down(|e: &gpui::KeyDownEvent, _, cx| {
-                if e.keystroke.key == "escape" && super::browser_agent_ui::action_pending(cx) {
+            .capture_key_down(cx.listener(|r, e: &gpui::KeyDownEvent, _, cx| {
+                if e.keystroke.key == "escape" && r.devtools.is_some() {
+                    r.devtools = None;
+                    cx.notify();
+                    cx.stop_propagation();
+                } else if e.keystroke.key == "escape" && super::browser_agent_ui::action_pending(cx) {
                     super::browser_agent_ui::answer_action(false, cx);
                     cx.stop_propagation();
                 } else if e.keystroke.key == "escape" && super::browser_agent::deny_permission_ask(cx) {
                     // Esc saat dialog izin domain tampil = Tolak (pilihan aman). Enter sengaja tidak mengizinkan.
                     cx.stop_propagation();
                 }
-            })
+            }))
             // Klik di area GPUI (klik di webview tidak sampai ke sini) → kembalikan fokus keyboard dari webview ke GPUI.
             .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
                 if super::browser::release_webview_focus() {
@@ -704,6 +721,7 @@ impl Render for Root {
             .children(self.palette.clone())
             .children(self.gsearch.clone())
             .children(self.imagegen.clone())
+            .children(self.devtools.clone())
             .children(self.confirm_chats.then(|| self.delete_chats_dialog(&t, cx)))
             .children(super::browser_agent::permission_dialog(&t, cx))
             .children(super::browser_agent_ui::action_dialog(&t, cx))

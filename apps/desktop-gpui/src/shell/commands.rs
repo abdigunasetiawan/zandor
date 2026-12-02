@@ -51,6 +51,7 @@ pub const COMMANDS: &[CommandDef] = &[
     c("dev.designSystem", "cmd.designSystem", Group::Dev, None),
     c("dev.screens", "cmd.screens", Group::Dev, None),
     c("dev.labs", "cmd.labs", Group::Dev, None),
+    CommandDef { id: "dev.tools", title_key: "cmd.devTools", group: Group::Dev, shortcut: Some("Ctrl+Shift+D"), keywords: &["dev", "log", "logs", "galat", "error", "diagnostik", "debug"] },
     c("dev.deleteChats", "cmd.deleteChats", Group::Dev, None),
     c("help.about", "cmd.about", Group::Help, None),
     c("help.tour", "cmd.tour", Group::Help, None),

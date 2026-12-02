@@ -1,5 +1,6 @@
 //! Log aktivitas — port ActivityLog (core) untuk panel Log: event agent (tool, izin, galat) dan event aplikasi
-//! (galat/peringatan, engine, git, terminal). Ring buffer di memori (maks 500), tidak disimpan ke disk.
+//! (galat/peringatan, engine, git, terminal). Ring buffer di memori (maks 500) dan disalin ke
+//! `<app_data>/logs/zandor.log` (diputar di 2 MB) agar galat tetap bisa dibaca setelah aplikasi ditutup (Dev Tools).
 use gpui::{App, AppContext, Context, Entity, Global};
 use std::collections::VecDeque;
 
@@ -27,6 +28,7 @@ impl Global for Handle {}
 
 impl Activity {
     pub fn init(cx: &mut App) {
+        append_file(&format!("===== Zandor {} dimulai =====", env!("ZANDOR_VERSION")));
         let e = cx.new(|_| Activity::default());
         cx.set_global(Handle(e));
     }
@@ -35,7 +37,9 @@ impl Activity {
     }
     pub fn push(&mut self, source: &'static str, level: &'static str, message: String, cx: &mut Context<Self>) {
         self.next += 1;
-        self.entries.push_back(Entry { id: self.next, at: super::projects::now_ms(), source, level, message: message.chars().take(500).collect() });
+        let message: String = message.chars().take(500).collect();
+        append_file(&format!("{source} {level} {message}"));
+        self.entries.push_back(Entry { id: self.next, at: super::projects::now_ms(), source, level, message });
         while self.entries.len() > MAX {
             self.entries.pop_front();
         }
@@ -52,5 +56,33 @@ pub fn log(cx: &mut App, source: &'static str, level: &'static str, message: imp
     if let Some(e) = Activity::global(cx) {
         let m = message.into();
         e.update(cx, |a, cx| a.push(source, level, m, cx));
+    }
+}
+
+const FILE_MAX: u64 = 2 * 1024 * 1024;
+
+/// Folder log aplikasi (`<app_data>/logs`).
+pub fn log_dir() -> std::path::PathBuf {
+    super::services::app_data_dir().join("logs")
+}
+
+pub fn log_file() -> std::path::PathBuf {
+    log_dir().join("zandor.log")
+}
+
+/// Tambah satu baris bertanggal ke berkas log; bila > 2 MB, berkas lama jadi `zandor.log.1`. Galat I/O diabaikan.
+fn append_file(line: &str) {
+    if cfg!(test) {
+        return;
+    }
+    use std::io::Write;
+    let path = log_file();
+    let _ = std::fs::create_dir_all(log_dir());
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > FILE_MAX) {
+        let _ = std::fs::rename(&path, path.with_extension("log.1"));
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let ts = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
+        let _ = writeln!(f, "{ts} {}", line.replace('\n', " ⏎ "));
     }
 }

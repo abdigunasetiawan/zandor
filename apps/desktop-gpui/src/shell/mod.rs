@@ -32,6 +32,7 @@ pub mod account_list;
 pub mod notification_driver;
 pub mod notification_section;
 pub mod global_search;
+pub mod dev_tools;
 pub mod image_dialog;
 pub mod signin_tab;
 pub mod project_style_dialog;

@@ -292,10 +292,15 @@ enum Msg {
 
 type OnChange = Box<dyn Fn(EngineSnapshot) + Send + Sync>;
 
+pub type LogHandle = Arc<Mutex<std::collections::VecDeque<String>>>;
+
 pub struct EngineManager {
     snapshot: Mutex<EngineSnapshot>,
     tx: Mutex<Option<Sender<Msg>>>,
     on_change: Mutex<Option<OnChange>>,
+    /// Log stdout/stderr engine terakhir (tetap ada setelah engine gagal/berhenti) — untuk Dev Tools.
+    logs: Mutex<Option<LogHandle>>,
+    paths: Mutex<Option<EnginePaths>>,
 }
 
 impl Default for EngineManager {
@@ -304,6 +309,8 @@ impl Default for EngineManager {
             snapshot: Mutex::new(EngineSnapshot::new("stopped")),
             tx: Mutex::new(None),
             on_change: Mutex::new(None),
+            logs: Mutex::new(None),
+            paths: Mutex::new(None),
         }
     }
 }
@@ -335,6 +342,15 @@ impl EngineManager {
         self.send(Msg::Restart);
     }
 
+    /// Baris log engine dari start terakhir (kosong bila engine belum pernah dijalankan).
+    pub fn engine_logs(&self) -> Vec<String> {
+        self.logs.lock().unwrap().as_ref().map(|l| l.lock().unwrap().iter().cloned().collect()).unwrap_or_default()
+    }
+
+    pub fn paths(&self) -> Option<EnginePaths> {
+        self.paths.lock().unwrap().clone()
+    }
+
     pub fn shutdown(&self) {
         self.send(Msg::Shutdown);
     }
@@ -344,6 +360,7 @@ impl EngineManager {
         let manager = self.clone();
         let (tx, rx) = mpsc::channel::<Msg>();
         *manager.tx.lock().unwrap() = Some(tx.clone());
+        *manager.paths.lock().unwrap() = Some(paths.clone());
         let manager_thread = self.clone();
         // cwd engine dan data XDG harus ada sebelum spawn (os error 267 bila tidak).
         for dir in [&paths.chats, &paths.engine_root] {
@@ -402,7 +419,7 @@ impl EngineManager {
                         let mut starting = EngineSnapshot::new("starting");
                         starting.restarts = total_restarts;
                         manager.set(starting);
-                        match launch(&paths, tx.clone()) {
+                        match launch(&paths, tx.clone(), &manager.logs) {
                             Ok(e) => {
                                 let i = e.info().clone();
                                 manager.set(
@@ -441,7 +458,7 @@ impl EngineManager {
     }
 }
 
-fn launch(paths: &EnginePaths, tx: Sender<Msg>) -> Result<Engine, String> {
+fn launch(paths: &EnginePaths, tx: Sender<Msg>, logs_out: &Mutex<Option<LogHandle>>) -> Result<Engine, String> {
     if !paths.sidecar.exists() {
         return Err(format!(
             "binary engine tidak ditemukan: {:?} (jalankan `bun run engine:fetch`)",
@@ -461,6 +478,7 @@ fn launch(paths: &EnginePaths, tx: Sender<Msg>) -> Result<Engine, String> {
         let _ = tx.send(Msg::Crashed(exit));
     })
     .map_err(|e| e.to_string())?;
+    *logs_out.lock().unwrap() = Some(engine.log_handle());
 
     // opencode memuat plugin per-instance (saat request pertama berdirektori), bukan saat server start. Pancing
     // instance direktori chat sekarang supaya plugin guard termuat dan penandanya bisa diverifikasi.

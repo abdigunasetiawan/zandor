@@ -259,6 +259,11 @@ impl Engine {
         self.logs.lock().unwrap().iter().cloned().collect()
     }
 
+    /// Pegangan ring buffer log (stdout/stderr) yang tetap hidup setelah engine berhenti — untuk alat diagnostik.
+    pub fn log_handle(&self) -> Arc<Mutex<VecDeque<String>>> {
+        self.logs.clone()
+    }
+
     /// `GET /global/health` → versi engine.
     pub fn health(&self) -> Result<String, EngineError> {
         let (code, body) = http(
