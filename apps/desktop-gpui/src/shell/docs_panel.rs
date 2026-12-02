@@ -107,6 +107,8 @@ pub struct DocsPanel {
     doc_style: Option<Entity<super::doc_style_section::DocStyleControls>>,
     customize: bool,
     look: DocLook,
+    /// Zoom teks editor kode (Ctrl+scroll / Ctrl+= / Ctrl+- / Ctrl+0), ala VS Code. 1.0 = ukuran asli.
+    code_zoom: f32,
 }
 
 /// Gaya Panel 3 yang sudah dihitung dari appearance.docs (port variabel CSS --z-doc-*).
@@ -131,6 +133,20 @@ struct DocLook {
 
 fn hex(s: &str) -> gpui::Hsla {
     crate::core::appearance::parse_color(s).unwrap_or(gpui::black())
+}
+
+impl DocsPanel {
+    /// Ukuran huruf editor kode efektif (gaya dokumen × zoom sesi).
+    fn code_px(&self, t: &Theme) -> gpui::Pixels {
+        let base = self.look.code_size.map(|s| gpui::px(s * t.scale)).unwrap_or_else(|| t.rem(t.ty(crate::theme::CODE).size));
+        base * self.code_zoom
+    }
+
+    /// dir > 0 perbesar, < 0 perkecil, 0 kembali ke ukuran asli.
+    fn zoom_code(&mut self, dir: i32, cx: &mut Context<Self>) {
+        self.code_zoom = if dir == 0 { 1.0 } else { (self.code_zoom + 0.1 * dir as f32).clamp(0.5, 3.0) };
+        cx.notify();
+    }
 }
 
 impl DocLook {
@@ -258,7 +274,7 @@ impl DocsPanel {
             cx.notify();
         })
         .detach();
-        Self { temp: HashMap::new(), state, cache: HashMap::new(), raw: HashSet::new(), nowrap: HashSet::new(), sheet: HashMap::new(), diff_at: HashMap::new(), confirm_all: false, preview: false, editors: HashMap::new(), pdfs: HashMap::new(), media: HashMap::new(), mtimes: HashMap::new(), ask: None, tab_menu: None, zoom: HashMap::new(), actual: HashSet::new(), find: None, find_at: 0, body_scroll: gpui::ScrollHandle::new(), open_with: None, doc_style: None, customize: false, look: DocLook::default() }
+        Self { temp: HashMap::new(), state, cache: HashMap::new(), raw: HashSet::new(), nowrap: HashSet::new(), sheet: HashMap::new(), diff_at: HashMap::new(), confirm_all: false, preview: false, editors: HashMap::new(), pdfs: HashMap::new(), media: HashMap::new(), mtimes: HashMap::new(), ask: None, tab_menu: None, zoom: HashMap::new(), actual: HashSet::new(), find: None, find_at: 0, body_scroll: gpui::ScrollHandle::new(), open_with: None, doc_style: None, customize: false, look: DocLook::default(), code_zoom: 1.0 }
     }
 
     /// Penampil mandiri untuk byte lampiran (port AttachmentPreview.tsx → PreviewBody).
@@ -286,7 +302,7 @@ impl DocsPanel {
         }
         let mut cache = HashMap::new();
         cache.insert(name, Loaded { kind, bytes: Ok(std::sync::Arc::new(bytes)), text });
-        Self { temp, state, cache, raw: HashSet::new(), nowrap: HashSet::new(), sheet: HashMap::new(), diff_at: HashMap::new(), confirm_all: false, preview: true, editors: HashMap::new(), pdfs: HashMap::new(), media: HashMap::new(), mtimes: HashMap::new(), ask: None, tab_menu: None, zoom: HashMap::new(), actual: HashSet::new(), find: None, find_at: 0, body_scroll: gpui::ScrollHandle::new(), open_with: None, doc_style: None, customize: false, look: DocLook::default() }
+        Self { temp, state, cache, raw: HashSet::new(), nowrap: HashSet::new(), sheet: HashMap::new(), diff_at: HashMap::new(), confirm_all: false, preview: true, editors: HashMap::new(), pdfs: HashMap::new(), media: HashMap::new(), mtimes: HashMap::new(), ask: None, tab_menu: None, zoom: HashMap::new(), actual: HashSet::new(), find: None, find_at: 0, body_scroll: gpui::ScrollHandle::new(), open_with: None, doc_style: None, customize: false, look: DocLook::default(), code_zoom: 1.0 }
     }
 
     fn load(path: &str) -> Loaded {
@@ -1296,11 +1312,32 @@ impl Render for DocsPanel {
                         .font_family(t.font_code.clone())
                         .code(&t)
                         .when_some(self.look.code_font.clone(), |d, f| d.font_family(f))
-                        .when_some(self.look.code_size, |d, s| d.text_size(gpui::px(s * t.scale)))
+                        .text_size(self.code_px(&t))
                         .when_some(self.look.code_lh, |d, l| d.line_height(gpui::relative(l)))
+                        .on_scroll(cx.listener(|s, e: &gpui::ScrollEvent, _, cx| {
+                            if !(e.modifiers.control || e.modifiers.platform) {
+                                return;
+                            }
+                            let dy = match e.delta {
+                                gpui::ScrollDelta::Lines(p) => p.y,
+                                gpui::ScrollDelta::Pixels(p) => f32::from(p.y) / 20.,
+                            };
+                            if dy != 0. {
+                                s.zoom_code(if dy > 0. { 1 } else { -1 }, cx);
+                            }
+                            cx.stop_propagation();
+                        }))
                         .on_key_down(cx.listener(move |s, e: &gpui::KeyDownEvent, w, cx| {
                             let k = &e.keystroke;
-                            if (k.modifiers.control || k.modifiers.platform) && k.key == "s" {
+                            let ctrl = k.modifiers.control || k.modifiers.platform;
+                            if ctrl && matches!(k.key.as_str(), "=" | "+" | "-" | "0") {
+                                match k.key.as_str() {
+                                    "0" => s.zoom_code(0, cx),
+                                    "-" => s.zoom_code(-1, cx),
+                                    _ => s.zoom_code(1, cx),
+                                }
+                                cx.stop_propagation();
+                            } else if (k.modifiers.control || k.modifiers.platform) && k.key == "s" {
                                 s.save(&a_ks, false, cx);
                                 cx.stop_propagation();
                             } else if (k.modifiers.control || k.modifiers.platform) && k.key == "f" {
@@ -1669,7 +1706,7 @@ impl DocsPanel {
         let Some((line, _)) = hits.get(self.find_at).copied() else { return };
         let t = cx.global::<Theme>();
         let ty = t.ty(crate::theme::CODE);
-        let sz = self.look.code_size.map(|s| gpui::px(s * t.scale)).unwrap_or_else(|| t.rem(ty.size));
+        let sz = self.code_px(t);
         let lh = sz * self.look.code_lh.unwrap_or(ty.lh);
         let y = t.space(3) + lh * line as f32 - gpui::px(80.);
         self.body_scroll.set_offset(gpui::point(self.body_scroll.offset().x, -y.max(gpui::px(0.))));
