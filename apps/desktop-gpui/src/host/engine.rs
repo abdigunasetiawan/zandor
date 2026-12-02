@@ -20,6 +20,58 @@ const RESTART_WINDOW: Duration = Duration::from_secs(60);
 // Run pertama di folder data baru: opencode memasang dependensinya lewat jaringan sebelum plugin termuat (belasan detik);
 // polling berhenti begitu penanda muncul, jadi batas panjang tidak memperlambat run biasa.
 const GUARD_WAIT: Duration = Duration::from_secs(90);
+/// Run pertama tanpa dependensi bawaan (unduh dari npm): beri waktu lebih untuk jaringan lambat.
+const GUARD_WAIT_FIRST_RUN: Duration = Duration::from_secs(240);
+
+/// Folder dependensi plugin engine yang dibawa installer (`resources/engine-deps`, disiapkan
+/// `prepare-engine.ts --deps`), di sebelah berkas plugin.
+fn deps_seed_dir(plugin: &Path) -> Option<PathBuf> {
+    let dir = plugin.parent()?.join("engine-deps");
+    dir.join("node_modules").is_dir().then_some(dir)
+}
+
+fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
+/// Isi `<config>/opencode` dengan dependensi bawaan bila belum ada `node_modules`, supaya engine (Npm.install)
+/// melewati unduhan ±60 MB dari npm saat run pertama. Disalin ke folder sementara lalu di-rename agar salinan
+/// setengah jadi tidak pernah dianggap lengkap. Mengembalikan `true` bila folder dependensi sudah tersedia.
+pub fn seed_engine_deps(seed: Option<&Path>, opencode_config: &Path) -> bool {
+    let node_modules = opencode_config.join("node_modules");
+    if node_modules.is_dir() {
+        return true;
+    }
+    let Some(seed) = seed else {
+        return false;
+    };
+    let tmp = opencode_config.join("node_modules.zandor-tmp");
+    let _ = std::fs::remove_dir_all(&tmp);
+    let result = (|| -> std::io::Result<()> {
+        std::fs::create_dir_all(opencode_config)?;
+        copy_dir(&seed.join("node_modules"), &tmp)?;
+        for f in ["package.json", "package-lock.json"] {
+            std::fs::copy(seed.join(f), opencode_config.join(f))?;
+        }
+        std::fs::rename(&tmp, &node_modules)
+    })();
+    if let Err(e) = result {
+        eprintln!("[zandor] gagal menyalin dependensi engine bawaan: {e}");
+        let _ = std::fs::remove_dir_all(&tmp);
+        return false;
+    }
+    true
+}
 
 #[derive(Clone, Serialize)]
 pub struct EngineSnapshot {
@@ -403,6 +455,8 @@ fn launch(paths: &EnginePaths, tx: Sender<Msg>) -> Result<Engine, String> {
         ));
     }
     let _ = std::fs::remove_file(&paths.marker);
+    let opencode_config = paths.engine_root.join("config").join("opencode");
+    let deps_ready = seed_engine_deps(deps_seed_dir(&paths.plugin).as_deref(), &opencode_config);
     let mut engine = Engine::start(engine_config(paths), move |exit| {
         let _ = tx.send(Msg::Crashed(exit));
     })
@@ -429,7 +483,7 @@ fn launch(paths: &EnginePaths, tx: Sender<Msg>) -> Result<Engine, String> {
     };
 
     // Plugin guard wajib termuat: tanpa itu proses anak engine mewarisi secret & token server (ADR-022).
-    let deadline = Instant::now() + GUARD_WAIT;
+    let deadline = Instant::now() + if deps_ready { GUARD_WAIT } else { GUARD_WAIT_FIRST_RUN };
     while !paths.marker.exists() {
         if Instant::now() > deadline {
             let tail = engine
@@ -441,6 +495,11 @@ fn launch(paths: &EnginePaths, tx: Sender<Msg>) -> Result<Engine, String> {
                 .collect::<Vec<_>>()
                 .join(" | ");
             engine.stop();
+            if !deps_ready && !opencode_config.join("node_modules").is_dir() {
+                return Err(format!(
+                    "Engine belum selesai mengunduh komponen yang dibutuhkan (butuh koneksi internet ke registry.npmjs.org).                      Periksa internet, proxy, atau firewall/antivirus yang memblokir opencode.exe, lalu tekan Coba lagi.                      Detail: pancingan: {warmup}; log: {tail}"
+                ));
+            }
             return Err(format!(
                 "plugin guard env tidak termuat; engine dihentikan demi keamanan (ADR-022). Penanda: {:?}; pancingan: {warmup}; log: {tail}",
                 paths.marker
@@ -454,6 +513,26 @@ fn launch(paths: &EnginePaths, tx: Sender<Msg>) -> Result<Engine, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seed_engine_deps_copies_once_and_skips_when_present() {
+        let base = std::env::temp_dir().join(format!("zandor-seed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let seed = base.join("engine-deps");
+        std::fs::create_dir_all(seed.join("node_modules").join("@opencode-ai").join("plugin")).unwrap();
+        std::fs::write(seed.join("node_modules").join("@opencode-ai").join("plugin").join("package.json"), "{}").unwrap();
+        std::fs::write(seed.join("package.json"), "{\"dependencies\":{}}").unwrap();
+        std::fs::write(seed.join("package-lock.json"), "{}").unwrap();
+        let cfg = base.join("config").join("opencode");
+        assert!(!seed_engine_deps(None, &cfg));
+        assert!(seed_engine_deps(Some(&seed), &cfg));
+        assert!(cfg.join("node_modules/@opencode-ai/plugin/package.json").is_file());
+        assert!(cfg.join("package-lock.json").is_file());
+        assert!(!cfg.join("node_modules.zandor-tmp").exists());
+        // Sudah ada: tidak menyalin ulang walau sumber tidak ada.
+        assert!(seed_engine_deps(None, &cfg));
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn file_url_drops_windows_verbatim_prefix() {

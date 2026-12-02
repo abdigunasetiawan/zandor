@@ -551,6 +551,11 @@ impl OnboardingPage {
                     btns = btns.child(button(SharedString::from(format!("onb-site-{}", r.id))).size(ControlSize::Sm).variant(ButtonVariant::Ghost).child(icon("external_link").size(IconSize::Sm)).label(i.t("onb.sys.site")).on_click(move |_, _, cx| cx.open_url(url)));
                     item = item.child(div().flex().flex_col().gap(t.space(1)).children(cmd.map(|c| card(t, SurfaceKind::Inset).code(t).px(t.space(2)).py(t.space(1)).child(c))).child(btns));
                 }
+                if r.id == "engine" && r.status == Status::Missing {
+                    item = item.child(div().child(button("onb-engine-retry").size(ControlSize::Sm).child(icon("refresh").size(IconSize::Sm)).label(i.t("engine.retry")).on_click(|_, _, cx| {
+                        crate::core::services::EngineStatus::global(cx).read(cx).restart();
+                    })));
+                }
                 sec = sec.child(item);
             }
             col = col.child(sec);

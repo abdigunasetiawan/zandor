@@ -9,7 +9,7 @@
 // tanpa kunci yang sama, Zandor yang sudah terpasang tidak akan menerima pembaruan berikutnya.
 // Butuh: Rust (cargo), NSIS (makensis), dan GitHub CLI (gh) yang sudah login.
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, copyFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, copyFileSync, cpSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -107,6 +107,9 @@ function release(version: string) {
     if (!existsSync(from)) die(`berkas tidak ada: ${from} (jalankan bun run prepare:engine untuk engine)`);
     copyFileSync(from, to);
   }
+  const deps = join(tauri, "resources", "engine-deps");
+  if (!existsSync(join(deps, "node_modules"))) die(`dependensi engine tidak ada: ${deps} (jalankan bun scripts/prepare-engine.ts --deps)`);
+  cpSync(deps, join(stage, "resources", "engine-deps"), { recursive: true });
 
   console.log("• membuat installer");
   const installer = join(OUT, `Zandor-Setup-${version}.exe`);

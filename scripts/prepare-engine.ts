@@ -1,15 +1,16 @@
 // Siapkan artefak engine untuk build/dev: (1) unduh sidecar `opencode` yang di-pin (engine.json) dan verifikasi
-// sha256; (2) bundel plugin Zandor (packages/plugin) menjadi satu berkas resource Tauri.
-// Pemakaian: bun scripts/prepare-engine.ts [--fetch] [--plugin]   (tanpa flag = keduanya)
+// sha256; (2) bundel plugin Zandor (packages/plugin) menjadi satu berkas resource Tauri; (3) siapkan dependensi plugin
+// engine (`@opencode-ai/plugin` + turunannya) agar run pertama di laptop pengguna tidak perlu mengunduh dari npm.
+// Pemakaian: bun scripts/prepare-engine.ts [--fetch] [--plugin] [--deps]   (tanpa flag = semuanya)
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const root = join(import.meta.dir, "..");
 const tauri = join(root, "apps", "desktop", "src-tauri");
 const args = new Set(process.argv.slice(2));
-const both = !args.has("--fetch") && !args.has("--plugin");
+const both = !args.has("--fetch") && !args.has("--plugin") && !args.has("--deps");
 
 const sha256 = (file: string) => createHash("sha256").update(readFileSync(file)).digest("hex");
 
@@ -76,5 +77,30 @@ async function buildPlugin() {
   );
 }
 
+// opencode (Npm.install) melewati pemasangan bila `node_modules` ada dan semua dependensi package.json tercatat di
+// package-lock.json. Tanpa salinan ini, run pertama mengunduh ±60 MB dari registry npm sebelum plugin guard dimuat;
+// di jaringan lambat/terblokir engine gagal start ("plugin guard env tidak termuat").
+async function prepareDeps() {
+  const pin = JSON.parse(readFileSync(join(root, "engine.json"), "utf8")) as { version: string };
+  const out = join(tauri, "resources", "engine-deps");
+  const stamp = join(out, ".zandor-version");
+  if (existsSync(stamp) && readFileSync(stamp, "utf8").trim() === pin.version && existsSync(join(out, "node_modules"))) {
+    console.log(`dependensi engine ${pin.version}: sudah ada (${out})`);
+    return;
+  }
+  rmSync(out, { recursive: true, force: true });
+  mkdirSync(out, { recursive: true });
+  writeFileSync(
+    join(out, "package.json"),
+    JSON.stringify({ dependencies: { "@opencode-ai/plugin": pin.version } }, null, 2) + "\n",
+  );
+  console.log(`memasang @opencode-ai/plugin@${pin.version} untuk dibawa installer ...`);
+  await Bun.$`npm install --ignore-scripts --no-audit --no-fund --omit=dev`.cwd(out).quiet();
+  if (!existsSync(join(out, "node_modules", "@opencode-ai", "plugin"))) throw new Error("npm install tidak menghasilkan @opencode-ai/plugin");
+  writeFileSync(stamp, pin.version + "\n");
+  console.log(`dependensi engine siap: ${out}`);
+}
+
 if (both || args.has("--fetch")) await fetchEngine();
+if (both || args.has("--deps")) await prepareDeps();
 if (both || args.has("--plugin")) await buildPlugin();
