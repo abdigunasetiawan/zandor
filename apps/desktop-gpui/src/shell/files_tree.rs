@@ -95,6 +95,8 @@ pub struct FilesTree {
     /// Menu klik-kanan terbuka di posisi ini; menu unggah (tombol kepala).
     ctx: Option<Point<Pixels>>,
     upload_menu: bool,
+    apps_menu: bool,
+    apps_loading: bool,
     /// Pelacak perubahan dari agent: (session_id, jumlah tool berkas selesai, jumlah pesan, idle?).
     chat_sig: Option<(String, usize, usize, bool, bool)>,
 }
@@ -145,7 +147,7 @@ impl FilesTree {
         let store = ProjectStore::global(cx);
         cx.observe(&store, |s, _, cx| s.sync(cx)).detach();
         cx.observe(&ChatStore::global(cx), |s, _, cx| s.check_agent_changes(cx)).detach();
-        let mut me = Self { root: None, engine_ready: false, listings: HashMap::new(), open: HashSet::new(), query, searched: false, capped: false, creating: None, name, project_menu: false, selected: None, focus: cx.focus_handle(), clip: None, ctx: None, upload_menu: false, chat_sig: None };
+        let mut me = Self { root: None, engine_ready: false, listings: HashMap::new(), open: HashSet::new(), query, searched: false, capped: false, creating: None, name, project_menu: false, selected: None, focus: cx.focus_handle(), clip: None, ctx: None, upload_menu: false, chat_sig: None, apps_menu: false, apps_loading: false };
         me.sync(cx);
         me
     }
@@ -654,59 +656,100 @@ impl FilesTree {
     }
 }
 
-/// Ikon asli File Explorer (diambil sekali dari `explorer.exe`, PNG). `None` = belum/gagal → ikon folder generik.
-static EXPLORER_ICON: std::sync::OnceLock<Option<std::sync::Arc<gpui::Image>>> = std::sync::OnceLock::new();
-
-#[cfg(windows)]
-fn load_explorer_icon() -> Option<std::sync::Arc<gpui::Image>> {
-    use std::os::windows::process::CommandExt;
-    let exe = std::env::var("WINDIR").map(|w| format!(r"{w}\explorer.exe")).unwrap_or_else(|_| r"C:\Windows\explorer.exe".into());
-    let script = format!(
-        "Add-Type -AssemblyName System.Drawing; $i=[System.Drawing.Icon]::ExtractAssociatedIcon('{exe}'); $ms=New-Object IO.MemoryStream; $i.ToBitmap().Save($ms,[System.Drawing.Imaging.ImageFormat]::Png); [Convert]::ToBase64String($ms.ToArray())"
-    );
-    let out = std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &script]).creation_flags(0x0800_0000).output().ok()?;
-    let b64 = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if !out.status.success() || b64.is_empty() {
-        return None;
-    }
-    crate::core::gradient::image_of(&format!("data:image/png;base64,{b64}"))
-}
-
-#[cfg(not(windows))]
-fn load_explorer_icon() -> Option<std::sync::Arc<gpui::Image>> {
-    None
-}
-
 impl FilesTree {
-    /// Tombol di bawah pohon: buka folder project/sesi di File Explorer.
+    /// Dua tombol di bawah pohon: buka folder project/sesi di File Explorer · di aplikasi lain (editor/AI CLI).
     fn explorer_button(&self, t: &Theme, i: &I18n, root: String, cx: &mut Context<Self>) -> AnyElement {
-        let lead = match EXPLORER_ICON.get() {
-            Some(Some(img)) => gpui::img(img.clone()).size(t.rem(1.)).into_any_element(),
-            got => {
-                if got.is_none() {
-                    let task = cx.background_spawn(async move { EXPLORER_ICON.get_or_init(load_explorer_icon); });
-                    cx.spawn(async move |this, cx| {
-                        task.await;
-                        this.update(cx, |_, cx| cx.notify()).ok();
-                    })
-                    .detach();
-                }
-                icon("folder_open").size(IconSize::Sm).into_any_element()
-            }
+        use super::folder_apps as fa;
+        let apps = fa::cached();
+        if apps.is_none() && !self.apps_loading {
+            self.apps_loading_start(cx);
+        }
+        let ex_lead = match fa::explorer_icon() {
+            Some(img) => gpui::img(img).size(t.rem(1.)).into_any_element(),
+            None => icon("folder_open").size(IconSize::Sm).into_any_element(),
         };
+        let r1 = root.clone();
+        let explorer = button("ftree-explorer")
+            .size(ControlSize::Sm)
+            .full_width(true)
+            .child(ex_lead)
+            .label(i.t("files.openInExplorer"))
+            .tooltip_text(root.clone())
+            .on_click(move |_, _, cx| cx.open_with_system(Path::new(&r1)));
+        let other = button("ftree-openwith")
+            .size(ControlSize::Sm)
+            .full_width(true)
+            .pressed(self.apps_menu)
+            .leading_icon("external_link")
+            .label(i.t("files.openWith"))
+            .trailing_icon("chevron_up")
+            .on_click(cx.listener(|s, _, _, cx| {
+                s.apps_menu = !s.apps_menu;
+                cx.notify();
+            }));
+        let menu = self.apps_menu.then(|| {
+            let me = cx.entity().downgrade();
+            let entries: Vec<MenuEntry> = match apps {
+                None => vec![entry(i.t("doc.openWith.loading"), |_, _| {}).disabled(true)],
+                Some(list) if list.is_empty() => vec![entry(i.t("files.openWithNone"), |_, _| {}).disabled(true)],
+                Some(list) => list
+                    .iter()
+                    .map(|a| {
+                        let img = a.icon.clone().or_else(|| a.logo.and_then(|k| crate::core::model_logo::logo_image(k, t.colors.fg)));
+                        let size = t.rem(1.);
+                        let (app, dir) = (a.clone(), root.clone());
+                        let label = if a.kind == fa::Kind::Cli { i.tp("files.openWithCli", &[("name", a.name)]) } else { a.name.to_string() };
+                        entry(label, move |_, cx| {
+                            if let Err(e) = fa::launch(&app, Path::new(&dir)) {
+                                let i = cx.global::<I18n>().clone();
+                                Toasts::show(ToastInput { tone: ToastTone::Danger, ..ToastInput::new(i.tp("sb.error", &[("error", &e)])) }, cx);
+                            }
+                        })
+                        .lead(move || match &img {
+                            Some(img) => gpui::img(img.clone()).size(size).into_any_element(),
+                            None => icon("external_link").size(IconSize::Sm).into_any_element(),
+                        })
+                    })
+                    .collect(),
+            };
+            div().absolute().bottom_full().right_0().child(anchored().child(menu_popup("ftree-apps", t, entries, Anchor::BottomRight, move |_, cx| {
+                me.update(cx, |s, cx| {
+                    s.apps_menu = false;
+                    cx.notify();
+                })
+                .ok();
+            })))
+        });
         div()
             .px(t.space(3))
             .pb(t.space(3))
-            .child(
-                button("ftree-explorer")
-                    .size(ControlSize::Sm)
-                    .full_width(true)
-                    .child(lead)
-                    .label(i.t("files.openInExplorer"))
-                    .tooltip_text(root.clone())
-                    .on_click(move |_, _, cx| cx.open_with_system(Path::new(&root))),
-            )
+            .grid()
+            .grid_cols(2)
+            .gap(t.space(2))
+            .child(explorer)
+            .child(div().relative().min_w_0().child(other).children(menu))
             .into_any_element()
+    }
+
+    fn apps_loading_start(&self, cx: &mut Context<Self>) {
+        let me = cx.entity().downgrade();
+        cx.defer(move |cx| {
+            let Some(e) = me.upgrade() else { return };
+            e.update(cx, |s, cx| {
+                if s.apps_loading {
+                    return;
+                }
+                s.apps_loading = true;
+                let task = cx.background_spawn(async move {
+                    super::folder_apps::detect();
+                });
+                cx.spawn(async move |this, cx| {
+                    task.await;
+                    this.update(cx, |_, cx| cx.notify()).ok();
+                })
+                .detach();
+            });
+        });
     }
 }
 

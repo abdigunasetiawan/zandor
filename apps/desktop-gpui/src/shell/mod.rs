@@ -1,5 +1,6 @@
 //! Shell aplikasi — port apps/desktop/src/shell.
 pub mod agent_control;
+pub mod folder_apps;
 pub mod automation_page;
 pub mod design_system_page;
 pub mod labs_banner;
