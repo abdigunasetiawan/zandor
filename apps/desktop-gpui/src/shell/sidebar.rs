@@ -84,6 +84,7 @@ impl Sidebar {
         }
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&search, |_, _, _: &crate::ui::InputChanged, cx| cx.notify()).detach();
+        let all_projects: HashSet<String> = store.read(cx).projects.iter().map(|p| p.id.clone()).collect();
         Self {
             app,
             store,
@@ -92,7 +93,8 @@ impl Sidebar {
             rename,
             show_search: false,
             tab: "sessions".into(),
-            collapsed: crate::core::chat_store::read_pref("sidebarCollapsed").and_then(|v| serde_json::from_str::<Vec<String>>(&v).ok()).unwrap_or_default().into_iter().collect(),
+            // Saat aplikasi dibuka semua folder proyek dilipat agar rapi (tidak memulihkan state terakhir).
+            collapsed: all_projects,
             pinned: crate::core::chat_store::read_pref("sidebarPinned").and_then(|v| serde_json::from_str::<Vec<String>>(&v).ok()).unwrap_or_default().into_iter().collect(),
             order: crate::core::chat_store::read_pref("sidebarOrder").and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default(),
             open_menu: None,
