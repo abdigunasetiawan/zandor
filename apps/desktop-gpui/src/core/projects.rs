@@ -325,8 +325,8 @@ impl ProjectStore {
             engine_ready: false,
             sessions: HashMap::new(),
             // Saat aplikasi dibuka jangan langsung membuka sesi terakhir: panel Chat menampilkan halaman bawaan.
-            // Proyek terakhir tetap dipilih dan tab sesi tetap ada.
-            selection: Selection { key: selection.key, session_id: None },
+            // Proyek juga tidak dipilih (fokus umum); tab sesi tetap ada.
+            selection: { let _ = selection; Selection::default() },
             tabs,
             remotes: parse_remotes(&remotes),
             remote_status: HashMap::new(),
