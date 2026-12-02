@@ -103,6 +103,9 @@ pub struct OnboardingPage {
     picks: HashMap<String, ListPick>,
     extra_inputs: HashMap<String, Vec<Entity<TextInput>>>,
     saved: bool,
+    /// Alat yang sedang dipasang dan galat pemasangan terakhir per alat.
+    installing: std::collections::HashSet<&'static str>,
+    install_err: HashMap<&'static str, String>,
     merge_cache: Option<(u64, std::rc::Rc<crate::core::mem_import::MergedMemory>)>,
 }
 
@@ -165,6 +168,8 @@ impl OnboardingPage {
             picks: HashMap::new(),
             extra_inputs: HashMap::new(),
             saved: false,
+            installing: Default::default(),
+            install_err: HashMap::new(),
             merge_cache: None,
         };
         me.load_models(cx);
@@ -188,7 +193,11 @@ impl OnboardingPage {
     fn run_checks(&mut self, cx: &mut Context<Self>) {
         self.checks = None;
         cx.notify();
-        let task = cx.background_spawn(async { crate::syscheck::check_all() });
+        // PATH dimuat ulang dulu: alat yang dipasang di luar Zandor saat aplikasi terbuka ikut terbaca.
+        let task = cx.background_spawn(async {
+            crate::core::tool_install::refresh_path();
+            crate::syscheck::check_all()
+        });
         cx.spawn(async move |this, cx| {
             let r = task.await;
             this.update(cx, |s, cx| {
@@ -323,6 +332,38 @@ impl OnboardingPage {
             Toasts::show(ToastInput { tone: ToastTone::Danger, ..ToastInput::new(title) }, cx);
         }
         cx.notify();
+    }
+
+    /// Pasang satu alat di latar (winget/pip/npm senyap), lalu muat ulang PATH, periksa ulang, dan mulai ulang engine
+    /// agar agent juga melihat alat baru.
+    fn install_tool(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        if !self.installing.insert(id) {
+            return;
+        }
+        self.install_err.remove(id);
+        cx.notify();
+        let py = self.checks.as_ref().and_then(|c| c.iter().find(|x| x.id == "python" && x.found)).and_then(|x| x.detail.clone());
+        crate::core::activity::log(cx, "app", "info", format!("memasang {id}"));
+        let task = cx.background_spawn(async move { crate::core::tool_install::install(id, py.as_deref()) });
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            this.update(cx, |s, cx| {
+                s.installing.remove(id);
+                match r {
+                    Ok(()) => {
+                        crate::core::activity::log(cx, "app", "info", format!("{id} terpasang"));
+                        EngineStatus::global(cx).read(cx).restart();
+                    }
+                    Err(e) => {
+                        crate::core::activity::log(cx, "app", "error", format!("gagal memasang {id}: {e}"));
+                        s.install_err.insert(id, e);
+                    }
+                }
+                s.run_checks(cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn rows(&self, cx: &App) -> Vec<Row> {
@@ -540,7 +581,21 @@ impl OnboardingPage {
                     .child(muted(t, i.t(&format!("onb.sys.{}.why", r.id))))
                     .children(r.note.clone().map(|n| div().small(t).text_color(t.colors.fg_subtle).child(n)));
                 if let Some((cmd, url)) = r.install.clone().filter(|_| matches!(r.status, Status::Missing | Status::Optional)) {
-                    let mut btns = div().flex().gap(t.space(2));
+                    let mut btns = div().flex().flex_wrap().items_center().gap(t.space(2));
+                    let id = r.id;
+                    if crate::core::tool_install::supported(id) {
+                        let busy = self.installing.contains(id);
+                        btns = btns.child(
+                            button(SharedString::from(format!("onb-inst-{id}")))
+                                .size(ControlSize::Sm)
+                                .variant(ButtonVariant::Solid)
+                                .disabled(busy)
+                                .when(busy, |b| b.child(crate::ui::spinner(IconSize::Sm)))
+                                .when(!busy, |b| b.child(icon("download").size(IconSize::Sm)))
+                                .label(i.t(if busy { "onb.sys.installing" } else { "onb.sys.install" }))
+                                .on_click(cx.listener(move |s, _, _, cx| s.install_tool(id, cx))),
+                        );
+                    }
                     if let Some(c) = cmd.clone() {
                         btns = btns.child(button(SharedString::from(format!("onb-cp-{}", r.id))).size(ControlSize::Sm).child(icon("copy").size(IconSize::Sm)).label(i.t("onb.sys.copy")).on_click(move |_, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(c.clone()));
@@ -549,7 +604,19 @@ impl OnboardingPage {
                         }));
                     }
                     btns = btns.child(button(SharedString::from(format!("onb-site-{}", r.id))).size(ControlSize::Sm).variant(ButtonVariant::Ghost).child(icon("external_link").size(IconSize::Sm)).label(i.t("onb.sys.site")).on_click(move |_, _, cx| cx.open_url(url)));
-                    item = item.child(div().flex().flex_col().gap(t.space(1)).children(cmd.map(|c| card(t, SurfaceKind::Inset).code(t).px(t.space(2)).py(t.space(1)).child(c))).child(btns));
+                    let err = self.install_err.get(id).cloned();
+                    let busy = self.installing.contains(id);
+                    item = item.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(t.space(1))
+                            .child(btns)
+                            .when(busy, |d| d.child(muted(t, i.t("onb.sys.installingHint"))))
+                            .children(err.map(|e| div().small(t).text_color(t.colors.danger).child(i.tp("onb.sys.installFailed", &[("error", &e)]))))
+                            .child(muted(t, i.t("onb.sys.manual")))
+                            .children(cmd.map(|c| card(t, SurfaceKind::Inset).code(t).px(t.space(2)).py(t.space(1)).child(c))),
+                    );
                 }
                 if r.id == "engine" && r.status == Status::Missing {
                     item = item.child(div().child(button("onb-engine-retry").size(ControlSize::Sm).child(icon("refresh").size(IconSize::Sm)).label(i.t("engine.retry")).on_click(|_, _, cx| {

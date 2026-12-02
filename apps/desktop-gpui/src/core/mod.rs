@@ -4,6 +4,7 @@ pub mod re;
 pub mod sysmon;
 pub mod rewind;
 pub mod activity;
+pub mod tool_install;
 pub mod pdf;
 pub mod ws;
 pub mod appearance;
