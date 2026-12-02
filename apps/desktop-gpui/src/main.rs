@@ -142,7 +142,7 @@ fn main() {
             let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
             cx.open_window(
                 WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    window_bounds: Some(WindowBounds::Maximized(bounds)), // langsung penuh layar kerja; `bounds` = ukuran saat di-restore
                     // Tanpa bingkai (sama dengan tauri.conf.json `decorations: false`).
                     titlebar: Some(TitlebarOptions {
                         title: Some(if cfg!(debug_assertions) { "Zandor Dev" } else { "Zandor" }.into()),
