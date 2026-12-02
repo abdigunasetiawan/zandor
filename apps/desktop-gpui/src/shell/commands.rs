@@ -48,6 +48,7 @@ pub const COMMANDS: &[CommandDef] = &[
     c("view.toggleRail", "cmd.toggleRail", Group::View, Some("Ctrl+5")),
     c("view.smartResize", "cmd.smartResize", Group::View, Some("Ctrl+Alt+0")),
     c("view.resetLayout", "cmd.resetLayout", Group::View, None),
+    CommandDef { id: "view.fullscreen", title_key: "cmd.fullscreen", group: Group::View, shortcut: Some("F11"), keywords: &["fullscreen", "layar penuh", "full", "taskbar"] },
     c("dev.designSystem", "cmd.designSystem", Group::Dev, None),
     c("dev.screens", "cmd.screens", Group::Dev, None),
     c("dev.labs", "cmd.labs", Group::Dev, None),

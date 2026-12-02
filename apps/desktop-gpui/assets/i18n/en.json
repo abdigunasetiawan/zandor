@@ -1515,6 +1515,7 @@
  "cmd.designSystem": "Open Design System",
  "cmd.screens": "Open Screens",
  "cmd.labs": "Open Labs",
+ "cmd.fullscreen": "Toggle full screen (hide taskbar)",
  "cmd.devTools": "Open Dev Tools (logs & diagnostics)",
  "devtools.title": "Dev Tools",
  "devtools.desc": "App logs, engine logs, and diagnostics. Copy the report to share when reporting a problem.",

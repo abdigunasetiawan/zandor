@@ -386,6 +386,8 @@ impl Root {
             }
             "view.langId" | "view.langEn" => set_setting("language", serde_json::json!(if id == "view.langEn" { "en" } else { "id" }), cx),
             "window.close" => window.remove_window(),
+            // Layar penuh sungguhan (menutupi taskbar); tekan F11 lagi untuk keluar.
+            "view.fullscreen" => window.toggle_fullscreen(),
             _ => {}
         }
         cx.notify();

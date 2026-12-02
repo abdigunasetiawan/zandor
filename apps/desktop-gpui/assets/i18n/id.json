@@ -1515,6 +1515,7 @@
  "cmd.designSystem": "Buka Design System",
  "cmd.screens": "Buka Screens",
  "cmd.labs": "Buka Labs",
+ "cmd.fullscreen": "Layar penuh (sembunyikan taskbar)",
  "cmd.devTools": "Buka Dev Tools (log & diagnostik)",
  "devtools.title": "Dev Tools",
  "devtools.desc": "Log aplikasi, log engine, dan diagnostik. Salin laporan untuk dikirim saat melaporkan masalah.",
