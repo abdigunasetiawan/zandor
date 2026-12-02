@@ -104,7 +104,7 @@ pub struct OnboardingPage {
     extra_inputs: HashMap<String, Vec<Entity<TextInput>>>,
     saved: bool,
     /// Alat yang sedang dipasang dan galat pemasangan terakhir per alat.
-    installing: std::collections::HashSet<&'static str>,
+    installing: HashMap<&'static str, crate::core::tool_install::Shared>,
     install_err: HashMap<&'static str, String>,
     merge_cache: Option<(u64, std::rc::Rc<crate::core::mem_import::MergedMemory>)>,
 }
@@ -337,14 +337,28 @@ impl OnboardingPage {
     /// Pasang satu alat di latar (winget/pip/npm senyap), lalu muat ulang PATH, periksa ulang, dan mulai ulang engine
     /// agar agent juga melihat alat baru.
     fn install_tool(&mut self, id: &'static str, cx: &mut Context<Self>) {
-        if !self.installing.insert(id) {
+        if self.installing.contains_key(id) {
             return;
         }
+        let prog = crate::core::tool_install::Shared::default();
+        self.installing.insert(id, prog.clone());
         self.install_err.remove(id);
         cx.notify();
         let py = self.checks.as_ref().and_then(|c| c.iter().find(|x| x.id == "python" && x.found)).and_then(|x| x.detail.clone());
         crate::core::activity::log(cx, "app", "info", format!("memasang {id}"));
-        let task = cx.background_spawn(async move { crate::core::tool_install::install(id, py.as_deref()) });
+        let task = cx.background_spawn(async move { crate::core::tool_install::install(id, py.as_deref(), &prog) });
+        // Segarkan tampilan progres berkala selama memasang.
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
+            match this.update(cx, |s, cx| {
+                cx.notify();
+                s.installing.contains_key(id)
+            }) {
+                Ok(true) => {}
+                _ => break,
+            }
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
             let r = task.await;
             this.update(cx, |s, cx| {
@@ -402,6 +416,47 @@ impl OnboardingPage {
         }
         rows
     }
+}
+
+/// Tahap · ukuran/persen, bilah progres (tanpa angka di tahap tanpa persen), baris log terakhir, dan petunjuk UAC.
+fn install_progress(t: &Theme, i: &I18n, p: &crate::core::tool_install::Progress) -> AnyElement {
+    use crate::core::tool_install::Stage;
+    let stage = i.t(match p.stage {
+        Stage::Start => "onb.sys.stage.start",
+        Stage::Download => "onb.sys.stage.download",
+        Stage::Verify => "onb.sys.stage.verify",
+        Stage::Install => "onb.sys.stage.install",
+    });
+    let amount = match (p.stage, p.ratio, &p.size) {
+        (Stage::Download, Some(r), Some(s)) => format!("{s} ({:.0}%)", r * 100.),
+        (Stage::Download, Some(r), None) => format!("{:.0}%", r * 100.),
+        _ => String::new(),
+    };
+    // Tahap tanpa persen: bilah berjalan (segmen bergeser menurut waktu), bukan angka palsu.
+    let bar = match (p.stage, p.ratio) {
+        (Stage::Download, Some(r)) => crate::ui::progress_bar(t, r).into_any_element(),
+        _ => {
+            let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+            let pos = (ms % 1600) as f32 / 1600. * 0.75;
+            div()
+                .w_full()
+                .h(t.rem(0.25))
+                .rounded_full()
+                .bg(t.colors.hover)
+                .overflow_hidden()
+                .child(div().h_full().w(gpui::relative(0.25)).ml(gpui::relative(pos)).rounded_full().bg(t.colors.accent))
+                .into_any_element()
+        }
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(t.space(1))
+        .child(div().flex().items_center().gap(t.space(2)).small(t).child(div().font_weight(FontWeight::MEDIUM).child(stage)).child(div().flex_1()).child(div().text_color(t.colors.fg_muted).font_family(t.font_code.clone()).child(amount)))
+        .child(bar)
+        .when(!p.last_line.is_empty(), |d| d.child(div().small(t).text_color(t.colors.fg_subtle).font_family(t.font_code.clone()).truncate().child(p.last_line.clone())))
+        .child(muted(t, i.t("onb.sys.installingHint")))
+        .into_any_element()
 }
 
 fn muted(t: &Theme, s: String) -> gpui::Div {
@@ -584,7 +639,7 @@ impl OnboardingPage {
                     let mut btns = div().flex().flex_wrap().items_center().gap(t.space(2));
                     let id = r.id;
                     if crate::core::tool_install::supported(id) {
-                        let busy = self.installing.contains(id);
+                        let busy = self.installing.contains_key(id);
                         btns = btns.child(
                             button(SharedString::from(format!("onb-inst-{id}")))
                                 .size(ControlSize::Sm)
@@ -605,14 +660,14 @@ impl OnboardingPage {
                     }
                     btns = btns.child(button(SharedString::from(format!("onb-site-{}", r.id))).size(ControlSize::Sm).variant(ButtonVariant::Ghost).child(icon("external_link").size(IconSize::Sm)).label(i.t("onb.sys.site")).on_click(move |_, _, cx| cx.open_url(url)));
                     let err = self.install_err.get(id).cloned();
-                    let busy = self.installing.contains(id);
+                    let prog = self.installing.get(id).and_then(|p| p.lock().ok().map(|p| p.clone()));
                     item = item.child(
                         div()
                             .flex()
                             .flex_col()
                             .gap(t.space(1))
                             .child(btns)
-                            .when(busy, |d| d.child(muted(t, i.t("onb.sys.installingHint"))))
+                            .children(prog.map(|p| install_progress(t, i, &p)))
                             .children(err.map(|e| div().small(t).text_color(t.colors.danger).child(i.tp("onb.sys.installFailed", &[("error", &e)]))))
                             .child(muted(t, i.t("onb.sys.manual")))
                             .children(cmd.map(|c| card(t, SurfaceKind::Inset).code(t).px(t.space(2)).py(t.space(1)).child(c))),
