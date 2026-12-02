@@ -590,8 +590,8 @@ impl OnboardingPage {
                                 .size(ControlSize::Sm)
                                 .variant(ButtonVariant::Solid)
                                 .disabled(busy)
-                                .when(busy, |b| b.child(crate::ui::spinner(IconSize::Sm)))
-                                .when(!busy, |b| b.child(icon("download").size(IconSize::Sm)))
+                                .loading(busy)
+                                .leading_icon("download")
                                 .label(i.t(if busy { "onb.sys.installing" } else { "onb.sys.install" }))
                                 .on_click(cx.listener(move |s, _, _, cx| s.install_tool(id, cx))),
                         );
