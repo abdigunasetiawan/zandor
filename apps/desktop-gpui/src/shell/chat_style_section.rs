@@ -4,8 +4,8 @@ use crate::core::appearance::AppearanceStore;
 use crate::core::settings::SettingsStore;
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
-use crate::ui::{button, select, ButtonVariant, ControlSize, Slider, SliderChanged, TypeExt};
-use gpui::{div, prelude::*, Context, Entity, FontWeight, IntoElement, SharedString, Window};
+use crate::ui::{button, select, ButtonVariant, Slider, SliderChanged, TypeExt};
+use gpui::{div, prelude::*, Context, Entity, IntoElement, SharedString, Window};
 use serde_json::{json, Value};
 
 /// (kunci, label, min, max, step, default, satuan)
@@ -123,9 +123,6 @@ impl Render for ChatStyleSection {
         let t = cx.global::<Theme>().clone();
         let i = cx.global::<I18n>().clone();
         let chat = self.store.read(cx).chat.clone();
-        let row = |label: String, control: gpui::AnyElement| {
-            div().flex().items_center().gap(t.space(3)).child(div().flex_1().font_weight(FontWeight::MEDIUM).child(label)).child(control)
-        };
 
         // v2: kepadatan = segmented (tabs), bukan deretan tombol hitam/ghost.
         let cur_dens = DENSITY
@@ -157,34 +154,26 @@ impl Render for ChatStyleSection {
             store.update(cx, |s, cx| s.set_chat("weight", (n != 400).then(|| json!(n)), cx));
         });
 
-        let mut col = div()
-            .flex()
-            .flex_col()
-            .gap(t.space(3))
-            .child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("ap.chat.intro")))
-            .child(row(i.t("chatStyle.density"), dens.into_any_element()))
-            .child(row(i.t("chatStyle.font"), font_sel.into_any_element()))
-            .child(row(i.t("chatStyle.weight"), weight_sel.into_any_element()));
+        // v2: seragam dengan Pengaturan lain — pratinjau di atas, lalu satu kartu baris (label kiri, kontrol kanan).
+        let mut rows: Vec<gpui::AnyElement> = vec![
+            crate::ui::settings_row(&t, i.t("chatStyle.density"), None, dens, None),
+            crate::ui::settings_row(&t, i.t("chatStyle.font"), None, font_sel, None),
+            crate::ui::settings_row(&t, i.t("chatStyle.weight"), None, weight_sel, None),
+        ];
         for (n, (_, label, .., unit)) in SPECS.iter().enumerate() {
             let v = round(self.sliders[n].read(cx).value);
-            col = col.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(t.space(1))
-                    .child(
-                        div()
-                            .flex()
-                            .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(i.t(label)))
-                            .child(div().small(&t).code(&t).child(format!("{v}{unit}"))),
-                    )
-                    .child(self.sliders[n].clone()),
-            );
+            let ctl = div()
+                .flex()
+                .items_center()
+                .gap(t.space(2))
+                .child(div().w(t.rem(12.)).child(self.sliders[n].clone()))
+                .child(div().min_w(t.rem(3.5)).text_right().small(&t).text_color(t.colors.fg_muted).child(format!("{v}{unit}")));
+            rows.push(crate::ui::settings_row(&t, i.t(label), None, ctl, None));
         }
-        // pratinjau memakai gaya chat aktif
         let cv = t.chat.clone();
         let preview = div()
-            .p(t.space(3))
+            .p(t.space(4))
+            .mb(t.space(6))
             .rounded(t.rem(rem::RADIUS_LG))
             .border_1()
             .border_color(t.colors.border)
@@ -195,22 +184,22 @@ impl Render for ChatStyleSection {
             .opacity(cv.opacity.unwrap_or(1.))
             .when_some(cv.font.clone(), |d, f| d.font_family(f))
             .child(i.t("ap.chat.preview"));
-        col.child(preview).child(
-            div().child(
-                button("cs-reset")
-                    .label(i.t("chatStyle.reset"))
-                    .size(ControlSize::Sm)
-                    .variant(ButtonVariant::Ghost)
-                    .disabled(chat.is_empty())
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        let keys: Vec<String> = s.store.read(cx).chat.keys().cloned().collect();
-                        s.store.update(cx, |st, cx| {
-                            for k in keys {
-                                st.set_chat(&k, None, cx);
-                            }
-                        });
-                    })),
-            ),
-        )
+        let head = div()
+            .flex()
+            .items_center()
+            .px(t.space(1))
+            .mb(t.space(2))
+            .child(div().flex_1().flex().flex_col().gap(t.rem(0.125)).child(div().typo(&t, crate::theme::H3).child(i.t("chatStyle.title"))).child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("ap.chat.intro"))))
+            .when(!chat.is_empty(), |d| {
+                d.child(button("cs-reset").label(i.t("chatStyle.reset")).leading_icon("undo").variant(ButtonVariant::Ghost).on_click(cx.listener(|s, _, _, cx| {
+                    let keys: Vec<String> = s.store.read(cx).chat.keys().cloned().collect();
+                    s.store.update(cx, |st, cx| {
+                        for k in keys {
+                            st.set_chat(&k, None, cx);
+                        }
+                    });
+                })))
+            });
+        div().flex().flex_col().child(head).child(preview).child(crate::ui::settings_group(&t, "", None, rows))
     }
 }

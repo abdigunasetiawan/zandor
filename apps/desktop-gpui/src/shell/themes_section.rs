@@ -299,7 +299,7 @@ impl Render for ThemesSection {
             .child(button("ap-import").label(i.t("ap.import")).on_click(cx.listener(|s, _, _, cx| s.import(cx))))
             .child(button("ap-new").label(i.t("ap.new")).on_click(cx.listener(|s, _, _, cx| s.open_editor(None, cx))))
             .child(div().flex_1())
-            .child(button("ap-reset").label(i.t("ap.reset")).variant(ButtonVariant::Danger).on_click(cx.listener(|s, _, _, cx| {
+            .child(button("ap-reset").label(i.t("ap.reset")).variant(ButtonVariant::Ghost).on_click(cx.listener(|s, _, _, cx| {
                 s.confirm_reset = true;
                 cx.notify();
             })));

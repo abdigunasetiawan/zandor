@@ -2411,5 +2411,7 @@
  "ap.var.link": "Tautan",
  "ap.var.button": "Tombol",
  "ap.var.label": "Label",
- "ap.var.code": "Kode"
+ "ap.var.code": "Kode",
+ "ap.editor2.title": "Tema editor kode",
+ "pv.kind": "Cara menghubungkan"
 }

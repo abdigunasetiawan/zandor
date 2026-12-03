@@ -2411,5 +2411,7 @@
  "ap.var.link": "Link",
  "ap.var.button": "Button",
  "ap.var.label": "Label",
- "ap.var.code": "Code"
+ "ap.var.code": "Code",
+ "ap.editor2.title": "Code editor theme",
+ "pv.kind": "How to connect"
 }

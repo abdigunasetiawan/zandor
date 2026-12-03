@@ -184,33 +184,33 @@ impl Render for EditorSection {
             )
             .into_any_element()
         };
-        div()
+        // v2: seragam dengan Pengaturan lain — tiga grup berjudul H3 di luar, isi di dalam kartu.
+        let pad = |el: gpui::AnyElement| div().p(t.space(3)).child(el).into_any_element();
+        let theme_rows = vec![
+            crate::ui::settings_row(&t, i.t("ap.editor2.select"), None, select("ed-theme", items, cur).on_change(move |v, _, cx| store.update(cx, |s, cx| s.set_editor_theme(&v, cx))), None),
+            crate::ui::settings_row(&t, i.t("ap.editor2.importFile"), None, button("ed-import").label(i.t("ap.editor2.importFile")).leading_icon("upload").variant(ButtonVariant::Outline).on_click(cx.listener(|s, _, _, cx| s.import(cx))), None),
+        ];
+        let mut search_col = div()
             .flex()
             .flex_col()
-            .gap(t.space(3))
-            .child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("ap.editor2.intro")))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(t.space(2))
-                    .child(div().flex_1().child(i.t("ap.editor2.select")))
-                    .child(select("ed-theme", items, cur).on_change(move |v, _, cx| store.update(cx, |s, cx| s.set_editor_theme(&v, cx)))),
-            )
-            .child(div().child(button("ed-import").label(i.t("ap.editor2.importFile")).size(ControlSize::Sm).on_click(cx.listener(|s, _, _, cx| s.import(cx)))))
-            .children(self.errors.iter().map(|e| div().small(&t).text_color(t.colors.danger).child(e.clone())))
-            .child(div().typo(&t, crate::theme::H4).child(i.t("ap.editor2.installed")))
-            .child(list)
-            .child(div().typo(&t, crate::theme::H4).child(i.t("ap.editor2.search")))
-            .child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("ap.editor2.license")))
+            .gap(t.space(2))
             .child(
                 div()
                     .flex()
                     .gap(t.space(2))
                     .child(div().flex_1().child(self.query.clone()))
-                    .child(button("ovsx-search").label(i.t("ap.editor2.searchBtn")).size(ControlSize::Sm).match_input().disabled(self.searching).on_click(cx.listener(|s, _, _, cx| s.search(cx)))),
-            )
-            .children(self.render_results(&t, &i, cx))
+                    .child(button("ovsx-search").label(i.t("ap.editor2.searchBtn")).variant(ButtonVariant::Solid).match_input().disabled(self.searching).on_click(cx.listener(|s, _, _, cx| s.search(cx)))),
+            );
+        if let Some(r) = self.render_results(&t, &i, cx) {
+            search_col = search_col.child(r);
+        }
+        div()
+            .flex()
+            .flex_col()
+            .child(crate::ui::settings_group(&t, i.t("ap.editor2.title"), Some(i.t("ap.editor2.intro").into()), theme_rows))
+            .children(self.errors.iter().map(|e| div().mb(t.space(4)).small(&t).text_color(t.colors.danger).child(e.clone())))
+            .child(crate::ui::settings_group(&t, i.t("ap.editor2.installed"), None, vec![pad(list)]))
+            .child(crate::ui::settings_group(&t, i.t("ap.editor2.search"), Some(i.t("ap.editor2.license").into()), vec![pad(search_col.into_any_element())]))
     }
 }
 

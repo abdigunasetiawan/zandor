@@ -10,7 +10,7 @@ use crate::i18n::I18n;
 use crate::netprobe::{LocalFound, ModelInfo};
 use crate::providers::{Kind, Provider, ProviderModel, ProviderStore, ProviderView};
 use crate::theme::{rem, Theme, H4};
-use crate::ui::{badge, button, checkbox, icon, select, tabs, BadgeTone, ButtonVariant, ControlSize, IconSize, InputChanged, InputSubmit, TabItem, TextInput, Toasts, ToastInput, ToastTone, TypeExt};
+use crate::ui::{badge, button, checkbox, icon, select, BadgeTone, ButtonVariant, ControlSize, IconSize, InputChanged, InputSubmit, TextInput, Toasts, ToastInput, ToastTone, TypeExt};
 use gpui::{div, prelude::*, AnyElement, Context, Entity, FontWeight, IntoElement, SharedString, Window};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -724,10 +724,18 @@ impl Render for ProvidersSection {
                         .flex()
                         .flex_col()
                         .gap(t.space(3))
+                        // v2: tanpa tab bersarang (sudah di dalam tab Provider) — jenis koneksi lewat dropdown.
                         .child(
-                            tabs("pv-tabs", ["custom", "local", "catalog", "signin"].iter().map(|k| TabItem { value: (*k).into(), label: i.t(&format!("pv.tab.{k}")).into(), icon: None, disabled: false }).collect(), tab.clone()).on_change(move |v, _, cx| {
-                                me.update(cx, |s, cx| s.set_tab(v, cx)).ok();
-                            }),
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(t.space(3))
+                                .child(div().flex_1().child(i.t("pv.kind")))
+                                .child(
+                                    crate::ui::select("pv-kind", ["custom", "local", "catalog", "signin"].iter().map(|k| (SharedString::from(*k), SharedString::from(i.t(&format!("pv.tab.{k}"))))).collect(), tab.clone()).on_change(move |v, _, cx| {
+                                        me.update(cx, |s, cx| s.set_tab(v, cx)).ok();
+                                    }),
+                                ),
                         )
                         .child(content)
                         .into_any_element()

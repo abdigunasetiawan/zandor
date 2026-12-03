@@ -323,35 +323,34 @@ impl SkillsSection {
 
     fn render_catalog(&mut self, t: &Theme, i: &I18n, cx: &mut Context<Self>) -> impl IntoElement {
         let me = cx.entity().downgrade();
-        let prov = vec![
-            TabItem { value: "anthropic".into(), label: "Anthropic".into(), icon: Some("sparkles"), disabled: false },
-            TabItem { value: "skillssh".into(), label: "skills.sh".into(), icon: Some("globe"), disabled: false },
-        ];
+        // v2: tidak ada tab bersarang — sumber katalog dipilih lewat dropdown di baris pencarian.
+        let prov = crate::ui::select(
+            "skills-prov",
+            vec![("anthropic".into(), "Anthropic".into()), ("skillssh".into(), "skills.sh".into())],
+            self.provider,
+        )
+        .on_change(move |v, _, cx| {
+            me.update(cx, |s, cx| {
+                s.provider = if v.as_ref() == "skillssh" { "skillssh" } else { "anthropic" };
+                s.results = None;
+                s.preview = None;
+                s.search(cx);
+            })
+            .ok();
+        });
         let mut col = div()
             .flex()
             .flex_col()
             .gap(t.space(2))
-            .child(tabs("skills-prov", prov, self.provider).on_change(move |v, _, cx| {
-                me.update(cx, |s, cx| {
-                    s.provider = if v.as_ref() == "skillssh" { "skillssh" } else { "anthropic" };
-                    s.results = None;
-                    s.preview = None;
-                    s.search(cx);
-                })
-                .ok();
-            }))
-            .child(div().small(t).text_color(t.colors.fg_muted).child(i.t(if self.provider == "anthropic" { "skills.cat.anthropicDesc" } else { "skills.cat.skillsshDesc" })))
             .child(
-                div().flex().gap(t.space(2)).child(div().flex_1().child(self.query.clone())).child(
-                    button("sk-search")
-                        .label(i.t("ap.editor2.searchBtn"))
-                        .size(ControlSize::Sm)
-                        .variant(ButtonVariant::Solid)
-                        .match_input()
-                        .disabled(self.searching)
-                        .on_click(cx.listener(|s, _, _, cx| s.search(cx))),
-                ),
-            );
+                div()
+                    .flex()
+                    .gap(t.space(2))
+                    .child(prov)
+                    .child(div().flex_1().child(self.query.clone()))
+                    .child(button("sk-search").label(i.t("ap.editor2.searchBtn")).variant(ButtonVariant::Solid).match_input().disabled(self.searching).on_click(cx.listener(|s, _, _, cx| s.search(cx)))),
+            )
+            .child(div().small(t).text_color(t.colors.fg_muted).child(i.t(if self.provider == "anthropic" { "skills.cat.anthropicDesc" } else { "skills.cat.skillsshDesc" })));
         if self.searching {
             col = col.child(div().small(t).text_color(t.colors.fg_muted).child(i.t("skills.cat.loading")));
         }
