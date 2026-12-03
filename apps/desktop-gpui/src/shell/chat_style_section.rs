@@ -127,22 +127,26 @@ impl Render for ChatStyleSection {
             div().flex().items_center().gap(t.space(3)).child(div().flex_1().font_weight(FontWeight::MEDIUM).child(label)).child(control)
         };
 
-        let mut dens = div().flex().gap(t.space(1));
-        for (name, gap, lh) in DENSITY {
-            let on = chat.get("gap").and_then(Value::as_str) == gap && chat.get("lineHeight").and_then(Value::as_f64) == lh;
-            dens = dens.child(
-                button(SharedString::from(format!("dens-{name}")))
-                    .label(i.t(&format!("chatStyle.density.{name}")))
-                    .size(ControlSize::Sm)
-                    .variant(if on { ButtonVariant::Solid } else { ButtonVariant::Ghost })
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.store.update(cx, |st, cx| {
-                            st.set_chat("gap", gap.map(|g| json!(g)), cx);
-                            st.set_chat("lineHeight", lh.map(|l| json!(l)), cx);
-                        });
-                    })),
-            );
-        }
+        // v2: kepadatan = segmented (tabs), bukan deretan tombol hitam/ghost.
+        let cur_dens = DENSITY
+            .iter()
+            .find(|(_, gap, lh)| chat.get("gap").and_then(Value::as_str) == *gap && chat.get("lineHeight").and_then(Value::as_f64) == *lh)
+            .map(|(n, ..)| *n)
+            .unwrap_or("");
+        let dens_items = DENSITY
+            .iter()
+            .map(|(name, ..)| crate::ui::TabItem { value: SharedString::from(*name), label: SharedString::from(i.t(&format!("chatStyle.density.{name}"))), icon: None, disabled: false })
+            .collect();
+        let dstore = self.store.clone();
+        let dens = div().child(crate::ui::tabs("cs-density", dens_items, cur_dens).on_change(move |v, _, cx| {
+            if let Some((_, gap, lh)) = DENSITY.iter().find(|(n, ..)| *n == v.as_ref()) {
+                let (gap, lh) = (*gap, *lh);
+                dstore.update(cx, |st, cx| {
+                    st.set_chat("gap", gap.map(|g| json!(g)), cx);
+                    st.set_chat("lineHeight", lh.map(|l| json!(l)), cx);
+                });
+            }
+        }));
 
         let font_sel = self.font.clone();
         let store = self.store.clone();
@@ -183,7 +187,7 @@ impl Render for ChatStyleSection {
             .p(t.space(3))
             .rounded(t.rem(rem::RADIUS_LG))
             .border_1()
-            .border_color(t.colors.border_soft)
+            .border_color(t.colors.border)
             .bg(t.colors.surface)
             .text_size(t.rem(cv.size.unwrap_or(t.ty(crate::theme::P).size)))
             .line_height(gpui::relative(cv.line.unwrap_or(t.ty(crate::theme::P).lh)))

@@ -257,7 +257,7 @@ impl EditorSection {
                 button(SharedString::from(format!("ovsx-{}", it.download)))
                     .label(i.t("ap.editor2.install"))
                     .size(ControlSize::Sm)
-                    .variant(ButtonVariant::Solid)
+                    .variant(ButtonVariant::Outline)
                     .disabled(busy || self.busy.is_some())
                     .on_click(cx.listener(move |s, _, _, cx| s.install(it2.clone(), cx))),
             )

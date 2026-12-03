@@ -158,7 +158,7 @@ impl Render for DocStyleControls {
                 div()
                     .flex()
                     .items_center()
-                    .child(div().flex_1().small(&t).font_weight(FontWeight::SEMIBOLD).text_color(t.colors.fg_muted).child(i.t(&format!("docStyle.group.{g}")).to_uppercase()))
+                    .child(div().flex_1().small(&t).font_weight(FontWeight::MEDIUM).text_color(t.colors.fg_muted).child(i.t(&format!("docStyle.group.{g}")).to_uppercase()))
                     .child(button(SharedString::from(format!("ds-reset-{g}"))).size(ControlSize::Sm).variant(ButtonVariant::Ghost).disabled(!has).label(i.t("chatStyle.reset")).on_click(move |_, _, cx| store.update(cx, |s, cx| s.reset_docs(keys, cx)))),
             );
             let sliders = |sec: gpui::Div| {
