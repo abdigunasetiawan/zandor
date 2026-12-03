@@ -914,6 +914,50 @@ impl DesignSystemPage {
             ))
             .child(demo(
                 t,
+                "ListGroup (v2) — daftar dalam satu kartu",
+                div().w(t.rem(30.)).child(crate::ui::list_group(
+                    t,
+                    "Skill terpasang",
+                    None,
+                    ["ringkas-commit", "format-laporan", "cek-dependensi"]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(n, name)| {
+                            let gid = SharedString::from(format!("ds-lg-{n}"));
+                            div()
+                                .group(gid.clone())
+                                .flex()
+                                .items_center()
+                                .gap(t.space(3))
+                                .px(t.space(4))
+                                .py(t.space(2))
+                                .min_h(t.rem(3.25))
+                                .child(icon("file_text").color(t.colors.fg_muted))
+                                .child(div().flex_1().min_w_0().child(name).child(div().small(t).text_color(t.colors.fg_muted).child("Hover baris: latar ikut sudut kartu, × muncul.")))
+                                .child(div().opacity(0.).group_hover(gid, |s| s.opacity(1.)).child(icon_button(SharedString::from(format!("ds-lg-x-{n}")), "close", "Hapus").variant(ButtonVariant::Ghost)))
+                                .into_any_element()
+                        })
+                        .collect(),
+                )),
+            ))
+            .child(demo(
+                t,
+                "Callout dengan aksi & badge di menu",
+                div()
+                    .w(t.rem(30.))
+                    .flex()
+                    .flex_col()
+                    .gap(t.space(3))
+                    .child(banner(BannerTone::Info, "Tugas hanya berjalan saat Zandor terbuka.").description("Callout info = satu-satunya pemakaian biru selain toggle/centang/fokus."))
+                    .child(banner(BannerTone::Warning, "Memori sedang mati.").action(button("ds-co-act").variant(ButtonVariant::Outline).label("Atur memori")))
+                    .child(
+                        select("ds-tag", vec![("auto-safe".into(), "Otomatis".into()), ("ask".into(), "Tanya dulu".into())], "auto-safe")
+                            .tags(|v| (v == "auto-safe").then(|| "Bawaan".into()))
+                            .descriptions(|v| Some(if v == "ask" { "Selalu minta persetujuan." } else { "Aksi berisiko tetap ditanyakan." }.into())),
+                    ),
+            ))
+            .child(demo(
+                t,
                 "Toast & Notifikasi (Tanpa Bayangan)",
                 div()
                     .flex()
