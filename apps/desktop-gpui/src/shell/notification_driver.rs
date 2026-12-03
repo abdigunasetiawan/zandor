@@ -111,7 +111,7 @@ impl Attention {
         let name = found.as_ref().and_then(|f| f.1.clone()).filter(|t| !t.starts_with("New session - ")).unwrap_or_else(|| i.t("sb.untitled"));
         let (title, body, tone, ms, sound_ev) = match ev {
             AttentionEvent::Action { permission, detail, .. } => (i.t(if *permission { "notify.permission" } else { "notify.question" }), format!("{name} — {detail}"), crate::ui::ToastTone::Warning, 10000, "action"),
-            AttentionEvent::Done { .. } => (i.t("notify.done"), name.clone(), crate::ui::ToastTone::Success, 6000, "done"),
+            AttentionEvent::Done { reply, .. } => (i.t("notify.done"), if reply.is_empty() { name.clone() } else { format!("{name} — {reply}") }, crate::ui::ToastTone::Success, 6000, "done"),
             AttentionEvent::Failed { limit, message, .. } => (i.t(if *limit { "notify.limit" } else { "notify.failed" }), format!("{name} — {message}"), crate::ui::ToastTone::Danger, 10000, "failed"),
         };
         if b("notifyToast") {

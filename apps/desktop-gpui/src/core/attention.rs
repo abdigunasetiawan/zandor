@@ -28,14 +28,15 @@ impl Indicator {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum AttentionEvent {
-    Done { session_id: String },
+    /// `reply`: cuplikan balasan asisten terbaru (bukan judul sesi yang berasal dari prompt pertama).
+    Done { session_id: String, reply: String },
     Failed { session_id: String, limit: bool, message: String },
     Action { session_id: String, permission: bool, detail: String },
 }
 impl AttentionEvent {
     pub fn session_id(&self) -> &str {
         match self {
-            Self::Done { session_id } | Self::Failed { session_id, .. } | Self::Action { session_id, .. } => session_id,
+            Self::Done { session_id, .. } | Self::Failed { session_id, .. } | Self::Action { session_id, .. } => session_id,
         }
     }
 }
@@ -67,6 +68,20 @@ pub fn failure_of(s: &ChatState) -> Option<(bool, String)> {
         return None;
     }
     Some((is_limit_error(&message), message))
+}
+
+/// Cuplikan teks balasan asisten TERAKHIR (satu baris, maks. ~140 karakter).
+pub fn last_reply_of(s: &ChatState) -> String {
+    use super::types::PartKind;
+    let text = s.messages.iter().rev().filter(|m| m.info.role == Role::Assistant).find_map(|m| {
+        let t: Vec<&str> = m.parts.iter().filter_map(|p| match &p.kind {
+            PartKind::Text { text, synthetic: false } if !text.trim().is_empty() => Some(text.as_str()),
+            _ => None,
+        }).collect();
+        t.last().map(|x| x.to_string())
+    });
+    let one = text.unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
+    if one.chars().count() > 140 { format!("{}…", one.chars().take(140).collect::<String>().trim_end()) } else { one }
 }
 
 pub const SETTLE_MS: f64 = 300.;
@@ -150,7 +165,7 @@ impl AttentionTracker {
             match failure_of(s) {
                 Some((limit, message)) => events.push(AttentionEvent::Failed { session_id: id.clone(), limit, message }),
                 None => {
-                    events.push(AttentionEvent::Done { session_id: id.clone() });
+                    events.push(AttentionEvent::Done { session_id: id.clone(), reply: last_reply_of(s) });
                     if !(viewing == Some(id.as_str()) && focused) {
                         self.unseen.insert(id.clone(), ());
                     }
@@ -185,7 +200,7 @@ mod tests {
         assert!(a.observe(&[("s", &st(false), false)], None, true, 10.).is_empty());
         assert!(a.has_pending());
         let ev = a.observe(&[("s", &st(false), false)], None, true, 400.);
-        assert_eq!(ev, vec![AttentionEvent::Done { session_id: "s".into() }]);
+        assert_eq!(ev, vec![AttentionEvent::Done { session_id: "s".into(), reply: String::new() }]);
         assert_eq!(a.indicator("s", Some(&st(false)), false), Indicator::Done);
         let mut f = st(false);
         f.error = Some("429 Too Many Requests".into());
