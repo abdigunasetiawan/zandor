@@ -130,9 +130,10 @@ impl Render for RemoteSection {
             let u = r.iter().map(|x| s.projects_using(&x.id)).collect();
             (r, st, u)
         };
-        let mut list = div().flex().flex_col().gap(t.space(2));
+        // v2: semua engine di satu kartu, dipisah hairline.
+        let mut list: Vec<gpui::AnyElement> = vec![];
         if remotes.is_empty() {
-            list = list.child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("remote.empty")));
+            list.push(div().px(t.space(4)).py(t.space(3)).text_color(t.colors.fg_muted).child(i.t("remote.empty")).into_any_element());
         }
         for ((r, st), n) in remotes.iter().zip(status).zip(used) {
             let st_el = match st {
@@ -152,11 +153,8 @@ impl Render for RemoteSection {
                 .flex()
                 .flex_col()
                 .gap(t.space(2))
-                .p(t.space(3))
-                .rounded(t.rem(rem::RADIUS_LG))
-                .border_1()
-                .border_color(t.colors.border)
-                .bg(t.colors.raised)
+                .px(t.space(4))
+                .py(t.space(3))
                 .child(
                     div()
                         .flex()
@@ -230,15 +228,21 @@ impl Render for RemoteSection {
                     })))
                     .into_any_element(),
             });
-            list = list.child(card);
+            list.push(card.into_any_element());
         }
+        let head = div()
+            .flex()
+            .items_center()
+            .gap(t.space(2))
+            .px(t.space(1))
+            .mb(t.space(2))
+            .child(div().flex_1().flex().flex_col().gap(t.rem(0.125)).child(div().typo(&t, crate::theme::H3).child(i.t("settings.engines"))).child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("remote.intro"))))
+            .when(self.form.is_none(), |d| d.child(button("remote-add").label(i.t("remote.add")).leading_icon("plus").variant(ButtonVariant::Solid).on_click(cx.listener(|s, _, _, cx| s.open_form(None, cx)))));
         div()
             .flex()
             .flex_col()
-            .gap(t.space(3))
-            .child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("remote.intro")))
-            .child(list)
-            .children(self.render_form(&t, &i, cx))
-            .when(self.form.is_none(), |d| d.child(div().child(button("remote-add").label(i.t("remote.add")).size(ControlSize::Sm).on_click(cx.listener(|s, _, _, cx| s.open_form(None, cx))))))
+            .child(head)
+            .children(self.render_form(&t, &i, cx).map(|f| div().mb(t.space(4)).child(f)))
+            .child(crate::ui::settings_group(&t, "", None, list))
     }
 }

@@ -754,29 +754,30 @@ impl Render for ProvidersSection {
                     .child(div().flex_1().min_w_0().flex().flex_col().child(div().text_size(t.rem(crate::theme::H3.size)).font_weight(FontWeight::SEMIBOLD).child(i.t("ms.providers"))).child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("ms.providersBody"))))
                     .child(button("pv-add").label(i.t("pv.add")).size(ControlSize::Sm).variant(ButtonVariant::Solid).on_click(cx.listener(|s, _, _, cx| s.open_form(None, cx)))),
             );
-            col = col.child(div().small(&t).text_color(t.colors.fg_subtle).child(i.t("pv.secure.yes")));
+            col = col.child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("pv.secure.yes")));
         }
 
         // ---- daftar ----
         if self.form_only {
             return col;
         }
+        // v2: daftar provider di dalam satu kartu, baris dipisah hairline.
+        let mut prow: Vec<gpui::AnyElement> = vec![];
         match &self.views {
-            Err(e) => col = col.child(div().text_color(t.colors.danger).child(e.clone())),
-            Ok(v) if v.is_empty() => col = col.child(div().text_color(t.colors.fg_muted).child(i.t("pv.empty"))),
+            Err(e) => prow.push(div().px(t.space(4)).py(t.space(3)).text_color(t.colors.danger).child(e.clone()).into_any_element()),
+            Ok(v) if v.is_empty() => prow.push(div().px(t.space(4)).py(t.space(3)).text_color(t.colors.fg_muted).child(i.t("pv.empty")).into_any_element()),
             Ok(v) => {
                 for p in v.clone() {
                     let connected = self.catalog.iter().any(|c| c.id == p.id && c.connected);
                     let (pe, id, name) = (p.clone(), p.id.clone(), p.name.clone());
                     let confirming = self.confirm_delete.as_ref().is_some_and(|(x, _)| *x == p.id);
-                    col = col.child(
+                    prow.push(
                         div()
                             .flex()
                             .flex_col()
                             .gap(t.space(1))
-                            .py(t.space(2))
-                            .border_t_1()
-                            .border_color(t.colors.border_soft)
+                            .px(t.space(4))
+                            .py(t.space(3))
                             .child(
                                 div()
                                     .flex()
@@ -810,7 +811,7 @@ impl Render for ProvidersSection {
                                         .gap(t.space(2))
                                         .p(t.space(2))
                                         .rounded(t.rem(rem::RADIUS_MD))
-                                        .bg(t.colors.raised)
+                                        .bg(t.colors.hover)
                                         .child(div().font_weight(FontWeight::MEDIUM).child(i.tp("pv.confirmDeleteTitle", &[("name", &p.name)])))
                                         .child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("pv.confirmDeleteBody")))
                                         .child(
@@ -832,12 +833,13 @@ impl Render for ProvidersSection {
                                                 }))),
                                         ),
                                 )
-                            }),
+                            })
+                            .into_any_element(),
                     );
                 }
             }
         }
-        col
+        col.child(div().mt(t.space(2)).child(crate::ui::settings_group(&t, "", None, prow)))
     }
 }
 

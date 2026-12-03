@@ -69,27 +69,18 @@ impl Render for ProfileSection {
             .flex()
             .items_center()
             .gap(t.space(3))
-            .p(t.space(3))
-            .rounded(t.rem(rem::RADIUS_LG))
-            .border_1()
-            .border_color(t.colors.border)
-            .bg(t.colors.raised)
+            .px(t.space(4))
+            .py(t.space(3))
             .child(profile_avatar(cx).size(ControlSize::Lg))
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(display))
+                    .child(div().font_weight(FontWeight::MEDIUM).child(display))
                     .child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("profile.previewHint"))),
             );
 
-        let name_field = div()
-            .flex()
-            .flex_col()
-            .gap(t.space(1))
-            .child(div().font_weight(FontWeight::MEDIUM).child(i.t("profile.name")))
-            .child(self.name.clone())
-            .child(div().small(&t).text_color(t.colors.fg_muted).child(i.tp("profile.nameHint", &[("os", &os_name())])));
+        let name_field = crate::ui::settings_row(&t, i.t("profile.name"), Some(i.tp("profile.nameHint", &[("os", &os_name())]).into()), div().w(t.rem(16.)).child(self.name.clone()), None);
 
         let panel = if self.tab == "illustration" {
             use crate::core::dicebear::{credit, image, random_seed, AVATAR_STYLES};
@@ -201,20 +192,24 @@ impl Render for ProfileSection {
             TabItem { value: "image".into(), label: i.t("profile.avatar.image").into(), icon: Some("image"), disabled: false },
             TabItem { value: "illustration".into(), label: i.t("profile.avatar.illustration").into(), icon: Some("sparkles"), disabled: false },
         ];
-        let avatar_group = div()
-            .flex()
-            .flex_col()
-            .gap(t.space(2))
-            .child(div().text_size(t.rem(crate::theme::H3.size)).font_weight(FontWeight::SEMIBOLD).child(i.t("profile.avatar")))
-            .child(div().flex().items_start().child(tabs("prof-tabs", tab_items, self.tab.clone()).on_change(move |v, _, cx| {
+        // v2: seragam — grup kartu berjudul H3; pilihan jenis avatar = segmented sebagai kontrol baris.
+        let kind_row = crate::ui::settings_row(
+            &t,
+            i.t("profile.avatar.kind"),
+            None,
+            tabs("prof-tabs", tab_items, self.tab.clone()).on_change(move |v, _, cx| {
                 me.update(cx, |s, cx| {
                     s.tab = v.clone();
                     cx.notify();
                 })
                 .ok();
-            })))
-            .child(panel);
-
-        div().flex().flex_col().gap(t.space(4)).child(card).child(name_field).child(avatar_group)
+            }),
+            None,
+        );
+        div()
+            .flex()
+            .flex_col()
+            .child(crate::ui::settings_group(&t, i.t("settings.profile"), None, vec![card.into_any_element(), name_field]))
+            .child(crate::ui::settings_group(&t, i.t("profile.avatar"), None, vec![kind_row, div().px(t.space(4)).py(t.space(3)).child(panel).into_any_element()]))
     }
 }

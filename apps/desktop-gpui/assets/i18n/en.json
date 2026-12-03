@@ -2413,5 +2413,6 @@
  "ap.var.label": "Label",
  "ap.var.code": "Code",
  "ap.editor2.title": "Code editor theme",
- "pv.kind": "How to connect"
+ "pv.kind": "How to connect",
+ "profile.avatar.kind": "Avatar type"
 }

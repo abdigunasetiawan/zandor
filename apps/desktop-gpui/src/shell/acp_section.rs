@@ -301,7 +301,7 @@ impl AcpSection {
                         }
                     }),
             );
-        let mut col = div().flex().flex_col().gap(t.space(2)).py(t.space(3)).border_t_1().border_color(t.colors.border_soft).child(head);
+        let mut col = div().flex().flex_col().gap(t.space(2)).px(t.space(4)).py(t.space(3)).child(head);
         if !expanded {
             return col.into_any_element();
         }
@@ -596,9 +596,9 @@ impl Render for AcpSection {
         match self.statuses.clone() {
             None => col = col.child(div().flex().items_center().gap(t.space(2)).small(&t).text_color(t.colors.fg_muted).child(crate::ui::spinner(IconSize::Sm)).child(i.t("acp.checking"))),
             Some(list) => {
-                for s in &list {
-                    col = col.child(self.row(&t, &i, s, cx));
-                }
+                // v2: semua agent di dalam satu kartu, dipisah hairline.
+                let rows = list.iter().map(|s| self.row(&t, &i, s, cx)).collect();
+                col = col.child(div().mt(t.space(2)).child(crate::ui::settings_group(&t, "", None, rows)));
             }
         }
         col

@@ -366,20 +366,10 @@ impl ModelsSection {
             }
         }
         let me = cx.entity().downgrade();
-        let row = |title: String, body: String, ctl: AnyElement| {
-            div()
-                .flex()
-                .items_center()
-                .gap(t.space(4))
-                .py(t.space(2))
-                .child(div().flex().flex_col().flex_1().min_w_0().child(div().font_weight(FontWeight::MEDIUM).child(title)).child(div().small(t).text_color(t.colors.fg_muted).child(body)))
-                .child(div().flex_none().max_w(t.rem(rem::SPACE[7] * 6.)).child(ctl))
-        };
-        div()
-            .flex()
-            .flex_col()
-            .child(div().typo(t, crate::theme::H4).mb(t.space(2)).child(i.t("ms.defaults")))
-            .child(row(
+        // v2: baris standar Pengaturan di dalam satu kartu (judul grup H3 di luar).
+        let row = |title: String, body: String, ctl: AnyElement| crate::ui::settings_row(t, title, Some(body.into()), div().flex_none().max_w(t.rem(rem::SPACE[7] * 6.)).child(ctl), None);
+        let rows = vec![
+            row(
                 i.t("ms.defaultChat"),
                 i.t("ms.defaultChatBody"),
                 select("ms-def-chat", items.clone(), known(&prefs.default_chat))
@@ -390,9 +380,8 @@ impl ModelsSection {
                         }
                     })
                     .into_any_element(),
-            ))
-            .child(
-                row(
+            ),
+            row(
                     i.t("ms.small"),
                     i.t("ms.smallBody"),
                     div()
@@ -413,8 +402,7 @@ impl ModelsSection {
                         .children(self.small_error.clone().map(|e| div().small(t).text_color(t.colors.danger).child(e)))
                         .into_any_element(),
                 ),
-            )
-            .child(row(
+            row(
                 i.t("ms.defaultImage"),
                 i.t("ms.defaultImageBody"),
                 select("ms-def-image", items, known(&prefs.default_image))
@@ -425,15 +413,16 @@ impl ModelsSection {
                         }
                     })
                     .into_any_element(),
-            ))
-            .into_any_element()
+            ),
+        ];
+        crate::ui::settings_group(t, i.t("ms.defaults"), None, rows)
     }
 
     fn provider_list(&self, t: &Theme, i: &I18n, cx: &mut Context<Self>) -> AnyElement {
         let rows = provider_rows(&self.views, &self.catalog, &self.models);
         let hidden = ModelPrefsStore::global(cx).map(|p| p.read(cx).prefs.hidden.clone()).unwrap_or_default();
         let ready = EngineStatus::global(cx).read(cx).manager.snapshot().status == "ready";
-        let mut list = div().flex().flex_col();
+        let mut list: Vec<AnyElement> = vec![];
         for r in rows {
             let keys: Vec<String> = if r.models.is_empty() { r.spec.iter().flat_map(|s| s.models.iter()).map(|m| format!("{}/{}", r.id, m.id)).collect() } else { r.models.iter().map(key_of).collect() };
             let nh = keys.iter().filter(|k| hidden.contains(k)).count();
@@ -458,15 +447,14 @@ impl ModelsSection {
             };
             let id = r.id.clone();
             let can = !r.models.is_empty() || r.spec.as_ref().is_some_and(|s| !s.models.is_empty());
-            list = list.child(
+            list.push(
                 div()
                     .flex()
                     .flex_wrap()
                     .items_center()
                     .gap(t.space(3))
-                    .py(t.space(2))
-                    .border_b_1()
-                    .border_color(t.colors.border)
+                    .px(t.space(4))
+                    .py(t.space(3))
                     .child(model_logo(t, cx, Some(&r.id), None, &r.name, false, &format!("msp-{}", r.id)))
                     .child(div().flex().flex_col().flex_1().min_w_0().child(div().font_weight(FontWeight::MEDIUM).child(r.name.clone())).child(div().small(t).text_color(t.colors.fg_muted).truncate().child(sub)))
                     .child(
@@ -481,17 +469,14 @@ impl ModelsSection {
                         s.managing = Some(id.clone());
                         s.note = None;
                         cx.notify();
-                    }))),
+                    })))
+                    .into_any_element(),
             );
         }
-        div()
-            .flex()
-            .flex_col()
-            .gap(t.space(1))
-            .child(div().typo(t, crate::theme::H4).child(i.t("ms.manageModels")))
-            .when(self.views.is_empty() && self.models.is_empty(), |d| d.child(div().text_color(t.colors.fg_muted).child(i.t("ms.noProviders"))))
-            .child(list)
-            .into_any_element()
+        if list.is_empty() {
+            list.push(div().px(t.space(4)).py(t.space(3)).text_color(t.colors.fg_muted).child(i.t("ms.noProviders")).into_any_element());
+        }
+        crate::ui::settings_group(t, i.t("ms.manageModels"), None, list)
     }
 
     fn manager(&self, t: &Theme, i: &I18n, id: &str, cx: &mut Context<Self>) -> AnyElement {
@@ -792,7 +777,7 @@ impl Render for ModelsSection {
         if let Some(id) = self.managing.clone() {
             return self.manager(&t, &i, &id, cx);
         }
-        div().flex().flex_col().gap(t.space(4)).child(self.defaults(&t, &i, cx)).child(self.provider_list(&t, &i, cx)).into_any_element()
+        div().flex().flex_col().child(self.defaults(&t, &i, cx)).child(self.provider_list(&t, &i, cx)).into_any_element()
     }
 }
 

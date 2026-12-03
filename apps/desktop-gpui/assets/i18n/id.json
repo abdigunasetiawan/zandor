@@ -2413,5 +2413,6 @@
  "ap.var.label": "Label",
  "ap.var.code": "Kode",
  "ap.editor2.title": "Tema editor kode",
- "pv.kind": "Cara menghubungkan"
+ "pv.kind": "Cara menghubungkan",
+ "profile.avatar.kind": "Jenis avatar"
 }
