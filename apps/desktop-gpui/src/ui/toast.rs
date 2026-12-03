@@ -158,12 +158,13 @@ impl Render for Toasts {
                 );
             }
             let (subtle, fg, hover) = (c.fg_subtle, c.fg, c.hover);
+            // Hanya judul (satu baris): ikon, teks, dan tombol tutup dipusatkan vertikal.
+            // Bila ada deskripsi/aksi, rata atas agar ikon sejajar dengan judul.
+            let single = inp.description.is_none() && inp.action.is_none();
+            let row = div().id(("toast", id)).occlude().flex();
+            let row = if single { row.items_center() } else { row.items_start() };
             vp = vp.child(
-                div()
-                    .id(("toast", id))
-                    .occlude()
-                    .flex()
-                    .items_start()
+                row
                     .gap(t.space(3))
                     .pt(t.space(3))
                     .pb(t.space(3))
