@@ -1516,6 +1516,8 @@
  "group.dev": "Developer",
  "group.help": "Help",
  "cmd.openSettings": "Open Settings",
+ "cmd.restart": "Restart app",
+ "cmd.restart.failed": "Failed to restart: {error}",
  "cmd.goHome": "Go home",
  "cmd.designSystem": "Open Design System",
  "cmd.screens": "Open Screens",

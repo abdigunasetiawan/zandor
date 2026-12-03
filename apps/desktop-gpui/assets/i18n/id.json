@@ -1516,6 +1516,8 @@
  "group.dev": "Pengembang",
  "group.help": "Bantuan",
  "cmd.openSettings": "Buka Pengaturan",
+ "cmd.restart": "Mulai ulang aplikasi",
+ "cmd.restart.failed": "Gagal memulai ulang: {error}",
  "cmd.goHome": "Ke beranda",
  "cmd.designSystem": "Buka Design System",
  "cmd.screens": "Buka Screens",

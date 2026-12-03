@@ -345,6 +345,19 @@ impl Root {
             "app.automation" => app.update(cx, |a, cx| a.push("/automation", cx)),
             "app.usage" => app.update(cx, |a, cx| a.push("/usage", cx)),
             "app.appearance" => app.update(cx, |a, cx| a.push("/appearance", cx)),
+            "app.restart" => {
+                // Jalankan salinan baru (menunggu mutex satu-instance lepas), lalu keluar dengan alur tutup normal.
+                let spawned = std::env::current_exe().and_then(|exe| {
+                    std::process::Command::new(exe).env(crate::single_instance::RESTART_ENV, "1").spawn()
+                });
+                match spawned {
+                    Ok(_) => cx.quit(),
+                    Err(e) => {
+                        let title = cx.global::<I18n>().tp("cmd.restart.failed", &[("error", &e.to_string())]);
+                        Toasts::show(crate::ui::ToastInput::new(title), cx);
+                    }
+                }
+            }
             "app.goHome" => app.update(cx, |a, cx| a.push("/", cx)),
             "help.tour" => app.update(cx, |a, cx| a.push("/welcome", cx)),
             "dev.designSystem" => app.update(cx, |a, cx| a.push("/design-system", cx)),

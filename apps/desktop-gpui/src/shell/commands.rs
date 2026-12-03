@@ -30,6 +30,7 @@ pub const COMMANDS: &[CommandDef] = &[
     c("app.automation", "cmd.automation", Group::App, None),
     CommandDef { id: "app.usage", title_key: "cmd.usage", group: Group::App, shortcut: None, keywords: &["usage", "pemakaian", "biaya", "cost", "token", "kuota", "limit"] },
     c("app.appearance", "cmd.appearance", Group::App, None),
+    CommandDef { id: "app.restart", title_key: "cmd.restart", group: Group::App, shortcut: None, keywords: &["restart", "reload", "mulai ulang", "muat ulang", "relaunch"] },
     c("app.goHome", "cmd.goHome", Group::App, None),
     c("nav.back", "cmd.back", Group::App, Some("Alt+ArrowLeft")),
     c("nav.forward", "cmd.forward", Group::App, Some("Alt+ArrowRight")),

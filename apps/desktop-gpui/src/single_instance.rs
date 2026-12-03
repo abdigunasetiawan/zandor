@@ -2,6 +2,9 @@
 //! membawa engine opencode sendiri, sehingga saling mengunci. Instance kedua membawa jendela pertama ke depan lalu keluar.
 //! Peluncuran ulang cepat (mis. dev.cmd mematikan lalu menjalankan lagi) diberi waktu ~2 detik agar mutex lama sempat lepas.
 
+/// Variabel lingkungan penanda proses baru hasil "Mulai ulang aplikasi".
+pub const RESTART_ENV: &str = "ZANDOR_RESTARTING";
+
 /// true = lanjut berjalan; false = sudah ada instance lain (jendelanya diaktifkan), proses ini harus keluar.
 #[cfg(windows)]
 pub fn acquire_or_activate() -> bool {
@@ -17,7 +20,13 @@ pub fn acquire_or_activate() -> bool {
     .encode_utf16()
     .chain(std::iter::once(0))
     .collect();
-    for _ in 0..8 {
+    // Mulai ulang dari palet perintah: instance lama butuh waktu untuk menutup engine, jadi tunggu hingga ~30 detik.
+    let restarting = std::env::var_os(RESTART_ENV).is_some();
+    if restarting {
+        // SAFETY: dipanggil di awal main sebelum thread lain dibuat.
+        unsafe { std::env::remove_var(RESTART_ENV) };
+    }
+    for _ in 0..(if restarting { 120 } else { 8 }) {
         // SAFETY: `name` berakhir NUL dan hidup selama pemanggilan; atribut keamanan boleh null.
         let h = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
         if h.is_null() {
