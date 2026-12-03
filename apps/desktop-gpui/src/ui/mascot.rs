@@ -12,6 +12,8 @@ mod nature;
 mod space_places;
 #[path = "mascot_weather.rs"]
 mod weather;
+#[path = "mascot_worlds.rs"]
+mod worlds;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mascot {
@@ -127,10 +129,36 @@ pub enum Mascot {
     WhiteOwl,
     Sloth,
     Heron,
+    // Negara, wisata, sejarah, kartun, fantasi & relaksasi (25)
+    Poodle,
+    Kitsune,
+    Kangaroo,
+    Toucan,
+    Cendrawasih,
+    Kiwi,
+    SphynxCat,
+    Llama,
+    SpongeBuddy,
+    YellowMinion,
+    SpiderHero,
+    DinoRex,
+    PirateParrot,
+    PixelBot,
+    ForestSpirit,
+    AnimeCat,
+    MiniMecha,
+    CyberFox,
+    ClockworkOwl,
+    Pegasus,
+    SamuraiShiba,
+    AlpineCow,
+    StBernard,
+    HighlandCow,
+    Starfish,
 }
 
 impl Mascot {
-    pub const ALL: [Mascot; 106] = [
+    pub const ALL: [Mascot; 131] = [
         Mascot::Owl,
         Mascot::Cat,
         Mascot::Penguin,
@@ -237,6 +265,31 @@ impl Mascot {
         Mascot::WhiteOwl,
         Mascot::Sloth,
         Mascot::Heron,
+        Mascot::Poodle,
+        Mascot::Kitsune,
+        Mascot::Kangaroo,
+        Mascot::Toucan,
+        Mascot::Cendrawasih,
+        Mascot::Kiwi,
+        Mascot::SphynxCat,
+        Mascot::Llama,
+        Mascot::SpongeBuddy,
+        Mascot::YellowMinion,
+        Mascot::SpiderHero,
+        Mascot::DinoRex,
+        Mascot::PirateParrot,
+        Mascot::PixelBot,
+        Mascot::ForestSpirit,
+        Mascot::AnimeCat,
+        Mascot::MiniMecha,
+        Mascot::CyberFox,
+        Mascot::ClockworkOwl,
+        Mascot::Pegasus,
+        Mascot::SamuraiShiba,
+        Mascot::AlpineCow,
+        Mascot::StBernard,
+        Mascot::HighlandCow,
+        Mascot::Starfish,
     ];
 
     pub fn id(self) -> &'static str {
@@ -347,6 +400,31 @@ impl Mascot {
             Mascot::WhiteOwl => "white_owl",
             Mascot::Sloth => "sloth",
             Mascot::Heron => "heron",
+            Mascot::Poodle => "poodle",
+            Mascot::Kitsune => "kitsune",
+            Mascot::Kangaroo => "kangaroo",
+            Mascot::Toucan => "toucan",
+            Mascot::Cendrawasih => "cendrawasih",
+            Mascot::Kiwi => "kiwi",
+            Mascot::SphynxCat => "sphynx_cat",
+            Mascot::Llama => "llama",
+            Mascot::SpongeBuddy => "sponge_buddy",
+            Mascot::YellowMinion => "yellow_minion",
+            Mascot::SpiderHero => "spider_hero",
+            Mascot::DinoRex => "dino_rex",
+            Mascot::PirateParrot => "pirate_parrot",
+            Mascot::PixelBot => "pixel_bot",
+            Mascot::ForestSpirit => "forest_spirit",
+            Mascot::AnimeCat => "anime_cat",
+            Mascot::MiniMecha => "mini_mecha",
+            Mascot::CyberFox => "cyber_fox",
+            Mascot::ClockworkOwl => "clockwork_owl",
+            Mascot::Pegasus => "pegasus",
+            Mascot::SamuraiShiba => "samurai_shiba",
+            Mascot::AlpineCow => "alpine_cow",
+            Mascot::StBernard => "st_bernard",
+            Mascot::HighlandCow => "highland_cow",
+            Mascot::Starfish => "starfish",
         }
     }
 
@@ -465,6 +543,111 @@ impl Mascot {
             Scene::FullMoon => Mascot::WhiteOwl,
             Scene::StarryRain => Mascot::Sloth,
             Scene::ZenGarden => Mascot::Heron,
+            // Negara & wisata populer dunia
+            Scene::ParisEiffel => Mascot::Poodle,
+            Scene::TokyoShibuya => Mascot::Shiba,
+            Scene::KyotoTorii => Mascot::Kitsune,
+            Scene::SeoulNamsan => Mascot::RedPanda,
+            Scene::LondonBigBen => Mascot::Corgi,
+            Scene::NewYorkSkyline => Mascot::Eagle,
+            Scene::VeniceCanal => Mascot::Swan,
+            Scene::Santorini => Mascot::Cat,
+            Scene::AmsterdamCanal => Mascot::Duck,
+            Scene::SydneyHarbor => Mascot::Kangaroo,
+            Scene::RioChrist => Mascot::Toucan,
+            Scene::BaliUlunDanu => Mascot::BaliStarling,
+            Scene::RajaAmpat => Mascot::Cendrawasih,
+            Scene::BromoSunrise => Mascot::JavanEagle,
+            Scene::Cappadocia => Mascot::Fox,
+            Scene::DubaiSkyline => Mascot::Camel,
+            Scene::SingaporeMarina => Mascot::Lion,
+            Scene::IstanbulBosphorus => Mascot::CalicoCat,
+            Scene::ReykjavikIceland => Mascot::Puffin,
+            Scene::NewZealandMilford => Mascot::Kiwi,
+            // Bangunan bersejarah & keajaiban dunia
+            Scene::Borobudur => Mascot::WhiteElephant,
+            Scene::Prambanan => Mascot::Garuda,
+            Scene::GizaPyramids => Mascot::SphynxCat,
+            Scene::TajMahal => Mascot::Peacock,
+            Scene::GreatWall => Mascot::Panda,
+            Scene::Colosseum => Mascot::Wolf,
+            Scene::MachuPicchu => Mascot::Llama,
+            Scene::Petra => Mascot::Fennec,
+            Scene::AngkorWat => Mascot::Monkey,
+            Scene::Acropolis => Mascot::Owl,
+            Scene::Stonehenge => Mascot::Badger,
+            Scene::HimejiCastle => Mascot::Crane,
+            Scene::Neuschwanstein => Mascot::Deer,
+            Scene::ChichenItza => Mascot::Chameleon,
+            Scene::Alhambra => Mascot::Cat,
+            Scene::MoaiEaster => Mascot::Seagull,
+            Scene::PotalaPalace => Mascot::SnowLeopard,
+            Scene::GoldenGate => Mascot::Seal,
+            Scene::SagradaFamilia => Mascot::Sparrow,
+            Scene::ForbiddenCity => Mascot::Dragon,
+            // Kartun, komik & film ikonik
+            Scene::SpongeBikini => Mascot::SpongeBuddy,
+            Scene::MinionLab => Mascot::YellowMinion,
+            Scene::SpiderCity => Mascot::SpiderHero,
+            Scene::GothamNight => Mascot::Bat,
+            Scene::HogwartsHall => Mascot::WhiteOwl,
+            Scene::StarWarsTatooine => Mascot::Robot,
+            Scene::JurassicValley => Mascot::DinoRex,
+            Scene::ToyBedroom => Mascot::Puppy,
+            Scene::UpBalloons => Mascot::Parrot,
+            Scene::PirateCove => Mascot::PirateParrot,
+            Scene::CandyKingdom => Mascot::Bunny,
+            Scene::RetroArcade => Mascot::PixelBot,
+            Scene::SynthwaveGrid => Mascot::CyberCat,
+            Scene::GhibliMeadow => Mascot::ForestSpirit,
+            Scene::AnimeShrine => Mascot::AnimeCat,
+            Scene::MechaHangar => Mascot::MiniMecha,
+            Scene::CyberpunkAlley => Mascot::CyberFox,
+            Scene::SteampunkClock => Mascot::ClockworkOwl,
+            Scene::NoirDetective => Mascot::Raven,
+            Scene::CinemaDriveIn => Mascot::Raccoon,
+            // Dunia fiksi, fantasi & sci-fi
+            Scene::FloatingIslands => Mascot::Griffin,
+            Scene::AtlantisRuins => Mascot::Turtle,
+            Scene::ElvenForest => Mascot::Deer,
+            Scene::DragonPeak => Mascot::Dragon,
+            Scene::CrystalPalace => Mascot::PolarBear,
+            Scene::CloudKingdom => Mascot::Pegasus,
+            Scene::MushroomVillage => Mascot::Frog,
+            Scene::EnchantedLibrary => Mascot::ScholarOwl,
+            Scene::AlchemistTower => Mascot::VoidCat,
+            Scene::SkyShip => Mascot::Fox,
+            Scene::FairyGlade => Mascot::Butterfly,
+            Scene::SamuraiMoon => Mascot::SamuraiShiba,
+            Scene::NeonTokyoDrift => Mascot::Tanuki,
+            Scene::PortalDimension => Mascot::StarSpirit,
+            Scene::DystopianRuins => Mascot::Robin,
+            Scene::SolarpunkCity => Mascot::Bee,
+            Scene::UnderwaterCity => Mascot::Whale,
+            Scene::CrystalDesert => Mascot::Gecko,
+            Scene::BiolumBeach => Mascot::Jellyfish,
+            Scene::AstralObservatory => Mascot::Astronaut,
+            // Pemandangan relaksasi
+            Scene::SwissAlps => Mascot::AlpineCow,
+            Scene::SwissLake => Mascot::StBernard,
+            Scene::SwissTrain => Mascot::Sheep,
+            Scene::TuscanyHills => Mascot::Swallow,
+            Scene::ScottishHighlands => Mascot::HighlandCow,
+            Scene::NorwayFjord => Mascot::Otter,
+            Scene::MaldivesLagoon => Mascot::Turtle,
+            Scene::AmalfiCoast => Mascot::Seagull,
+            Scene::Dolomites => Mascot::Eagle,
+            Scene::TeaPlantation => Mascot::Kingfisher,
+            Scene::PineValley => Mascot::Bear,
+            Scene::HiddenCove => Mascot::Starfish,
+            Scene::CoralAtoll => Mascot::Crab,
+            Scene::SunsetPier => Mascot::Heron,
+            Scene::CliffOcean => Mascot::Puffin,
+            Scene::BambooSpa => Mascot::Capybara,
+            Scene::CherryRiver => Mascot::Koi,
+            Scene::GoldenWheat => Mascot::Hamster,
+            Scene::MistyFjordDawn => Mascot::Swan,
+            Scene::StarryOcean => Mascot::Whale,
         }
     }
 
@@ -864,7 +1047,8 @@ pub fn paint(kind: Mascot, b: Bounds<Pixels>, dark: bool, secs: f32, w: &mut Win
             let _ = festivals::paint(other, &mctx, w)
                 || nature::paint(other, &mctx, w)
                 || space_places::paint(other, &mctx, w)
-                || weather::paint(other, &mctx, w);
+                || weather::paint(other, &mctx, w)
+                || worlds::paint(other, &mctx, w);
         }
     }
 }
@@ -883,7 +1067,11 @@ mod tests {
         assert_eq!(Mascot::resolve("auto", Some(Scene::MistyForest)), Some(Mascot::Fox));
         assert_eq!(Mascot::resolve("auto", Some(Scene::DeepSpace)), Some(Mascot::Astronaut));
         assert_eq!(Mascot::resolve("auto", Some(Scene::MidnightAurora)), Some(Mascot::ArcticFox));
-        assert!(Mascot::ALL.len() >= 106);
+        assert_eq!(Mascot::resolve("auto", Some(Scene::SwissAlps)), Some(Mascot::AlpineCow));
+        assert_eq!(Mascot::resolve("auto", Some(Scene::SpongeBikini)), Some(Mascot::SpongeBuddy));
+        assert_eq!(Mascot::resolve("auto", Some(Scene::MinionLab)), Some(Mascot::YellowMinion));
+        assert_eq!(Mascot::resolve("auto", Some(Scene::SpiderCity)), Some(Mascot::SpiderHero));
+        assert!(Mascot::ALL.len() >= 131);
         let mut ids = std::collections::HashSet::new();
         for m in Mascot::ALL {
             assert!(ids.insert(m.id()), "id maskot duplikat: {}", m.id());
