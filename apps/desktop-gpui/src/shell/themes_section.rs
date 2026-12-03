@@ -596,6 +596,7 @@ impl ThemesSection {
                             .label(i.t("ap.editor2.searchBtn"))
                             .size(ControlSize::Sm)
                             .variant(ButtonVariant::Solid)
+                            .match_input()
                             .disabled(self.mp_searching)
                             .on_click(cx.listener(|s, _, _, cx| s.mp_search(cx))),
                     ),

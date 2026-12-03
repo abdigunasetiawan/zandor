@@ -190,7 +190,7 @@ impl Render for EditorSection {
                     .flex()
                     .gap(t.space(2))
                     .child(div().flex_1().child(self.query.clone()))
-                    .child(button("ovsx-search").label(i.t("ap.editor2.searchBtn")).size(ControlSize::Sm).disabled(self.searching).on_click(cx.listener(|s, _, _, cx| s.search(cx)))),
+                    .child(button("ovsx-search").label(i.t("ap.editor2.searchBtn")).size(ControlSize::Sm).match_input().disabled(self.searching).on_click(cx.listener(|s, _, _, cx| s.search(cx)))),
             )
             .children(self.render_results(&t, &i, cx))
     }

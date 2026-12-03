@@ -76,6 +76,8 @@ pub struct Button {
     custom_radius: Option<gpui::Pixels>,
     /// Toggle aktif berwarna sukses (port `.composer__toggle[aria-pressed]`: teks hijau + tint 18%, hover 28%).
     success_on: bool,
+    /// Tinggi = tinggi input berukuran sama (`input_height_rem`), untuk tombol yang bersanding dengan `TextInput`.
+    match_input: bool,
     /// Tombol di atas permukaan berwarna sendiri (mis. latar blok kode dari tema editor): ikon/teks memakai warna ini,
     /// hover/tekan = warna yang sama dengan alpha, bukan token tema aplikasi (yang bisa tak terbaca di permukaan itu).
     on_surface: Option<gpui::Hsla>,
@@ -104,6 +106,7 @@ pub fn button(id: impl Into<ElementId>) -> Button {
         align_start: false,
         custom_radius: None,
         success_on: false,
+        match_input: false,
         on_surface: None,
         children: Vec::new(),
         on_click: None,
@@ -147,6 +150,11 @@ impl Button {
     /// Garis tepi `border-soft` + latar transparan (kontrol di dalam kartu composer).
     pub fn soft(mut self, v: bool) -> Self {
         self.soft_border = v;
+        self
+    }
+    /// Samakan tinggi dengan `TextInput` berukuran sama (tombol di samping kolom input/cari).
+    pub fn match_input(mut self) -> Self {
+        self.match_input = true;
         self
     }
     pub fn full_width(mut self, v: bool) -> Self {
@@ -215,7 +223,7 @@ impl RenderOnce for Button {
         let t = cx.global::<Theme>().clone();
         let c = &t.colors;
         let inert = self.disabled || self.loading;
-        let h = t.rem(self.size.height_rem());
+        let h = t.rem(if self.match_input { self.size.input_height_rem() } else { self.size.height_rem() });
 
         let (bg, border, fg) = match self.variant {
             // Solid tanpa border (border accent tampak sebagai garis hitam saat opacity/disabled); nonaktif = latar redup, bukan opacity
