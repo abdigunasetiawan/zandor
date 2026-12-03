@@ -228,7 +228,7 @@ impl Render for SignInTab {
                         .items_center()
                         .gap(t.space(2))
                         .child(super::widgets::model_logo(&t, cx, Some(&id), None, &name, false, &format!("si-logo-{id}")))
-                        .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child(name.clone()))
+                        .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(name.clone()))
                         .when(connected, |d| d.child(badge(i.t("pv.status.connected")).tone(BadgeTone::Success))),
                 );
             for m in methods {

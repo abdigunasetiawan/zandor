@@ -423,7 +423,7 @@ impl Render for ProjectStyleDialog {
                             .gap(t.space(2))
                             .child(div().flex_1().child(labeled(&t, i.tp("pstyle.stop", &[("n", &(n + 1).to_string())]), None, self.color_field(&t, &format!("stop-{n}"), &st.color, cx))))
                             .child(div().flex_1().child(st.pos.clone()))
-                            .child(icon_button(SharedString::from(format!("pst-rm-{n}")), "trash", i.tp("pstyle.removeStop", &[("n", &(n + 1).to_string())])).size(ControlSize::Sm).disabled(n_stops <= MIN_STOPS).on_click(cx.listener(move |s, _, _, cx| {
+                            .child(icon_button(SharedString::from(format!("pst-rm-{n}")), "close", i.tp("pstyle.removeStop", &[("n", &(n + 1).to_string())])).size(ControlSize::Sm).disabled(n_stops <= MIN_STOPS).on_click(cx.listener(move |s, _, _, cx| {
                                 let mut sp = s.current_spec(cx);
                                 if n < sp.stops.len() {
                                     sp.stops.remove(n);
@@ -491,11 +491,11 @@ impl Render for ProjectStyleDialog {
             .flex_col()
             .gap(t.space(4))
             .child(preview)
-            .child(div().flex().flex_col().gap(t.space(2)).child(div().small(&t).font_weight(FontWeight::SEMIBOLD).child(i.t("pstyle.background"))).child(bg_tabs).child(bg_body));
+            .child(div().flex().flex_col().gap(t.space(2)).child(div().small(&t).font_weight(FontWeight::MEDIUM).child(i.t("pstyle.background"))).child(bg_tabs).child(bg_body));
         if mode != "none" {
             let items: Vec<(SharedString, SharedString)> = [("none", "pstyle.overlay.none"), ("full", "pstyle.overlay.full"), ("gradient", "pstyle.overlay.gradient"), ("gradient-rtl", "pstyle.overlay.gradientRtl"), ("gradient-ttb", "pstyle.overlay.gradientTtb"), ("gradient-btt", "pstyle.overlay.gradientBtt")].iter().map(|(v, k)| ((*v).into(), i.t(k).into())).collect();
             let me2 = me.clone();
-            let mut sec = div().flex().flex_col().gap(t.space(2)).child(div().small(&t).font_weight(FontWeight::SEMIBOLD).child(i.t("pstyle.overlay"))).child(labeled(
+            let mut sec = div().flex().flex_col().gap(t.space(2)).child(div().small(&t).font_weight(FontWeight::MEDIUM).child(i.t("pstyle.overlay"))).child(labeled(
                 &t,
                 i.t("pstyle.overlay.type"),
                 None,

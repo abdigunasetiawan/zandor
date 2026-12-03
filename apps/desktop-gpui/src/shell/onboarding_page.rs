@@ -643,7 +643,7 @@ impl OnboardingPage {
                         btns = btns.child(
                             button(SharedString::from(format!("onb-inst-{id}")))
                                 .size(ControlSize::Sm)
-                                .variant(ButtonVariant::Solid)
+                                .variant(ButtonVariant::Outline)
                                 .disabled(busy)
                                 .loading(busy)
                                 .leading_icon("download")
@@ -796,7 +796,7 @@ impl OnboardingPage {
         if !conflicts.is_empty() {
             let mut sec = div().flex().flex_col().gap(t.space(2)).child(div().typo(t, H4).child(i.tp("onb.import.conflicts", &[("n", &conflicts.len().to_string())]))).child(muted(t, i.t("onb.import.conflictsHint")));
             for c in conflicts {
-                let mut fs = div().flex().flex_col().gap(t.space(1)).child(div().small(t).font_weight(FontWeight::SEMIBOLD).child(c.label.clone()));
+                let mut fs = div().flex().flex_col().gap(t.space(1)).child(div().small(t).font_weight(FontWeight::MEDIUM).child(c.label.clone()));
                 for (k, o) in c.options.iter().enumerate() {
                     let (me, key) = (me.clone(), c.key.clone());
                     let checked = self.res.get(&c.key) == Some(&Resolution::Pick(k));
@@ -843,7 +843,7 @@ impl OnboardingPage {
             let mut sec = div().flex().flex_col().gap(t.space(2)).child(div().typo(t, H4).child(i.t("onb.import.lists"))).child(muted(t, i.t("onb.import.listsHint")));
             for l in lists {
                 let pick = self.picks.get(&l.key).cloned().unwrap_or_default();
-                let mut fs = div().flex().flex_col().gap(t.space(1)).child(div().small(t).font_weight(FontWeight::SEMIBOLD).child(l.label.clone()));
+                let mut fs = div().flex().flex_col().gap(t.space(1)).child(div().small(t).font_weight(FontWeight::MEDIUM).child(l.label.clone()));
                 for o in &l.options {
                     let vid = value_id(&o.value);
                     let on = !pick.excluded.contains(&vid);

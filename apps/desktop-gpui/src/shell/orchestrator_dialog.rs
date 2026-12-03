@@ -188,7 +188,7 @@ impl OrchestratorDialog {
             .child(div().flex_1().min_w_0().truncate().small(t).text_color(t.colors.fg_subtle).child(model_label))
             .when(!r.role.enabled, |d| d.child(div().flex_none().small(t).text_color(t.colors.fg_subtle).child(i.t("orch.role.disabled"))))
             .child(
-                icon_button(SharedString::from(format!("orr-del-{ix}")), "trash", i.tp("orch.role.remove", &[("name", &name)]))
+                icon_button(SharedString::from(format!("orr-del-{ix}")), "close", i.tp("orch.role.remove", &[("name", &name)]))
                     .variant(ButtonVariant::Ghost)
                     .size(ControlSize::Sm)
                     .on_click(cx.listener(move |s, _, _, cx| {

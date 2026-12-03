@@ -176,7 +176,7 @@ impl ChatPanel {
             .flex_col()
             .gap(t.space(4))
             .child(quote)
-            .child(div().flex().flex_col().gap(t.space(2)).child(div().font_weight(FontWeight::SEMIBOLD).child(i.t("chat.rewind.restore"))).child(picker))
+            .child(div().flex().flex_col().gap(t.space(2)).child(div().font_weight(FontWeight::MEDIUM).child(i.t("chat.rewind.restore"))).child(picker))
             .child(card)
             .child(div().small(t).text_color(t.colors.fg_muted).child(note));
 

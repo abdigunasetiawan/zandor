@@ -145,7 +145,7 @@ impl ChatPanel {
                         .items_center()
                         .gap(t.space(2))
                         .child(icon("folder_plus").size(IconSize::Md).color(t.colors.fg_muted))
-                        .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child(i.t("projSuggest.title")))
+                        .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(i.t("projSuggest.title")))
                         .child(
                             icon_button("ps-close", "close", i.t("projSuggest.dismiss"))
                                 .size(ControlSize::Sm)
