@@ -139,11 +139,22 @@ pub enum Disabled {
     DevBuild,
     /// Build rilis yang tidak dijalankan dari folder instalasi (mis. `target/release`).
     NotInstalled,
+    /// Dipasang dari Microsoft Store (paket MSIX): pembaruan diurus Store, bukan Zandor.
+    Store,
+}
+
+/// `true` bila Zandor berjalan dari paket MSIX (Microsoft Store). Paket terpasang selalu berada di
+/// `...\WindowsApps\<nama paket>\`, jadi cukup periksa jalur exe tanpa API paket.
+pub fn is_store_package() -> bool {
+    exe_dir().is_some_and(|d| d.components().any(|c| c.as_os_str().eq_ignore_ascii_case("WindowsApps")))
 }
 
 fn disabled_reason() -> Option<Disabled> {
     if release_version().is_none() {
         return Some(Disabled::DevBuild);
+    }
+    if is_store_package() {
+        return Some(Disabled::Store);
     }
     if !exe_dir().is_some_and(|d| d.join(UNINSTALLER).exists()) {
         return Some(Disabled::NotInstalled);

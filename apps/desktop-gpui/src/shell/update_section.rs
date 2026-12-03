@@ -62,6 +62,7 @@ impl Render for UpdateSection {
         let status: String = match &phase {
             Phase::Disabled(Disabled::DevBuild) => i.t("update.disabled.dev"),
             Phase::Disabled(Disabled::NotInstalled) => i.t("update.disabled.notInstalled"),
+            Phase::Disabled(Disabled::Store) => i.t("update.disabled.store"),
             Phase::Idle => i.t("update.idle"),
             Phase::Checking => i.t("update.checking"),
             Phase::UpToDate => i.t("update.upToDate"),
