@@ -12,6 +12,8 @@ use std::time::Duration;
 pub enum BadgeTone {
     #[default]
     Neutral,
+    /// Aksen biru lembut (mis. "Aktif", "Baru", "Bawaan").
+    Accent,
     Outline,
     Danger,
     Success,
@@ -36,18 +38,16 @@ impl RenderOnce for Badge {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = cx.global::<Theme>();
         let c = &t.colors;
-        let (bg, fg) = match self.tone {
-            BadgeTone::Neutral => (c.accent, c.on_accent),
-            BadgeTone::Outline => (c.surface, c.fg_muted),
-            BadgeTone::Danger => (c.danger, gpui::white()),
-            BadgeTone::Success => (c.success, gpui::white()),
-            BadgeTone::Warning => (c.warning, gpui::white()),
+        // v2: pil berlatar lembut + teks bernada, tanpa bayangan (bukan tombol).
+        let soft = |x: gpui::Hsla| x.opacity(if t.dark { 0.18 } else { 0.12 });
+        let (bg, fg, border) = match self.tone {
+            BadgeTone::Neutral => (c.hover, c.fg_muted, gpui::transparent_black()),
+            BadgeTone::Accent => (soft(c.accent), c.accent, gpui::transparent_black()),
+            BadgeTone::Outline => (gpui::transparent_black(), c.fg_muted, t.control_border()),
+            BadgeTone::Danger => (soft(c.danger), c.danger, gpui::transparent_black()),
+            BadgeTone::Success => (soft(c.success), c.success, gpui::transparent_black()),
+            BadgeTone::Warning => (soft(c.warning), c.warning, gpui::transparent_black()),
         };
-        let (a1, a2) = if t.dark { (0.24, 0.14) } else { (0.055, 0.03) };
-        let shadow = vec![
-            gpui::BoxShadow { color: gpui::black().opacity(a1), offset: gpui::point(gpui::px(0.), gpui::px(1.)), blur_radius: gpui::px(2.), spread_radius: gpui::px(0.), inset: false },
-            gpui::BoxShadow { color: gpui::black().opacity(a2), offset: gpui::point(gpui::px(0.), gpui::px(2.)), blur_radius: gpui::px(6.), spread_radius: gpui::px(0.), inset: false },
-        ];
         div()
             .flex()
             .flex_none()
@@ -56,7 +56,8 @@ impl RenderOnce for Badge {
             .h(t.space(5))
             .rounded(t.rem(rem::RADIUS_FULL))
             .bg(bg)
-            .shadow(shadow)
+            .border_1()
+            .border_color(border)
             .text_color(fg)
             .text_size(t.rem(t.ty(crate::theme::SMALL).size))
             .font_weight(FontWeight(t.ty(crate::theme::LABEL).weight))

@@ -35,7 +35,7 @@ pub struct Select {
 
 /// `items`: (nilai, label).
 pub fn select(id: impl Into<ElementId>, items: Vec<(SharedString, SharedString)>, value: impl Into<SharedString>) -> Select {
-    Select { id: id.into(), items, value: value.into(), size: ControlSize::Sm, disabled: false, on_change: None, icons: None, pill: false, lead: None, lead_color: None, descs: None, up: false, flat_left: false, icon_only: false, match_input: false }
+    Select { id: id.into(), items, value: value.into(), size: ControlSize::Md, disabled: false, on_change: None, icons: None, pill: false, lead: None, lead_color: None, descs: None, up: false, flat_left: false, icon_only: false, match_input: false }
 }
 
 impl Select {
@@ -107,7 +107,8 @@ impl RenderOnce for Select {
                     .items_center()
                     .gap(t.space(2))
                     .h(t.rem(if self.match_input && !self.pill { self.size.input_height_rem() } else { self.size.height_rem() }))
-                    .when(!self.pill, |d| d.min_w(t.rem(rem::SPACE[7] * 2.5)).px(t.space(3)).border_color(t.colors.border_soft).rounded(t.rem(rem::RADIUS_MD)).bg(if is_open { t.colors.hover } else { t.colors.surface }))
+                    // v2 (gaya OpenBot): latar transparan, border kontrol bersih, lebar minimum seragam agar kolom kontrol rata.
+                    .when(!self.pill, |d| d.min_w(t.rem(rem::SPACE[7] * 3.75)).pl(t.space(3)).pr(t.space(2)).border_color(t.control_border()).rounded(t.rem(rem::RADIUS_MD)).bg(if is_open { t.colors.hover } else { gpui::transparent_black() }))
                     .when(self.pill, |d| d.flex_none().gap(t.space(1)).px(t.space(2)).border_color(t.colors.border_soft).rounded_full().when(is_open, |d| d.bg(t.colors.hover)))
                     .when(self.flat_left, |d| d.rounded_tl_none().rounded_bl_none().rounded_tr_full().rounded_br_full().border_color(gpui::transparent_black()))
                     .border_1()
@@ -124,7 +125,7 @@ impl RenderOnce for Select {
                     .children(self.lead.map(|n| icon(n).size(IconSize::Sm).color(self.lead_color.unwrap_or(t.colors.fg_muted))))
                     .children(self.icons.as_ref().map(|f| f(&self.value)))
                     .when(!self.icon_only, |d| d.child(if self.pill { div().whitespace_nowrap().child(label) } else { div().flex_1().min_w_0().truncate().child(label) }))
-                    .child(icon("chevron_down").size(IconSize::Sm).color(t.colors.fg_muted)),
+                    .child(icon(if self.pill { "chevron_down" } else { "chevrons_up_down" }).size(IconSize::Sm).color(t.colors.fg_muted)),
             );
         if is_open {
             let entries = self

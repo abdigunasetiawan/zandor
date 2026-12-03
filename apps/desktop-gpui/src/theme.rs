@@ -88,37 +88,39 @@ pub fn mix(x: Hsla, p: f32, y: Hsla) -> Hsla {
 }
 
 impl Colors {
+    /// Sistem Desain v2 (redesign 12-2026): latar #0b0b0c, kartu = latar + ±3% putih (lebih terang dari kanvas),
+    /// hover/active/border = alpha putih (bukan abu solid), teks dua tingkat, aksen biru.
     pub fn dark() -> Self {
-        let bg = c(0x111111);
+        let bg = c(0x0b0b0c);
         let fg = c(0xededed);
         Self {
             frame: mix(bg, 0.6, c(0)),
             bg,
-            surface: c(0x161616),
-            chrome: c(0x0d0d0d),
-            raised: c(0x1d1d1d),
-            hover: c(0x252525),
-            active: c(0x2e2e2e),
-            border: a(0xffffff, 0.09),
-            segment: c(0x191919),
-            segment_active: c(0x2c2c2c),
+            surface: c(0x111113),
+            chrome: c(0x080809),
+            raised: c(0x141416),
+            hover: a(0xffffff, 0.05),
+            active: a(0xffffff, 0.08),
+            border: a(0xffffff, 0.08),
+            segment: c(0x18181b),
+            segment_active: c(0x26262a),
             border_soft: a(0xffffff, 0.06),
-            composer: c(0x1b1b1b),
+            composer: c(0x141416),
             bubble: mix(fg, 0.075, bg),
             scrollbar: a(0xffffff, 0.14),
             scrollbar_hover: a(0xffffff, 0.26),
-            border_strong: c(0x666666),
+            border_strong: c(0x63636b),
             fg,
-            fg_muted: c(0x9e9e9e),
-            fg_subtle: c(0x858585),
-            accent: c(0xededed),
-            on_accent: c(0x111111),
-            focus: c(0xffffff),
-            backdrop: a(0, 0.52),
+            fg_muted: c(0xa1a1aa),
+            fg_subtle: c(0x8b8b94),
+            accent: c(0x4a78f0),
+            on_accent: c(0xffffff),
+            focus: c(0x4a78f0),
+            backdrop: a(0, 0.55),
             danger: c(0xff6b6b),
             success: c(0x5ccf8b),
             warning: c(0xe0b341),
-            shadow: a(0, 0.38),
+            shadow: a(0, 0.6),
             code_keyword: c(0x79b8ff),
             code_string: c(0x9ecb7a),
             code_number: c(0xe6a95e),
@@ -134,32 +136,33 @@ impl Colors {
         }
     }
 
+    /// Terang v2: kanvas #fafafa, kartu/composer putih (lebih terang dari kanvas), alpha untuk hover/border.
     pub fn light() -> Self {
-        let bg = c(0xffffff);
-        let fg = c(0x141414);
+        let bg = c(0xfafafa);
+        let fg = c(0x18181b);
         Self {
             frame: mix(bg, 0.95, c(0)),
             bg,
-            surface: c(0xf7f7f7),
-            chrome: c(0xfafafa),
+            surface: c(0xf4f4f5),
+            chrome: c(0xf6f6f7),
             raised: c(0xffffff),
-            hover: c(0xf0f0f0),
-            active: c(0xe8e8e8),
-            border: a(0, 0.09),
-            segment: c(0xf2f2f2),
+            hover: a(0x18181b, 0.05),
+            active: a(0x18181b, 0.08),
+            border: a(0x18181b, 0.09),
+            segment: c(0xefeff1),
             segment_active: c(0xffffff),
-            border_soft: a(0, 0.06),
+            border_soft: a(0x18181b, 0.07),
             composer: c(0xffffff),
-            bubble: mix(fg, 0.055, bg),
+            bubble: mix(fg, 0.05, bg),
             scrollbar: a(0, 0.14),
             scrollbar_hover: a(0, 0.26),
-            border_strong: c(0x8a8a8a),
+            border_strong: c(0x8e8e96),
             fg,
-            fg_muted: c(0x575757),
-            fg_subtle: c(0x666666),
-            accent: c(0x141414),
+            fg_muted: c(0x6b6b74),
+            fg_subtle: c(0x71717a),
+            accent: c(0x2f5fe0),
             on_accent: c(0xffffff),
-            focus: c(0),
+            focus: c(0x2f5fe0),
             backdrop: a(0, 0.28),
             danger: c(0xc62828),
             success: c(0x1b7a43),
@@ -214,15 +217,15 @@ const fn ts(id: usize, size: f32, weight: f32, lh: f32, tracking: f32) -> TypeSt
     TypeStyle { id, size, weight, lh, tracking }
 }
 pub const TYPE_VARS: [&str; 10] = ["h1", "h2", "h3", "h4", "p", "small", "link", "button", "label", "code"];
-pub const H1: TypeStyle = ts(0, 1.75, 700., 1.25, -0.02);
-pub const H2: TypeStyle = ts(1, 1.375, 700., 1.3, -0.015);
-pub const H3: TypeStyle = ts(2, 1.125, 600., 1.35, -0.01);
-pub const H4: TypeStyle = ts(3, 1.0, 600., 1.4, 0.);
+pub const H1: TypeStyle = ts(0, 1.5, 600., 1.25, -0.02);
+pub const H2: TypeStyle = ts(1, 1.125, 600., 1.35, -0.01);
+pub const H3: TypeStyle = ts(2, 0.9375, 600., 1.4, 0.);
+pub const H4: TypeStyle = ts(3, 0.875, 500., 1.4, 0.);
 pub const P: TypeStyle = ts(4, 0.875, 400., 1.55, 0.);
-pub const SMALL: TypeStyle = ts(5, 0.75, 400., 1.4, 0.);
+pub const SMALL: TypeStyle = ts(5, 0.78125, 400., 1.45, 0.);
 pub const LINK: TypeStyle = ts(6, 0.875, 500., 1.55, 0.);
-pub const BUTTON: TypeStyle = ts(7, 0.8125, 500., 1.2, 0.);
-pub const LABEL: TypeStyle = ts(8, 0.8125, 500., 1.3, 0.);
+pub const BUTTON: TypeStyle = ts(7, 0.875, 500., 1.2, 0.);
+pub const LABEL: TypeStyle = ts(8, 0.875, 500., 1.35, 0.);
 pub const CODE: TypeStyle = ts(9, 0.8125, 400., 1.5, 0.);
 
 pub const FONT_UI: &str = "Inter";
@@ -240,7 +243,9 @@ pub mod rem {
     pub const RADIUS_FULL: f32 = 62.;
     pub const CONTROL_SM: f32 = 1.5;
     pub const CONTROL_MD: f32 = 2.0;
-    pub const CONTROL_LG: f32 = 2.5;
+    pub const CONTROL_LG: f32 = 2.25;
+    /// Kontrol besar (form utama/onboarding). Semua kontrol dalam satu baris wajib sama tinggi.
+    pub const CONTROL_XL: f32 = 2.5;
     /// Tinggi nyaman khusus elemen input teks & kotak pencarian (tidak pernah sekecil `CONTROL_SM` 24px).
     pub const INPUT_SM: f32 = 2.0;
     pub const INPUT_MD: f32 = 2.25;
@@ -357,12 +362,13 @@ impl Theme {
     pub fn outer_radius(&self, inner_rem: f32, pad_rem: f32) -> Pixels {
         self.rem(rem::outer_radius_rem(inner_rem, pad_rem))
     }
-    fn shadow(&self, y: f32, blur: f32) -> gpui::BoxShadow {
+    /// Satu lapis bayangan hitam (opasitas kecil, blur lebar) — bahan elevasi berlapis v2.
+    fn layer(&self, y: f32, blur: f32, spread: f32, alpha: f32) -> gpui::BoxShadow {
         gpui::BoxShadow {
-            color: self.colors.shadow,
+            color: Hsla { a: alpha, ..self.colors.shadow },
             offset: gpui::point(px(0.), self.rem(y)),
             blur_radius: self.rem(blur),
-            spread_radius: px(0.),
+            spread_radius: self.rem(spread),
             inset: false,
         }
     }
@@ -376,21 +382,44 @@ impl Theme {
             [c(0x5c5c5c), c(0xc2603a), c(0x15845c), c(0x2f6bd8), c(0x7c4fd0), c(0xc2457e)]
         }
     }
-    /// --z-shadow-1: 0 0.0625rem 0.125rem
+    /// Elevasi kartu (`elev_card`): terang = bayangan 1px sangat tipis; gelap = tanpa drop shadow (pemisah oleh
+    /// warna kartu + border hairline).
     pub fn shadow_1(&self) -> Vec<gpui::BoxShadow> {
-        vec![self.shadow(0.0625, 0.125)]
+        if self.dark { vec![] } else { vec![self.layer(0.0625, 0.125, 0., 0.05)] }
     }
-    /// --z-shadow-2: 0 0.25rem 0.75rem
+    /// Elevasi popover/menu (`elev_popover`): dua lapis, yang besar lebar dan lembut.
     pub fn shadow_2(&self) -> Vec<gpui::BoxShadow> {
-        vec![self.shadow(0.25, 0.75)]
+        if self.dark {
+            vec![self.layer(0.125, 0.25, 0., 0.3), self.layer(1.0, 2.25, -0.75, 0.6)]
+        } else {
+            vec![self.layer(0.125, 0.25, 0., 0.04), self.layer(0.75, 1.75, -0.5, 0.12)]
+        }
     }
-    /// --z-shadow-3: 0 0.75rem 2rem
+    /// Elevasi modal/dialog (`elev_modal`).
     pub fn shadow_3(&self) -> Vec<gpui::BoxShadow> {
-        vec![self.shadow(0.75, 2.0)]
+        if self.dark {
+            vec![self.layer(0.25, 0.5, 0., 0.3), self.layer(1.75, 4.0, -1.0, 0.7)]
+        } else {
+            vec![self.layer(0.25, 0.5, 0., 0.04), self.layer(1.5, 3.5, -0.75, 0.18)]
+        }
     }
-    /// --z-shadow-panel
+    /// Border kontrol berbingkai (input, select, tombol outline): alpha dari `fg`, lebih tegas dari hairline kartu
+    /// tetapi tetap bersih (v2, gaya OpenBot).
+    pub fn control_border(&self) -> Hsla {
+        Hsla { a: if self.dark { 0.13 } else { 0.14 }, ..self.colors.fg }
+    }
+    /// Panel mengambang = elevasi popover.
     pub fn shadow_panel(&self) -> Vec<gpui::BoxShadow> {
-        vec![self.shadow(0.0625, 0.125), self.shadow(0.375, 1.25)]
+        self.shadow_2()
+    }
+    pub fn elev_card(&self) -> Vec<gpui::BoxShadow> {
+        self.shadow_1()
+    }
+    pub fn elev_popover(&self) -> Vec<gpui::BoxShadow> {
+        self.shadow_2()
+    }
+    pub fn elev_modal(&self) -> Vec<gpui::BoxShadow> {
+        self.shadow_3()
     }
 }
 
@@ -424,9 +453,10 @@ mod tests {
 
         let mut t_light = Theme::new(ThemeMode::Light, false, 1.0);
         assert_eq!(t_light.side_panel_bg(), t_light.colors.bg);
-        assert!(t_light.colors.bg.l >= 0.99);
-        assert!(t_light.colors.surface.l >= 0.96);
-        assert!(t_light.colors.frame.l >= 0.94);
+        assert!(t_light.colors.bg.l >= 0.97);
+        assert!(t_light.colors.raised.l > t_light.colors.bg.l, "kartu lebih terang dari kanvas (v2)");
+        assert!(t_light.colors.surface.l >= 0.95);
+        assert!(t_light.colors.frame.l >= 0.92);
         assert!(t_light.colors.chrome.l < t_light.colors.bg.l && t_light.colors.chrome.l > t_light.colors.surface.l);
         t_light.distinct_chrome = true;
         assert_eq!(t_light.side_panel_bg(), t_light.colors.chrome);

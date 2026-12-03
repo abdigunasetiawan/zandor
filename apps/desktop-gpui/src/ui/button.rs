@@ -223,21 +223,26 @@ impl RenderOnce for Button {
         let t = cx.global::<Theme>().clone();
         let c = &t.colors;
         let inert = self.disabled || self.loading;
-        let h = t.rem(if self.match_input { self.size.input_height_rem() } else { self.size.height_rem() });
+        // v2 (K6): tombol berlabel tidak pernah 24px — `Sm` hanya berlaku untuk tombol ikon persegi/bulat di baris padat.
+        let size = if self.size == ControlSize::Sm && !self.square && !self.round && self.on_surface.is_none() { ControlSize::Md } else { self.size };
+        let h = t.rem(if self.match_input { size.input_height_rem() } else { size.height_rem() });
 
         let (bg, border, fg) = match self.variant {
             // Solid tanpa border (border accent tampak sebagai garis hitam saat opacity/disabled); nonaktif = latar redup, bukan opacity
-            ButtonVariant::Solid if inert => (c.active, gpui::transparent_black(), c.fg_subtle),
+            // v2: Solid = aksen biru (satu aksi utama per area); nonaktif = aksen pudar, bukan abu.
+            ButtonVariant::Solid if inert => (c.accent.opacity(0.42), gpui::transparent_black(), c.on_accent),
             ButtonVariant::Solid => (c.accent, gpui::transparent_black(), c.on_accent),
-            ButtonVariant::Outline => (c.hover, gpui::transparent_black(), c.fg),
+            // v2: Outline = latar kartu + border kontrol bersih (bukan blok abu tanpa border).
+            ButtonVariant::Outline => (gpui::Hsla { a: 1., ..c.raised }, t.control_border(), c.fg),
             ButtonVariant::Ghost => (gpui::transparent_black(), gpui::transparent_black(), c.fg),
-            ButtonVariant::Danger => (c.surface, gpui::transparent_black(), c.danger),
+            // v2: destructive = merah lembut + teks merah (bentuk tombol jelas, bukan teks merah telanjang).
+            ButtonVariant::Danger => (c.danger.opacity(0.1), gpui::transparent_black(), c.danger),
         };
         let (hover_bg, active_bg) = match self.variant {
             ButtonVariant::Solid => (c.accent, c.accent),
             ButtonVariant::Ghost => (c.hover, c.active),
-            ButtonVariant::Danger => (c.hover, c.active),
-            _ => (c.active, c.border_strong),
+            ButtonVariant::Danger => (c.danger.opacity(0.16), c.danger.opacity(0.22)),
+            _ => (c.hover, c.active),
         };
         let solid = self.variant == ButtonVariant::Solid;
         let bg = if self.pressed && !solid { c.active } else { bg };
@@ -277,10 +282,10 @@ impl RenderOnce for Button {
             .font_weight(FontWeight(t.ty(crate::theme::BUTTON).weight))
             .line_height(gpui::relative(t.ty(crate::theme::BUTTON).lh))
             .whitespace_nowrap();
-        el = if self.square { el.w(h) } else { el.px(t.space(self.size.pad_space())) };
+        el = if self.square { el.w(h) } else { el.px(t.space(size.pad_space())) };
 
         if inert {
-            el = if solid { el.cursor_not_allowed() } else { el.opacity(0.5).cursor_not_allowed() };
+            el = if solid { el.cursor_not_allowed() } else { el.opacity(0.42).cursor_not_allowed() };
         } else {
             el = el
                 .cursor_pointer()

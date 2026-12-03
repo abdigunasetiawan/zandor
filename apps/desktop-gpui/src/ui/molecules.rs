@@ -17,11 +17,11 @@ pub fn popup(t: &Theme) -> Div {
         .min_w(t.space(7))
         .p(t.space(1))
         .border_1()
-        .border_color(t.colors.border_soft)
+        .border_color(t.colors.border)
         .rounded(t.rem(rem::RADIUS_LG))
         .bg(gpui::Hsla { a: 1., ..t.colors.raised }) // popup selalu buram, juga di gaya Kaca
         .text_color(t.colors.fg)
-        .shadow(t.shadow_3())
+        .shadow(t.elev_popover())
 }
 
 /// .z-separator
@@ -113,7 +113,9 @@ impl RenderOnce for MenuItem {
             .min_h(t.rem(rem::CONTROL_MD))
             .px(t.space(2))
             .rounded(t.inner_radius(rem::RADIUS_LG, rem::SPACE[1]))
-            .text_size(t.rem(t.ty(crate::theme::BUTTON).size))
+            // v2: teks menu = UI 14/400 (bukan bobot tombol), deskripsi SMALL abu; tanpa bobot 600 di menu.
+            .text_size(t.rem(t.ty(crate::theme::P).size))
+            .font_weight(FontWeight(t.ty(crate::theme::P).weight))
             .text_color(fg)
             .when(described, |d| d.items_start().py(t.space(2)))
             .when(!described, |d| d.items_center())
@@ -128,10 +130,10 @@ impl RenderOnce for MenuItem {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(t.space(1))
+                    .gap(gpui::px(2.))
                     .min_w_0()
-                    .child(div().font_weight(FontWeight(t.ty(crate::theme::H4).weight)).child(self.label))
-                    .child(div().max_w(t.rem(rem::SPACE[7] * 6.)).text_color(c.fg_muted).child(desc)),
+                    .child(div().child(self.label))
+                    .child(div().max_w(t.rem(rem::SPACE[7] * 6.)).text_size(t.rem(t.ty(crate::theme::SMALL).size)).text_color(c.fg_muted).child(desc)),
             ),
             None => el.child(self.label),
         };
@@ -139,7 +141,7 @@ impl RenderOnce for MenuItem {
             el = el.child(div().ml_auto().child(super::feedback::kbd(s)));
         }
         if self.checked {
-            el = el.child(div().ml_auto().child(icon("check").size(IconSize::Sm)));
+            el = el.child(div().ml_auto().child(icon("check").size(IconSize::Sm).color(c.accent)));
         }
         if self.disabled {
             el.opacity(0.5)
@@ -377,8 +379,8 @@ impl RenderOnce for Dialog {
             .rounded(t.rem(rem::RADIUS_XL))
             .bg(c.raised)
             .text_color(c.fg)
-            .shadow(t.shadow_3())
-            .child(div().typo(&t, H3).child(self.title))
+            .shadow(t.elev_modal())
+            .child(div().typo(&t, crate::theme::H2).child(self.title))
             .children(self.description.map(|d| div().text_color(c.fg_muted).child(d)))
             .child(div().id("z-dialog-body").min_h_0().overflow_y_scroll().flex().flex_col().gap(t.space(3)).children(self.body))
             .when(!self.footer.is_empty(), |d| {

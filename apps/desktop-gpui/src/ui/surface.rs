@@ -20,7 +20,7 @@ type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 pub enum SurfaceKind {
     /// Kanvas kerja utama (Chat, Dokumen, Alat): latar `bg`, hairline `border_soft`, radius `lg`.
     Panel,
-    /// Permukaan navigasi/kelompok tenang (kartu pengaturan, grup kontrol): latar `surface`, `border_soft`, radius `lg`.
+    /// Permukaan navigasi/kelompok tenang (kartu pengaturan, grup kontrol): latar `raised` (v2: kartu lebih terang dari kanvas), `border_soft`, radius `lg`.
     #[default]
     Chrome,
     /// Bingkai sisi workspace (Sidebar dan rel alat): mengikuti `t.side_panel_bg()` (`chrome` jika `distinct_chrome`, else `bg`).
@@ -52,7 +52,7 @@ pub fn surface(t: &Theme, kind: SurfaceKind) -> Div {
     let base = div().border_1().rounded(r);
     match kind {
         SurfaceKind::Panel => base.border_color(c.border_soft).bg(c.bg),
-        SurfaceKind::Chrome => base.border_color(c.border_soft).bg(c.surface),
+        SurfaceKind::Chrome => base.border_color(c.border_soft).bg(c.raised),
         SurfaceKind::SidePanel => base.border_color(c.border_soft).bg(t.side_panel_bg()),
         SurfaceKind::Card => base.border_color(c.border_soft).bg(c.raised),
         SurfaceKind::Inset => base.border_color(c.border_soft).bg(c.surface),
@@ -720,19 +720,8 @@ impl RenderOnce for EmptyState {
             .gap(t.space(2))
             .p(pad)
             .text_center()
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .size(t.rem(if self.compact { 2.0 } else { 2.5 }))
-                    .rounded(t.rem(rem::RADIUS_LG))
-                    .border_1()
-                    .border_color(c.border_soft)
-                    .bg(c.surface)
-                    .child(icon(self.icon_name).size(if self.compact { IconSize::Md } else { IconSize::Lg }).color(c.fg_muted)),
-            )
+            // v2: ikon tanpa bingkai (bingkai kotak terlihat seperti tombol).
+            .child(icon(self.icon_name).size(if self.compact { IconSize::Md } else { IconSize::Lg }).color(c.fg_muted))
             .when(!title_empty, |d| d.child(div().typo(t, H4).text_color(c.fg).child(self.title)))
             .when(!body_empty, |d| {
                 d.child(
@@ -743,7 +732,7 @@ impl RenderOnce for EmptyState {
                         .child(self.body),
                 )
             })
-            .when_some(self.action, |d, a| d.child(div().pt(t.space(1)).child(a)))
+            .when_some(self.action, |d, a| d.child(div().pt(t.space(2)).child(a)))
     }
 }
 
@@ -804,11 +793,20 @@ impl RenderOnce for Banner {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = cx.global::<Theme>();
         let c = &t.colors;
+        // v2 Callout: latar lembut sesuai nada, ikon berwarna tanpa lingkaran, tanpa kartu abu.
         let (default_icon, icon_color) = match self.tone {
-            BannerTone::Neutral | BannerTone::Info => ("info", c.fg),
+            BannerTone::Neutral => ("info", c.fg_muted),
+            BannerTone::Info => ("info", c.accent),
             BannerTone::Success => ("badge_check", c.success),
             BannerTone::Warning => ("triangle_alert", c.warning),
             BannerTone::Danger => ("octagon_x", c.danger),
+        };
+        let (tint, edge) = match self.tone {
+            BannerTone::Neutral => (c.hover, c.border_soft),
+            BannerTone::Info => (c.accent.opacity(0.07), c.accent.opacity(0.18)),
+            BannerTone::Success => (c.success.opacity(0.08), c.success.opacity(0.2)),
+            BannerTone::Warning => (c.warning.opacity(0.09), c.warning.opacity(0.22)),
+            BannerTone::Danger => (c.danger.opacity(0.08), c.danger.opacity(0.2)),
         };
         let ic = self.icon_name.unwrap_or(default_icon);
         div()
@@ -818,20 +816,10 @@ impl RenderOnce for Banner {
             .px(t.space(4))
             .py(t.space(3))
             .rounded(t.rem(self.radius_rem))
-            .bg(c.surface)
+            .bg(tint)
             .border_1()
-            .border_color(c.border_soft)
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .size(t.space(6))
-                    .rounded_full()
-                    .bg(c.hover)
-                    .child(icon(ic).size(IconSize::Md).color(icon_color)),
-            )
+            .border_color(edge)
+            .child(div().flex_none().child(icon(ic).size(IconSize::Md).color(icon_color)))
             .child(
                 div()
                     .flex()
@@ -856,11 +844,12 @@ pub fn progress_bar_colored(t: &Theme, ratio: f32, fill: Hsla) -> Div {
     let r = ratio.clamp(0., 1.);
     div()
         .w_full()
-        .h(t.rem(0.25))
+        .h(t.rem(0.375))
         .rounded_full()
-        .bg(t.colors.hover)
+        .bg(t.control_border())
         .overflow_hidden()
-        .child(div().h_full().w(gpui::relative(r)).rounded_full().bg(fill))
+        // v2 Meter: nilai > 0 tetap terlihat sebagai garis (min 2px), bukan titik yang hilang.
+        .child(div().h_full().w(gpui::relative(r)).when(r > 0., |d| d.min_w(gpui::px(2.))).rounded_full().bg(fill))
 }
 
 // ---------- SettingsGroup & SettingsRow ----------
@@ -879,11 +868,13 @@ pub fn settings_row(
         .gap(t.space(2))
         .px(t.space(4))
         .py(t.space(3))
+        .min_h(t.rem(3.5))
+        .justify_center()
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap(t.space(4))
+                .gap(t.space(6))
                 .child(
                     div()
                         .flex()
@@ -900,7 +891,7 @@ pub fn settings_row(
         .into_any_element()
 }
 
-/// Grup pengaturan dalam kartu `Chrome` (`surface`) dengan pemisah hairline penuh di dalamnya.
+/// Grup pengaturan: judul seksi (H3) DI LUAR kartu, lalu kartu `Chrome` (`raised`) dengan pemisah hairline penuh di dalamnya.
 pub fn settings_group(
     t: &Theme,
     title: impl Into<SharedString>,
@@ -922,7 +913,7 @@ pub fn settings_group(
                 .flex_col()
                 .gap(t.rem(0.125))
                 .px(t.space(1))
-                .child(div().typo(t, H4).text_color(t.colors.fg).child(title.into()))
+                .child(div().typo(t, H3).text_color(t.colors.fg).child(title.into()))
                 .children(desc.map(|d| div().small(t).text_color(t.colors.fg_muted).child(d))),
         )
         .child(box_card)

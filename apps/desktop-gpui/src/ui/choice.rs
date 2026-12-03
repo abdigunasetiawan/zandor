@@ -43,15 +43,16 @@ impl RenderOnce for Switch {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = cx.global::<Theme>().clone();
         let c = &t.colors;
-        // --sw-h = space-5, --sw-w = 1.9×, --sw-gap = space-1/2
-        let h = rem::SPACE[5];
-        let w = h * 1.9;
-        let gap = rem::SPACE[1] / 2.;
+        // v2: 36×20, aktif = aksen biru; mati = track terisi (bukan garis tipis), thumb putih ber-bayangan halus.
+        let h = 1.25;
+        let w = 2.25;
+        let gap = 0.125;
         let thumb = t.rem(h - 2. * gap) - px(2.);
+        let off = gpui::Hsla { a: if t.dark { 0.2 } else { 0.16 }, ..c.fg };
         let (bg, border, thumb_bg) = if self.checked {
-            (c.accent, c.accent, c.on_accent)
+            (c.accent, c.accent, gpui::white())
         } else {
-            (c.raised, c.border_strong, c.fg_muted)
+            (off, gpui::transparent_black(), gpui::white())
         };
         let checked = self.checked;
         let mut track = div()
@@ -72,6 +73,7 @@ impl RenderOnce for Switch {
                     .size(thumb)
                     .rounded(t.rem(rem::RADIUS_FULL))
                     .bg(thumb_bg)
+                    .shadow(vec![gpui::BoxShadow { color: gpui::black().opacity(0.18), offset: gpui::point(px(0.), px(1.)), blur_radius: px(2.), spread_radius: px(0.), inset: false }])
                     .when(checked, |d| d.ml(t.rem(w - h))),
             );
         if self.disabled {
@@ -127,9 +129,9 @@ impl RenderOnce for Checkbox {
             .justify_center()
             .size(t.space(4))
             .border_1()
-            .border_color(if on { c.accent } else { c.border_strong })
+            .border_color(if on { c.accent } else { t.control_border() })
             .rounded(t.rem(rem::RADIUS_SM))
-            .bg(if on { c.accent } else { c.surface });
+            .bg(if on { c.accent } else { gpui::transparent_black() });
         if self.indeterminate {
             b = b.child(div().w(t.space(2)).h(px(2.)).bg(c.on_accent));
         } else if self.checked {
@@ -202,7 +204,7 @@ impl Render for Slider {
                     .w_full()
                     .h(t.space(1))
                     .rounded(t.rem(rem::RADIUS_FULL))
-                    .bg(c.border_strong)
+                    .bg(t.control_border())
                     .child(
                         canvas(
                             move |b, _, cx| this.update(cx, |s, _| s.track = Some(b)),
@@ -211,7 +213,7 @@ impl Render for Slider {
                         .absolute()
                         .size_full(),
                     )
-                    .child(div().h_full().w(gpui::relative(ratio)).rounded(t.rem(rem::RADIUS_FULL)).bg(c.accent))
+                    .child(div().h_full().w(gpui::relative(ratio)).rounded(t.rem(rem::RADIUS_FULL)).bg(c.fg_muted))
                     .child(
                         div()
                             .absolute()
@@ -220,10 +222,8 @@ impl Render for Slider {
                             .ml(-thumb / 2.)
                             .size(thumb)
                             .rounded(t.rem(rem::RADIUS_FULL))
-                            .bg(c.accent)
-                            .border_2()
-                            .border_color(c.bg)
-                            .shadow(t.shadow_1()),
+                            .bg(c.fg)
+                            .shadow(vec![gpui::BoxShadow { color: gpui::black().opacity(0.2), offset: gpui::point(px(0.), px(1.)), blur_radius: px(2.), spread_radius: px(0.), inset: false }]),
                     ),
             );
         if self.disabled {
