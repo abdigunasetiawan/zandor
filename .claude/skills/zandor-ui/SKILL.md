@@ -52,6 +52,8 @@ website. Referensi (baca saja, nilai ditulis sendiri, ADR-009): `reference/t3cod
 - **Aturan radius bersarang (wajib):**
   1. Anak di dalam wadah ber-padding: radius anak = radius wadah − padding (`rem::inner_radius_rem`).
   2. GPUI **tidak** memotong anak mengikuti sudut bulat (`overflow_hidden` hanya memotong kotak). Jadi setiap anak **berlatar** yang menempel tepi wadah wajib diberi radius sendiri di sisi yang menempel: radius luar − tebal border (mis. modal `RADIUS_XL` → anak `rounded_l/rounded_br(RADIUS_XL − 1px)`). Kalau tidak, sudut persegi anak menyembul di balik sudut bulat.
+- **Kartu/item aktif tidak ditandai border** (preferensi pemilik, berulang kali): pakai latar `active` + badge/centang. Border tetap sama untuk semua kartu.
+- **Halaman pengaturan seragam:** setiap bagian (termasuk komponen khusus seperti gaya dokumen, tipografi) memakai judul H3 di luar + `settings_group` berisi `settings_row` (label kiri, kontrol kanan). Slider = kontrol kanan lebar 12rem + nilai di kanannya, bukan slider selebar penuh di bawah label. Hindari grid input bebas dan judul HURUF KAPITAL.
 - Nama ikon wajib ada di `assets/icons/` (tutup = `"close"`, bukan `"x"`). Ikon yang tidak ada tidak muncul sama sekali.
 - Toggle 36×20 biru; slider track 4px samar + thumb 16px tanpa border + header label/nilai.
 

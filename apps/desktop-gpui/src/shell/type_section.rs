@@ -3,9 +3,9 @@
 //! Font dipilih lewat FontPicker (preset + bawaan + font terinstal). Nilai tipografi disimpan saat Enter atau blur.
 use crate::core::appearance::{AppearanceStore, FONT_SLOTS, TYPE_PROPS};
 use crate::i18n::I18n;
-use crate::theme::{Theme, H4, TYPE_VARS};
-use crate::ui::{ControlSize, InputChanged, InputSubmit, TextInput, TypeExt};
-use gpui::{div, prelude::*, Context, Entity, FontWeight, IntoElement, Window};
+use crate::theme::{Theme, TYPE_VARS};
+use crate::ui::{InputChanged, InputSubmit, TextInput, TypeExt};
+use gpui::{div, prelude::*, AnyElement, Context, Entity, IntoElement, Window};
 
 struct Field {
     /// ("font", slot, "") atau ("type", var, prop)
@@ -41,7 +41,6 @@ impl TypeSection {
         for (n, (kind, a, b, cur)) in specs.into_iter().enumerate() {
             let input = cx.new(|cx| {
                 let mut ti = TextInput::new(cx, ph.clone());
-                ti.size = ControlSize::Sm;
                 ti.set_text(cur, cx);
                 ti
             });
@@ -101,36 +100,51 @@ impl Render for TypeSection {
     fn render(&mut self, _w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.global::<Theme>().clone();
         let i = cx.global::<I18n>().clone();
-        let field = |f: &Field, label: String| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(t.space(1))
-                .min_w_0()
-                .child(div().small(&t).child(label))
-                .child(f.input.clone())
-                .children(f.error.clone().map(|e| div().small(&t).text_color(t.colors.danger).child(e)))
-        };
-        let mut col = div()
+        // v2: seragam dengan Pengaturan lain — judul H3 di luar, isi di satu kartu (settings_group).
+        let font_rows: Vec<AnyElement> = self
+            .pickers
+            .iter()
+            .map(|(slot, p)| crate::ui::settings_row(&t, i.t(&format!("ap.font.{slot}")), None, p.clone(), None))
+            .collect();
+        // Variabel tipografi sebagai tabel: satu baris per variabel, kolom = properti.
+        let col_w = t.rem(6.5);
+        let mut var_rows: Vec<AnyElement> = vec![div()
+            .flex()
+            .items_center()
+            .gap(t.space(2))
+            .px(t.space(4))
+            .py(t.space(2))
+            .small(&t)
+            .text_color(t.colors.fg_muted)
+            .child(div().flex_1().child(i.t("ap.type.colVar")))
+            .children(TYPE_PROPS.iter().map(|p| div().w(col_w).child(i.t(&format!("ap.prop.{p}")))))
+            .into_any_element()];
+        for v in TYPE_VARS {
+            let fs: Vec<&Field> = self.fields.iter().filter(|f| f.kind == "type" && f.a == v).collect();
+            let errs: Vec<String> = fs.iter().filter_map(|f| f.error.clone()).collect();
+            var_rows.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(t.space(1))
+                    .px(t.space(4))
+                    .py(t.space(2))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(t.space(2))
+                            .child(div().flex_1().min_w_0().child(i.t(&format!("ap.var.{v}"))))
+                            .children(fs.iter().map(|f| div().w(col_w).child(f.input.clone()))),
+                    )
+                    .children(errs.into_iter().map(|e| div().small(&t).text_color(t.colors.danger).child(e)))
+                    .into_any_element(),
+            );
+        }
+        div()
             .flex()
             .flex_col()
-            .gap(t.space(3))
-            .child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("ap.type.intro")))
-            .child(div().typo(&t, H4).child(i.t("ap.type.fonts")))
-            .child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("ap.type.fontHint")));
-        for (slot, p) in &self.pickers {
-            col = col.child(div().flex().items_center().gap(t.space(3)).child(div().flex_1().font_weight(FontWeight::MEDIUM).child(i.t(&format!("ap.font.{slot}")))).child(p.clone()));
-        }
-        col = col
-            .child(div().typo(&t, H4).child(i.t("ap.type.vars")))
-            .child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("ap.type.varsHint")));
-        for v in TYPE_VARS {
-            let mut row = div().grid().grid_cols(2).gap(t.space(2));
-            for f in self.fields.iter().filter(|f| f.kind == "type" && f.a == v) {
-                row = row.child(field(f, format!("{v} · {}", i.t(&format!("ap.prop.{}", f.b)))));
-            }
-            col = col.child(div().flex().flex_col().gap(t.space(1)).child(div().font_weight(FontWeight::MEDIUM).child(v)).child(row));
-        }
-        col
+            .child(crate::ui::settings_group(&t, i.t("ap.type.fonts"), Some(i.t("ap.type.fontHint").into()), font_rows))
+            .child(crate::ui::settings_group(&t, i.t("ap.type.vars"), Some(format!("{} {}", i.t("ap.type.varsHint"), i.t("ap.type.intro")).into()), var_rows))
     }
 }

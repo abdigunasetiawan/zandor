@@ -452,9 +452,9 @@ impl Render for ThemesSection {
                     .p(t.space(2))
                     .rounded(t.rem(rem::RADIUS_LG))
                     .border_1()
-                    // v2: kartu tema selalu raised; yang aktif ditandai border kuat + badge, bukan latar abu.
-                    .border_color(if on { t.colors.fg_muted } else { t.colors.border })
-                    .bg(t.colors.raised)
+                    // Preferensi pemilik: kartu aktif TIDAK ditandai border. Penanda = latar `active` + badge "Aktif".
+                    .border_color(t.colors.border)
+                    .bg(if on { t.colors.active } else { t.colors.raised })
                     .child(preview)
                     .child(
                         div()

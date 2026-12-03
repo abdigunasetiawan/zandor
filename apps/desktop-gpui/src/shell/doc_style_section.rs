@@ -4,8 +4,8 @@ use crate::core::appearance::{AppearanceStore, DOC_CODE_SIZE, DOC_IMAGE_BGS, DOC
 use crate::core::editor_theme::BUILTIN_EDITOR_THEMES;
 use crate::i18n::I18n;
 use crate::theme::Theme;
-use crate::ui::{button, select, switch, ButtonVariant, ControlSize, Slider, SliderChanged, TypeExt};
-use gpui::{div, prelude::*, AnyElement, Context, Entity, FontWeight, IntoElement, SharedString, Window};
+use crate::ui::{button, select, switch, ButtonVariant, Slider, SliderChanged, TypeExt};
+use gpui::{div, prelude::*, AnyElement, Context, Entity, IntoElement, SharedString, Window};
 use serde_json::{json, Map, Value};
 
 pub const GROUPS: [&str; 4] = ["code", "prose", "table", "image"];
@@ -134,8 +134,9 @@ impl DocStyleControls {
     }
 }
 
+/// v2: baris seragam dengan halaman Pengaturan lain (label kiri, kontrol kanan, di dalam kartu grup).
 fn row(t: &Theme, label: String, control: AnyElement) -> AnyElement {
-    div().flex().items_center().gap(t.space(3)).child(div().flex_1().font_weight(FontWeight::MEDIUM).child(label)).child(control).into_any_element()
+    crate::ui::settings_row(t, label, None, control, None)
 }
 
 impl Render for DocStyleControls {
@@ -149,36 +150,37 @@ impl Render for DocStyleControls {
             let s = self.store.read(cx);
             (s.docs.clone(), s.editor_theme.clone(), s.editor_themes.iter().map(|x| (x.id.clone(), x.name.clone())).collect::<Vec<_>>())
         };
-        let mut col = div().flex().flex_col().gap(t.space(4));
+        let mut col = div().flex().flex_col();
         for g in self.groups.clone() {
             let keys = group_keys(g);
             let has = keys.iter().any(|k| d.contains_key(*k));
             let store = self.store.clone();
-            let mut sec = div().flex().flex_col().gap(t.space(2)).child(
-                div()
-                    .flex()
-                    .items_center()
-                    .child(div().flex_1().small(&t).font_weight(FontWeight::MEDIUM).text_color(t.colors.fg_muted).child(i.t(&format!("docStyle.group.{g}")).to_uppercase()))
-                    .child(button(SharedString::from(format!("ds-reset-{g}"))).size(ControlSize::Sm).variant(ButtonVariant::Ghost).disabled(!has).label(i.t("chatStyle.reset")).on_click(move |_, _, cx| store.update(cx, |s, cx| s.reset_docs(keys, cx)))),
-            );
-            let sliders = |sec: gpui::Div| {
-                let mut sec = sec;
+            // Judul grup (H3) + Kembalikan bawaan di LUAR kartu; isi baris di dalam satu kartu.
+            let head = div()
+                .flex()
+                .items_center()
+                .px(t.space(1))
+                .mb(t.space(2))
+                .child(div().flex_1().typo(&t, crate::theme::H3).child(i.t(&format!("docStyle.group.{g}"))))
+                .when(has, |d| d.child(button(SharedString::from(format!("ds-reset-{g}"))).variant(ButtonVariant::Ghost).leading_icon("undo").label(i.t("chatStyle.reset")).on_click(move |_, _, cx| store.update(cx, |s, cx| s.reset_docs(keys, cx)))));
+            let mut sec: Vec<AnyElement> = vec![];
+            let mut hint: Option<SharedString> = None;
+            let sliders = |sec: &mut Vec<AnyElement>| {
                 for (n, (grp, key, label, .., unit)) in NUMS.iter().enumerate() {
                     if *grp != g {
                         continue;
                     }
                     let v = round(self.sliders[n].read(cx).value);
                     let unit = if unit.is_empty() && *key == "codeSize" { "px" } else { unit };
-                    sec = sec.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(t.space(1))
-                            .child(div().flex().child(div().flex_1().font_weight(FontWeight::MEDIUM).child(i.t(label))).child(div().small(&t).code(&t).child(format!("{v}{unit}"))))
-                            .child(self.sliders[n].clone()),
-                    );
+                    let ctl = div()
+                        .flex()
+                        .items_center()
+                        .gap(t.space(2))
+                        .child(div().w(t.rem(12.)).child(self.sliders[n].clone()))
+                        .child(div().min_w(t.rem(3.5)).text_right().small(&t).text_color(t.colors.fg_muted).child(format!("{v}{unit}")))
+                        .into_any_element();
+                    sec.push(row(&t, i.t(label), ctl));
                 }
-                sec
             };
             match g {
                 "code" => {
@@ -189,31 +191,31 @@ impl Render for DocStyleControls {
                     items.extend(BUILTIN_EDITOR_THEMES.iter().map(|b| (SharedString::from(*b), SharedString::from(i.tp("ap.editor2.builtin", &[("name", b)])))));
                     items.extend(editor_themes.iter().map(|(id, name)| (SharedString::from(id.clone()), SharedString::from(name.clone()))));
                     let store = self.store.clone();
-                    sec = sec.child(row(&t, i.t("docStyle.editorTheme"), select("ds-etheme", items, editor_theme.clone()).on_change(move |v, _, cx| store.update(cx, |s, cx| s.set_editor_theme(&v, cx))).into_any_element()));
-                    sec = sec.child(self.font_select("ds-cfont", "codeFont", &CODE_FONTS, "docStyle.codeFont", &t, &i, cx));
-                    sec = sliders(sec);
-                    sec = sec.child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("docStyle.zoomHint")));
+                    sec.push(row(&t, i.t("docStyle.editorTheme"), select("ds-etheme", items, editor_theme.clone()).on_change(move |v, _, cx| store.update(cx, |s, cx| s.set_editor_theme(&v, cx))).into_any_element()));
+                    sec.push(self.font_select("ds-cfont", "codeFont", &CODE_FONTS, "docStyle.codeFont", &t, &i, cx));
+                    sliders(&mut sec);
+                    hint = Some(i.t("docStyle.zoomHint").into());
                     for (key, label, def) in BOOLS {
                         let on = d.get(key).and_then(Value::as_bool).unwrap_or(def);
                         let store = self.store.clone();
-                        sec = sec.child(row(&t, i.t(label), switch(SharedString::from(format!("ds-{key}")), "", on).on_change(move |c, _, cx| { store.update(cx, |s, cx| s.set_doc(key, (c != def).then(|| json!(c)), cx)); }).into_any_element()));
+                        sec.push(row(&t, i.t(label), switch(SharedString::from(format!("ds-{key}")), "", on).on_change(move |c, _, cx| { store.update(cx, |s, cx| s.set_doc(key, (c != def).then(|| json!(c)), cx)); }).into_any_element()));
                     }
                 }
                 "prose" => {
                     let store = self.store.clone();
                     let cur = d.get("theme").and_then(Value::as_str).unwrap_or("auto").to_string();
-                    sec = sec.child(row(&t, i.t("docStyle.theme"), select("ds-theme", DOC_THEMES.iter().map(|x| (SharedString::from(*x), SharedString::from(i.t(&format!("docStyle.theme.{x}"))))).collect(), cur).on_change(move |v, _, cx| { store.update(cx, |s, cx| s.set_doc("theme", (v.as_ref() != "auto").then(|| json!(v.to_string())), cx)); }).into_any_element()));
-                    sec = sec.child(self.font_select("ds-pfont", "proseFont", &PROSE_FONTS, "docStyle.proseFont", &t, &i, cx));
-                    sec = sliders(sec);
+                    sec.push(row(&t, i.t("docStyle.theme"), select("ds-theme", DOC_THEMES.iter().map(|x| (SharedString::from(*x), SharedString::from(i.t(&format!("docStyle.theme.{x}"))))).collect(), cur).on_change(move |v, _, cx| { store.update(cx, |s, cx| s.set_doc("theme", (v.as_ref() != "auto").then(|| json!(v.to_string())), cx)); }).into_any_element()));
+                    sec.push(self.font_select("ds-pfont", "proseFont", &PROSE_FONTS, "docStyle.proseFont", &t, &i, cx));
+                    sliders(&mut sec);
                 }
-                "table" => sec = sliders(sec),
+                "table" => sliders(&mut sec),
                 _ => {
                     let store = self.store.clone();
                     let cur = d.get("imageBg").and_then(Value::as_str).unwrap_or("auto").to_string();
-                    sec = sec.child(row(&t, i.t("docStyle.imageBg"), select("ds-imgbg", DOC_IMAGE_BGS.iter().map(|x| (SharedString::from(*x), SharedString::from(i.t(&format!("docStyle.imageBg.{x}"))))).collect(), cur).on_change(move |v, _, cx| { store.update(cx, |s, cx| s.set_doc("imageBg", (v.as_ref() != "auto").then(|| json!(v.to_string())), cx)); }).into_any_element()));
+                    sec.push(row(&t, i.t("docStyle.imageBg"), select("ds-imgbg", DOC_IMAGE_BGS.iter().map(|x| (SharedString::from(*x), SharedString::from(i.t(&format!("docStyle.imageBg.{x}"))))).collect(), cur).on_change(move |v, _, cx| { store.update(cx, |s, cx| s.set_doc("imageBg", (v.as_ref() != "auto").then(|| json!(v.to_string())), cx)); }).into_any_element()));
                 }
             }
-            col = col.child(sec);
+            col = col.child(div().child(head).child(crate::ui::settings_group(&t, "", hint, sec)));
         }
         col.into_any_element()
     }

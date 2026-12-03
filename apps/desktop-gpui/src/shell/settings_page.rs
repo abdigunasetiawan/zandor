@@ -21,13 +21,15 @@ const NAV_GROUPS: [(&str, &str); 4] = [
     ("settings.nav.automation", "automation"),
 ];
 
-const SECTIONS: [(&str, &str, &str); 14] = [
+const SECTIONS: [(&str, &str, &str); 15] = [
     ("profile", "settings.profile", "user"),
     ("general", "settings.general", "settings"),
     ("appearance", "settings.appearance", "eye"),
     ("layout", "settings.layout", "layout"),
     ("notifications", "settings.notifications", "bell"),
     ("documents", "docStyle.section", "file"),
+    // Pintasan: dulu tab di Tampilan, kini bagian sendiri agar mudah ditemukan.
+    ("keys", "ap.tab.keys", "settings"),
     ("chat", "settings.chat", "chat"),
     ("models", "settings.models", "brain"),
     ("tools", "settings.tools", "wrench"),
@@ -456,12 +458,11 @@ impl Render for SettingsPage {
                 );
             }
             if g == "appearance" {
-                let subs: [(&'static str, &str, &str, &str, &'static str); 5] = [
+                let subs: [(&'static str, &str, &str, &str, &'static str); 4] = [
                     ("themes", "ap.tab.themes", "ap.title", "eye", "themes"),
                     ("type", "ap.tab.type", "ap.type.fonts", "file", "type"),
                     ("chat", "ap.tab.chat", "chatStyle.title", "chat", "chat"),
                     ("editor", "ap.tab.editor", "ap.editor2.select", "wrench", "editor"),
-                    ("keys", "ap.tab.keys", "ap.keys.change", "settings", "keys"),
                 ];
                 let searching = !q.is_empty();
                 if !searching {
@@ -552,6 +553,9 @@ impl Render for SettingsPage {
                 (!q.is_empty()).then(|| i.t("docStyle.section")),
                 div().flex().flex_col().gap(t.space(3)).child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("docStyle.body"))).child(self.docs_style.clone()).into_any_element(),
             ));
+        }
+        if show("keys") && matches_q(&q, &[&i.t("ap.tab.keys"), &i.t("ap.keys.change")]) {
+            content = content.child(block(&t, (!q.is_empty()).then(|| i.t("ap.tab.keys")), self.keys.clone().into_any_element()));
         }
         if show("models") && matches_q(&q, &[&i.t("settings.models"), &i.t("ms.defaults"), &i.t("ms.providers"), &i.t("acp.title"), &i.t("acp.keywords")]) {
             // Tiga tab agar halaman tidak memanjang: langganan (paling mudah untuk pemula), kunci API, model bawaan.
