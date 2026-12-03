@@ -58,7 +58,9 @@ website. Referensi (baca saja, nilai ditulis sendiri, ADR-009): `reference/t3cod
   telanjang yang berperan sebagai tombol.
 - Popup/menu: satu komponen `Menu`/`Popover`; item = judul + **maksimal satu kalimat**; centang kanan; judul grup kecil.
 - Daftar: `ListRow` di dalam satu kartu bergaris pemisah; aksi muncul saat hover/terpilih; **klik kanan** = menu yang
-  sama; Delete/Enter/F2. Aksi destruktif tidak pernah satu ikon telanjang: menu ⋯ → "Hapus…" + konfirmasi/toast Urungkan.
+  sama; Delete/Enter/F2. **Hapus item = ikon × yang muncul hanya saat hover/terpilih** (bukan tong sampah, bukan
+  tampil permanen di setiap baris), dengan tooltip "Hapus …" dan pengaman: toast "… dihapus · Urungkan" atau konfirmasi
+  bila tidak bisa diurungkan. Aksi lain per baris lewat menu ⋯ / klik kanan.
 - Empty state: ikon tanpa bingkai + judul + satu kalimat + tombol utama (+ contoh siap pakai).
 - Callout (info/sukses/peringatan/bahaya, latar lembut) — bila menyuruh ke tempat lain wajib ada tombol aksi.
 - Editor teks pribadi: area tulis paling terang, tanpa bingkai ganda, simpan otomatis.
