@@ -1983,7 +1983,7 @@
  "sugg.explain-concept.prompt": "Explain the following concept in simple terms with an example:\\n\\n",
  "cmd.automation": "Scheduled automation",
  "auto.manage": "Automation",
- "auto.title": "Scheduled Automation",
+ "auto.title": "Automation",
  "auto.new": "New task",
  "auto.form": "Task form",
  "auto.openOnly": "Tasks run while Zandor is open. Missed runs execute once when reopened.",
@@ -1991,7 +1991,7 @@
  "auto.notifOff": "System notifications are not allowed yet.",
  "auto.notifAllow": "Allow notifications",
  "auto.notifUnavailable": "System notifications are unavailable here; messages appear inside the app only.",
- "auto.empty": "No scheduled tasks yet.",
+ "auto.empty": "No scheduled tasks yet",
  "auto.running": "Running",
  "auto.enabled": "Enabled",
  "auto.next": "Next",
@@ -2392,5 +2392,6 @@
  "skills.cat.scriptsWarn": "This skill ships scripts the agent can run. Install only if you trust its author.",
  "skills.cat.close": "Close",
  "skills.cat.ok": "Skill installed: {name}",
- "mem.settings.colProject": "Project"
+ "mem.settings.colProject": "Project",
+ "auto.emptyBody": "Run a prompt automatically on a schedule, e.g. summarize commits every morning or check dependencies weekly."
 }

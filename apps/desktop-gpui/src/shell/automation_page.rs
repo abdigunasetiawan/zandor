@@ -5,7 +5,7 @@ use crate::core::automation::{fmt_time, next_run, parse_local, run_task, Automat
 use crate::core::projects::{now_ms, ProjectStore};
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
-use crate::ui::{banner, button, card, empty_state, icon_button, page_title, select, switch, BannerTone, ButtonVariant, ControlSize, SurfaceKind, TextInput, TypeExt};
+use crate::ui::{badge, banner, button, BadgeTone, card, empty_state, icon_button, page_title, select, switch, BannerTone, ButtonVariant, ControlSize, SurfaceKind, TextInput, TypeExt};
 use gpui::{div, prelude::*, AnyElement, Context, Entity, FontWeight, IntoElement, SharedString, Window};
 
 const DAYS: [&str; 7] = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"];
@@ -125,11 +125,9 @@ impl Render for AutomationPage {
         let projects = ProjectStore::global(cx).read(cx).projects.clone();
         let now = now_ms();
 
-        let mut body = div().flex().flex_col().gap(t.space(3));
-        body = body.child(
-            banner(BannerTone::Neutral, i.t("auto.openOnly"))
-                .description(i.t("auto.noAutoApprove")),
-        );
+        let mut body = div().flex().flex_col().gap(t.space(4));
+        // v2: callout info (biru tipis) di atas, bukan kartu netral.
+        body = body.child(banner(BannerTone::Info, i.t("auto.openOnly")).description(i.t("auto.noAutoApprove")));
 
         if let Some(f) = &self.form {
             let field = |label: String, el: AnyElement| div().flex().flex_col().gap(t.space(1)).child(div().font_weight(FontWeight::MEDIUM).child(label)).child(el);
@@ -224,8 +222,14 @@ impl Render for AutomationPage {
         }
 
         if st.tasks.is_empty() && self.form.is_none() {
-            body = body.child(empty_state("clock", "", i.t("auto.empty")).compact(true));
+            body = body.child(
+                card(&t, SurfaceKind::Chrome).child(
+                    empty_state("clock", i.t("auto.empty"), i.t("auto.emptyBody"))
+                        .action(button("auto-new-empty").label(i.t("auto.new")).leading_icon("plus").variant(ButtonVariant::Solid).on_click(cx.listener(|s, _, _, cx| s.open_form(None, cx)))),
+                ),
+            );
         }
+        let mut rows: Vec<AnyElement> = vec![];
         for task in &st.tasks {
             let running = st.running.contains(&task.id);
             let proj = match &task.project_id {
@@ -238,43 +242,58 @@ impl Render for AutomationPage {
                 next_run(task, now).map(fmt_time).unwrap_or_else(|| i.t("auto.done"))
             };
             let (id1, id2, id3, id4) = (task.id.clone(), task.id.clone(), task.id.clone(), task.clone());
-            body = body.child(
-                card(&t, SurfaceKind::Chrome)
+            let gid = SharedString::from(format!("autorow-{}", task.id));
+            rows.push(
+                div()
+                    .group(gid.clone())
                     .flex()
-                    .flex_col()
-                    .gap(t.space(2))
-                    .p(t.space(3))
+                    .items_center()
+                    .gap(t.space(3))
+                    .px(t.space(4))
+                    .py(t.space(3))
+                    .hover(|d| d.bg(t.colors.hover))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(t.space(1))
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(t.space(2))
+                                    .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(task.name.clone()))
+                                    .when(running, |d| d.child(badge(i.t("auto.running")).tone(BadgeTone::Accent))),
+                            )
+                            .child(div().small(&t).text_color(t.colors.fg_muted).truncate().child(format!("{} · {}", describe(i, &task.schedule), proj)))
+                            .child(div().small(&t).text_color(t.colors.fg_muted).child(format!("{}: {} · {}: {}", i.t("auto.next"), next, i.t("auto.last"), task.last_run_at.map(fmt_time).unwrap_or_else(|| "—".into()))))
+                            .children(task.last_error.clone().map(|e| div().small(&t).text_color(t.colors.danger).child(i.tp("auto.lastError", &[("error", &e)])))),
+                    )
+                    // Aksi sekunder muncul saat hover; tombol utama baris = Jalankan (outline).
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(t.space(2))
-                            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(task.name.clone()))
-                            .when(running, |d| d.child(div().small(&t).text_color(t.colors.warning).child(i.t("auto.running"))))
-                            .child(switch(SharedString::from(format!("en-{}", task.id)), i.t("auto.enabled"), task.enabled).on_change({
-                                let me = cx.entity().downgrade();
-                                move |v, _, cx| {
-                                    me.update(cx, |s, cx| s.store.update(cx, |st, cx| st.set_enabled(&id1, v, cx))).ok();
-                                }
-                            })),
+                            .gap(t.space(1))
+                            .opacity(0.)
+                            .group_hover(gid, |s| s.opacity(1.))
+                            .child(icon_button(SharedString::from(format!("edit-{}", task.id)), "edit", i.t("auto.edit")).variant(ButtonVariant::Ghost).on_click(cx.listener(move |s, _, _, cx| s.open_form(Some(id4.clone()), cx))))
+                            .child(icon_button(SharedString::from(format!("del-{}", task.id)), "close", i.t("auto.delete")).variant(ButtonVariant::Ghost).on_click(cx.listener(move |s, _, _, cx| s.store.update(cx, |st, cx| st.remove(&id3, cx))))),
                     )
-                    .child(div().small(&t).text_color(t.colors.fg_muted).child(format!("{} · {}", describe(i, &task.schedule), proj)))
-                    .child(
-                        div()
-                            .small(&t)
-                            .text_color(t.colors.fg_subtle)
-                            .child(format!("{}: {} · {}: {}", i.t("auto.next"), next, i.t("auto.last"), task.last_run_at.map(fmt_time).unwrap_or_else(|| "—".into()))),
-                    )
-                    .children(task.last_error.clone().map(|e| div().small(&t).text_color(t.colors.danger).child(i.tp("auto.lastError", &[("error", &e)]))))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(t.space(2))
-                            .child(button(SharedString::from(format!("run-{}", task.id))).label(i.t("auto.runNow")).size(ControlSize::Sm).disabled(running).on_click(cx.listener(move |_, _, _, cx| run_task(id2.clone(), cx))))
-                            .child(button(SharedString::from(format!("edit-{}", task.id))).label(i.t("auto.edit")).size(ControlSize::Sm).variant(ButtonVariant::Ghost).on_click(cx.listener(move |s, _, _, cx| s.open_form(Some(id4.clone()), cx))))
-                            .child(button(SharedString::from(format!("del-{}", task.id))).label(i.t("auto.delete")).size(ControlSize::Sm).variant(ButtonVariant::Ghost).on_click(cx.listener(move |s, _, _, cx| s.store.update(cx, |st, cx| st.remove(&id3, cx))))),
-                    ),
+                    .child(button(SharedString::from(format!("run-{}", task.id))).label(i.t("auto.runNow")).leading_icon("play").disabled(running).on_click(cx.listener(move |_, _, _, cx| run_task(id2.clone(), cx))))
+                    .child(switch(SharedString::from(format!("en-{}", task.id)), "", task.enabled).on_change({
+                        let me = cx.entity().downgrade();
+                        move |v, _, cx| {
+                            me.update(cx, |s, cx| s.store.update(cx, |st, cx| st.set_enabled(&id1, v, cx))).ok();
+                        }
+                    }))
+                    .into_any_element(),
             );
+        }
+        if !rows.is_empty() {
+            body = body.child(crate::ui::settings_group(&t, "", None, rows));
         }
 
         let embedded = self.embedded;
@@ -285,7 +304,7 @@ impl Render for AutomationPage {
             .w_full()
             .when(!embedded, |d| d.max_w(t.rem(rem::SPACE[7] * 16.)).mx_auto().px(t.space(4)).py(t.space(5)))
             .child({
-                let new_btn = button("auto-new").label(i.t("auto.new")).variant(ButtonVariant::Solid).size(ControlSize::Sm).on_click(cx.listener(|s, _, _, cx| s.open_form(None, cx))).into_any_element();
+                let new_btn = button("auto-new").label(i.t("auto.new")).leading_icon("plus").variant(ButtonVariant::Solid).on_click(cx.listener(|s, _, _, cx| s.open_form(None, cx))).into_any_element();
                 if embedded {
                     div().flex().items_center().child(div().flex_1()).child(new_btn).into_any_element()
                 } else {
