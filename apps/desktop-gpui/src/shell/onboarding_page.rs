@@ -8,7 +8,7 @@ use crate::core::services::{app_data_dir, EngineStatus};
 use crate::core::settings::SettingsStore;
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme, H1, H2, H4};
-use crate::ui::{badge, button, card, icon, icon_button, kbd, select, BadgeTone, ButtonVariant, ControlSize, IconSize, InputChanged, SurfaceKind, TextInput, Toasts, ToastInput, ToastTone, TypeExt};
+use crate::ui::{badge, button, card, icon, icon_button, kbd, select, ButtonVariant, ControlSize, IconSize, InputChanged, SurfaceKind, TextInput, Toasts, ToastInput, ToastTone, TypeExt};
 use gpui::{div, prelude::*, AnyElement, App, ClipboardItem, Context, Entity, FontWeight, IntoElement, SharedString, Window};
 use std::collections::HashMap;
 
@@ -107,6 +107,8 @@ pub struct OnboardingPage {
     installing: HashMap<&'static str, crate::core::tool_install::Shared>,
     install_err: HashMap<&'static str, String>,
     merge_cache: Option<(u64, std::rc::Rc<crate::core::mem_import::MergedMemory>)>,
+    /// Baris alat yang dibuka (penjelasan + cara pasang manual).
+    sys_open: std::collections::HashSet<&'static str>,
 }
 
 impl OnboardingPage {
@@ -171,6 +173,7 @@ impl OnboardingPage {
             installing: Default::default(),
             install_err: HashMap::new(),
             merge_cache: None,
+            sys_open: Default::default(),
         };
         me.load_models(cx);
         me
@@ -463,33 +466,16 @@ fn muted(t: &Theme, s: String) -> gpui::Div {
     div().small(t).text_color(t.colors.fg_muted).child(s)
 }
 
-/// Pilihan bersegmen ringkas (Segmented di onboarding-steps.tsx).
+/// Pilihan bersegmen: memakai komponen `tabs` standar (sama dengan Pengaturan), dengan label di atasnya.
 fn segmented(t: &Theme, id: &str, legend: String, options: Vec<(String, String)>, value: &str, on: impl Fn(String, &mut Window, &mut App) + 'static) -> AnyElement {
-    let on = std::rc::Rc::new(on);
-    let item_r = t.inner_radius(rem::RADIUS_LG, rem::SPACE[1]);
-    let mut row = div().flex().self_start().flex_wrap().gap(t.space(1)).p(t.space(1)).rounded(t.rem(rem::RADIUS_LG)).bg(t.colors.segment);
-    for (v, label) in options {
-        let cur = v == value;
-        let on = on.clone();
-        row = row.child(
-            div()
-                .id(SharedString::from(format!("{id}-{v}")))
-                .px(t.space(3))
-                .h(t.rem(rem::CONTROL_MD))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(item_r)
-                .cursor_pointer()
-                .small(t)
-                .when(cur, |d| d.bg(t.colors.segment_active).shadow(t.shadow_1()).font_weight(FontWeight::MEDIUM))
-                .text_color(if cur { t.colors.fg } else { t.colors.fg_muted })
-                .hover(|d| d.text_color(t.colors.fg))
-                .on_click(move |_, w, cx| on(v.clone(), w, cx))
-                .child(label),
-        );
-    }
-    div().flex().flex_col().gap(t.space(1)).child(div().small(t).font_weight(FontWeight::MEDIUM).child(legend)).child(row).into_any_element()
+    let items = options.into_iter().map(|(v, l)| crate::ui::TabItem { value: v.into(), label: l.into(), icon: None, disabled: false }).collect();
+    div()
+        .flex()
+        .flex_col()
+        .gap(t.space(2))
+        .child(div().font_weight(FontWeight::MEDIUM).child(legend))
+        .child(div().flex().child(crate::ui::tabs(SharedString::from(id.to_string()), items, value.to_string()).on_change(move |v, w, cx| on(v.to_string(), w, cx))))
+        .into_any_element()
 }
 
 /// Opsi radio/centang berlabel (onb__option).
@@ -502,7 +488,7 @@ fn option_row(t: &Theme, id: SharedString, checked: bool, radio: bool, title: St
         .p(t.space(2))
         .rounded(t.rem(rem::RADIUS_MD))
         .border_1()
-        .border_color(t.colors.border_soft)
+        .border_color(t.colors.border)
         .when(checked, |d| d.bg(t.colors.active))
         .cursor_pointer()
         .hover(|d| d.bg(t.colors.hover))
@@ -515,12 +501,13 @@ fn option_row(t: &Theme, id: SharedString, checked: bool, radio: bool, title: St
                 .when(radio, |d| d.rounded_full())
                 .when(!radio, |d| d.rounded(t.rem(rem::RADIUS_SM)))
                 .border_1()
-                .border_color(if checked { t.colors.accent } else { t.colors.border })
-                .when(checked, |d| d.bg(t.colors.accent))
+                .border_color(if checked { t.colors.focus } else { t.control_border() })
+                .when(checked, |d| d.bg(t.colors.focus))
                 .flex()
                 .items_center()
                 .justify_center()
-                .when(checked && !radio, |d| d.child(icon("check").size(IconSize::Sm).color(t.colors.on_accent))),
+                .when(checked && !radio, |d| d.child(icon("check").size(IconSize::Sm).color(gpui::white())))
+                .when(checked && radio, |d| d.child(div().size(t.rem(0.375)).rounded_full().bg(gpui::white()))),
         )
         .child(div().flex().flex_col().min_w_0().child(div().font_weight(FontWeight::MEDIUM).child(title)).child(muted(t, hint)))
         .into_any_element()
@@ -536,7 +523,6 @@ impl OnboardingPage {
     fn welcome(&mut self, t: &Theme, i: &I18n, cx: &mut Context<Self>) -> AnyElement {
         let st = SettingsStore::global(cx).read(cx);
         let (lang, theme) = (st.str("language"), st.str("theme"));
-        let list = STEPS[1..6].iter().map(|s| i.t(&format!("onb.{s}.title")).to_lowercase()).collect::<Vec<_>>().join(", ");
         let set = |key: &'static str| {
             move |v: String, _: &mut Window, cx: &mut App| {
                 let st = SettingsStore::global(cx);
@@ -551,16 +537,24 @@ impl OnboardingPage {
             .child(div().size(t.rem(3.5)).rounded(t.rem(rem::RADIUS_XL)).bg(t.colors.accent).flex().items_center().justify_center().child(icon("app_logo").size(IconSize::Lg).color(t.colors.on_accent)))
             .child(div().typo(t, H1).child(i.t("onb.title")))
             .child(div().text_color(t.colors.fg_muted).child(i.t("onb.welcome.body")))
-            .child(div().text_color(t.colors.fg_muted).child(i.tp("onb.welcome.setup", &[("list", &list)])))
+            // Bahasa & tema DULU (orang mengatur bahasa sebelum mulai), baru tombol.
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(t.space(6))
+                    .pt(t.space(2))
+                    .child(segmented(t, "onb-lang", i.t("settings.language"), vec![("id".into(), i.t("language.id")), ("en".into(), i.t("language.en"))], &lang, set("language")))
+                    .child(segmented(t, "onb-theme", i.t("theme.label"), ["system", "light", "dark"].iter().map(|v| (v.to_string(), i.t(&format!("theme.{v}")))).collect(), &theme, set("theme"))),
+            )
+            .child(muted(t, i.t("onb.welcome.setup")))
             .child(
                 div()
                     .flex()
                     .gap(t.space(2))
                     .child(button("onb-start").variant(ButtonVariant::Solid).label(i.t("onb.welcome.start")).trailing_icon("arrow_right").on_click(cx.listener(|s, _, _, cx| s.go(1, cx))))
-                    .child(button("onb-skip").variant(ButtonVariant::Outline).label(i.t("onb.skip")).on_click(cx.listener(|s, _, _, cx| s.finish(cx)))),
+                    .child(button("onb-skip").variant(ButtonVariant::Ghost).label(i.t("onb.skip")).on_click(cx.listener(|s, _, _, cx| s.finish(cx)))),
             )
-            .child(segmented(t, "onb-lang", i.t("settings.language"), vec![("id".into(), i.t("language.id")), ("en".into(), i.t("language.en"))], &lang, set("language")))
-            .child(segmented(t, "onb-theme", i.t("theme.label"), ["system", "light", "dark"].iter().map(|v| (v.to_string(), i.t(&format!("theme.{v}")))).collect(), &theme, set("theme")))
             .into_any_element()
     }
 
@@ -568,12 +562,12 @@ impl OnboardingPage {
         if self.adding {
             return self.providers.clone().into_any_element();
         }
-        let mut col = div().flex().flex_col().gap(t.space(3));
-        col = col.child(match &self.models {
-            None => div().flex().items_center().gap(t.space(2)).child(crate::ui::spinner(IconSize::Sm)).child(i.t("tour.model.loading")),
-            Some(m) if !m.is_empty() => div().flex().items_center().gap(t.space(2)).text_color(t.colors.success).child(icon("check").size(IconSize::Sm)).child(i.tp("tour.model.ready", &[("n", &m.len().to_string())])),
-            Some(_) => div().child(i.t("tour.model.none")),
-        });
+        // v2: tiga grup kartu berjudul (status · langganan · kunci API), status ditulis netral.
+        let status: AnyElement = match &self.models {
+            None => div().flex().items_center().gap(t.space(2)).px(t.space(4)).py(t.space(3)).text_color(t.colors.fg_muted).child(crate::ui::spinner(IconSize::Sm)).child(i.t("tour.model.loading")).into_any_element(),
+            Some(m) if !m.is_empty() => div().flex().items_center().gap(t.space(2)).px(t.space(4)).py(t.space(3)).child(icon("check").size(IconSize::Sm).color(t.colors.fg_muted)).child(i.tp("tour.model.ready", &[("n", &m.len().to_string())])).into_any_element(),
+            Some(_) => div().px(t.space(4)).py(t.space(3)).text_color(t.colors.fg_muted).child(i.t("tour.model.none")).into_any_element(),
+        };
         let mut by: Vec<(String, usize)> = vec![];
         for m in self.models.iter().flatten() {
             match by.iter_mut().find(|(n, _)| *n == m.provider_name) {
@@ -581,108 +575,141 @@ impl OnboardingPage {
                 None => by.push((m.provider_name.clone(), 1)),
             }
         }
-        if !by.is_empty() {
-            let mut list = div().flex().flex_col();
-            for (name, n) in by {
-                list = list.child(div().flex().items_center().gap(t.space(2)).py(t.space(2)).border_b_1().border_color(t.colors.border_soft).child(div().flex_1().font_weight(FontWeight::MEDIUM).child(name)).child(badge(i.tp("onb.provider.models", &[("n", &n.to_string())]))));
-            }
-            col = col.child(list);
+        let mut now_rows = vec![status];
+        for (name, n) in by {
+            now_rows.push(div().flex().items_center().gap(t.space(2)).px(t.space(4)).py(t.space(2)).child(div().flex_1().child(name)).child(muted(t, i.tp("onb.provider.models", &[("n", &n.to_string())]))).into_any_element());
         }
-        // Langganan lewat CLI agent resmi (Claude Code, Codex, Antigravity) — tanpa kunci API.
-        col = col.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(t.space(2))
-                .pt(t.space(2))
-                .child(div().typo(t, H4).child(i.t("onb.provider.agents")))
-                .child(muted(t, i.t("onb.provider.agentsBody")))
-                .child(self.agents.clone()),
+        let add_row = crate::ui::settings_row(
+            t,
+            i.t("onb.provider.add"),
+            Some(i.t("onb.provider.hint").into()),
+            button("onb-prov-add").variant(ButtonVariant::Outline).leading_icon("plus").label(i.t("onb.provider.addBtn")).on_click(cx.listener(|s, _, _, cx| {
+                s.adding = true;
+                s.providers.update(cx, |p, cx| p.open_form(None, cx));
+                cx.notify();
+            })),
+            None,
         );
-        col.child(div().typo(t, H4).pt(t.space(2)).child(i.t("onb.provider.connections")))
-        .child(div().child(button("onb-prov-add").variant(ButtonVariant::Solid).label(i.t("onb.provider.add")).on_click(cx.listener(|s, _, _, cx| {
-            s.adding = true;
-            s.providers.update(cx, |p, cx| p.open_form(None, cx));
-            cx.notify();
-        }))))
-        .child(muted(t, i.t("onb.provider.hint")))
-        .into_any_element()
+        div()
+            .flex()
+            .flex_col()
+            .child(crate::ui::settings_group(t, i.t("onb.provider.list"), None, now_rows))
+            .child(div().flex().flex_col().gap(t.rem(0.125)).px(t.space(1)).mb(t.space(2)).child(div().typo(t, crate::theme::H3).child(i.t("onb.provider.agents"))).child(muted(t, i.t("onb.provider.agentsBody"))))
+            .child(div().mb(t.space(6)).child(self.agents.clone()))
+            .child(crate::ui::settings_group(t, i.t("onb.provider.connections"), None, vec![add_row]))
+            .into_any_element()
     }
 
     fn system_step(&mut self, t: &Theme, i: &I18n, cx: &mut Context<Self>) -> AnyElement {
         let rows = self.rows(cx);
-        let mut col = div().flex().flex_col().gap(t.space(4));
+        // Ringkasan di atas: wajib siap? berapa opsional belum ada? + Periksa ulang.
+        let checking = rows.iter().any(|r| r.status == Status::Checking);
+        let missing = rows.iter().filter(|r| r.status == Status::Missing).count();
+        let optional = rows.iter().filter(|r| r.status == Status::Optional).count();
+        let (tone, title) = if checking {
+            (crate::ui::BannerTone::Neutral, i.t("onb.sys.sumChecking"))
+        } else if missing > 0 {
+            (crate::ui::BannerTone::Warning, i.tp("onb.sys.sumMissing", &[("n", &missing.to_string())]))
+        } else {
+            (crate::ui::BannerTone::Success, i.t("onb.sys.sumOk"))
+        };
+        let mut summary = crate::ui::banner(tone, title).action(button("onb-recheck").variant(ButtonVariant::Outline).leading_icon("refresh").label(i.t("onb.sys.recheck")).on_click(cx.listener(|s, _, _, cx| s.run_checks(cx))));
+        if !checking && optional > 0 {
+            summary = summary.description(i.tp("onb.sys.sumOptional", &[("n", &optional.to_string())]));
+        }
+        let mut col = div().flex().flex_col().child(div().mb(t.space(6)).child(summary));
         for g in ["core", "python", "dev", "docs", "install"] {
-            let mut sec = div().flex().flex_col().gap(t.space(2)).child(div().typo(t, H4).child(i.t(&format!("onb.sys.group.{g}"))));
+            let mut list: Vec<AnyElement> = vec![];
             for r in rows.iter().filter(|r| r.group == g) {
-                let status: AnyElement = match r.status {
-                    Status::Checking => div().flex().items_center().gap(t.space(1)).small(t).text_color(t.colors.fg_muted).child(crate::ui::spinner(IconSize::Sm)).child(i.t("onb.sys.checking")).into_any_element(),
-                    Status::Ok => badge(r.version.as_ref().map(|v| i.tp("onb.sys.okVersion", &[("v", v)])).unwrap_or_else(|| i.t("onb.sys.ok"))).into_any_element(),
-                    s => badge(i.t(match s {
-                        Status::Missing => "onb.sys.missing",
-                        Status::Optional => "onb.sys.optional",
-                        _ => "onb.sys.unavailable",
-                    }))
-                    .tone(BadgeTone::Outline)
-                    .into_any_element(),
+                // Status ringkas: ikon kecil + teks abu (bukan badge/border berwarna).
+                let (st_icon, st_color, st_text): (Option<&'static str>, gpui::Hsla, String) = match r.status {
+                    Status::Checking => (None, t.colors.fg_muted, i.t("onb.sys.checking")),
+                    Status::Ok => (Some("check"), t.colors.fg_muted, r.version.as_ref().map(|v| i.tp("onb.sys.okVersion", &[("v", v)])).unwrap_or_else(|| i.t("onb.sys.ok"))),
+                    Status::Missing => (Some("triangle_alert"), t.colors.warning, i.t("onb.sys.missing")),
+                    Status::Optional => (None, t.colors.fg_muted, i.t("onb.sys.optional")),
+                    Status::Unavailable => (None, t.colors.fg_muted, i.t("onb.sys.unavailable")),
                 };
-                let mut item = card(t, SurfaceKind::Chrome)
+                let status = div()
                     .flex()
-                    .flex_col()
+                    .items_center()
                     .gap(t.space(1))
-                    .p(t.space(3))
-                    .when(r.status == Status::Missing, |d| d.border_color(t.colors.danger))
-                    .child(div().flex().items_center().gap(t.space(2)).child(div().flex_1().font_weight(FontWeight::MEDIUM).child(i.t(&format!("onb.sys.{}", r.id)))).child(status))
-                    .child(muted(t, i.t(&format!("onb.sys.{}.why", r.id))))
-                    .children(r.note.clone().map(|n| div().small(t).text_color(t.colors.fg_subtle).child(n)));
-                if let Some((cmd, url)) = r.install.clone().filter(|_| matches!(r.status, Status::Missing | Status::Optional)) {
-                    let mut btns = div().flex().flex_wrap().items_center().gap(t.space(2));
-                    let id = r.id;
-                    if crate::core::tool_install::supported(id) {
-                        let busy = self.installing.contains_key(id);
-                        btns = btns.child(
-                            button(SharedString::from(format!("onb-inst-{id}")))
-                                .size(ControlSize::Sm)
-                                .variant(ButtonVariant::Outline)
-                                .disabled(busy)
-                                .loading(busy)
-                                .leading_icon("download")
-                                .label(i.t(if busy { "onb.sys.installing" } else { "onb.sys.install" }))
-                                .on_click(cx.listener(move |s, _, _, cx| s.install_tool(id, cx))),
-                        );
-                    }
-                    if let Some(c) = cmd.clone() {
-                        btns = btns.child(button(SharedString::from(format!("onb-cp-{}", r.id))).size(ControlSize::Sm).child(icon("copy").size(IconSize::Sm)).label(i.t("onb.sys.copy")).on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(c.clone()));
-                            let title = cx.global::<I18n>().t("onb.sys.copied");
-                            Toasts::show(ToastInput { timeout_ms: Some(2500), ..ToastInput::new(title) }, cx);
-                        }));
-                    }
-                    btns = btns.child(button(SharedString::from(format!("onb-site-{}", r.id))).size(ControlSize::Sm).variant(ButtonVariant::Ghost).child(icon("external_link").size(IconSize::Sm)).label(i.t("onb.sys.site")).on_click(move |_, _, cx| cx.open_url(url)));
-                    let err = self.install_err.get(id).cloned();
-                    let prog = self.installing.get(id).and_then(|p| p.lock().ok().map(|p| p.clone()));
-                    item = item.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(t.space(1))
-                            .child(btns)
-                            .children(prog.map(|p| install_progress(t, i, &p)))
-                            .children(err.map(|e| div().small(t).text_color(t.colors.danger).child(i.tp("onb.sys.installFailed", &[("error", &e)]))))
-                            .child(muted(t, i.t("onb.sys.manual")))
-                            .children(cmd.map(|c| card(t, SurfaceKind::Inset).code(t).px(t.space(2)).py(t.space(1)).child(c))),
+                    .small(t)
+                    .text_color(t.colors.fg_muted)
+                    .when(r.status == Status::Checking, |d| d.child(crate::ui::spinner(IconSize::Sm)))
+                    .children(st_icon.map(|n| icon(n).size(IconSize::Sm).color(st_color)))
+                    .child(st_text);
+                let id = r.id;
+                let open = self.sys_open.contains(id);
+                let can_install = r.install.is_some() && matches!(r.status, Status::Missing | Status::Optional);
+                let busy = self.installing.contains_key(id);
+                let mut head = div()
+                    .id(SharedString::from(format!("onb-row-{id}")))
+                    .flex()
+                    .items_center()
+                    .gap(t.space(3))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if !s.sys_open.remove(id) {
+                            s.sys_open.insert(id);
+                        }
+                        cx.notify();
+                    }))
+                    .child(icon(if open { "chevron_down" } else { "chevron_right" }).size(IconSize::Sm).color(t.colors.fg_muted))
+                    .child(div().flex_1().min_w_0().truncate().child(i.t(&format!("onb.sys.{id}"))))
+                    .child(status);
+                if can_install && crate::core::tool_install::supported(id) {
+                    head = head.child(
+                        button(SharedString::from(format!("onb-inst-{id}")))
+                            .variant(ButtonVariant::Outline)
+                            .disabled(busy)
+                            .loading(busy)
+                            .label(i.t(if busy { "onb.sys.installing" } else { "onb.sys.install" }))
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                cx.stop_propagation();
+                                s.install_tool(id, cx)
+                            })),
                     );
                 }
                 if r.id == "engine" && r.status == Status::Missing {
-                    item = item.child(div().child(button("onb-engine-retry").size(ControlSize::Sm).child(icon("refresh").size(IconSize::Sm)).label(i.t("engine.retry")).on_click(|_, _, cx| {
+                    head = head.child(button("onb-engine-retry").variant(ButtonVariant::Outline).leading_icon("refresh").label(i.t("engine.retry")).on_click(|_, _, cx| {
+                        cx.stop_propagation();
                         crate::core::services::EngineStatus::global(cx).read(cx).restart();
-                    })));
+                    }));
                 }
-                sec = sec.child(item);
+                let prog = self.installing.get(id).and_then(|p| p.lock().ok().map(|p| p.clone()));
+                let err = self.install_err.get(id).cloned();
+                let mut item = div().flex().flex_col().gap(t.space(2)).px(t.space(4)).py(t.space(3)).child(head).children(prog.map(|p| install_progress(t, i, &p))).children(err.map(|e| div().small(t).text_color(t.colors.danger).child(i.tp("onb.sys.installFailed", &[("error", &e)]))));
+                if open {
+                    let mut det = div().flex().flex_col().gap(t.space(2)).pl(t.space(7)).child(muted(t, i.t(&format!("onb.sys.{id}.why")))).children(r.note.clone().map(|n| muted(t, n)));
+                    if let Some((cmd, url)) = r.install.clone().filter(|_| can_install) {
+                        if let Some(c) = cmd {
+                            let c2 = c.clone();
+                            det = det
+                                .child(muted(t, i.t("onb.sys.manual")))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(t.space(2))
+                                        .child(card(t, SurfaceKind::Inset).flex_1().min_w_0().code(t).px(t.space(2)).py(t.space(1)).child(c))
+                                        .child(icon_button(SharedString::from(format!("onb-cp-{id}")), "copy", i.t("onb.sys.copy")).variant(ButtonVariant::Ghost).on_click(move |_, _, cx| {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(c2.clone()));
+                                            let title = cx.global::<I18n>().t("onb.sys.copied");
+                                            Toasts::show(ToastInput { timeout_ms: Some(2500), ..ToastInput::new(title) }, cx);
+                                        })),
+                                );
+                        }
+                        det = det.child(div().child(button(SharedString::from(format!("onb-site-{id}"))).variant(ButtonVariant::Ghost).leading_icon("external_link").label(i.t("onb.sys.site")).on_click(move |_, _, cx| cx.open_url(url))));
+                    }
+                    item = item.child(det);
+                }
+                list.push(item.into_any_element());
             }
-            col = col.child(sec);
+            if !list.is_empty() {
+                col = col.child(crate::ui::settings_group(t, i.t(&format!("onb.sys.group.{g}")), None, list));
+            }
         }
-        col.child(div().child(button("onb-recheck").child(icon("refresh").size(IconSize::Sm)).label(i.t("onb.sys.recheck")).on_click(cx.listener(|s, _, _, cx| s.run_checks(cx))))).into_any_element()
+        col.into_any_element()
     }
 
     fn memory_step(&mut self, t: &Theme, i: &I18n, cx: &mut Context<Self>) -> AnyElement {
@@ -690,26 +717,31 @@ impl OnboardingPage {
         let mem_v = self.mem_mode.unwrap_or(if s.default_enabled { "auto" } else { "manual" });
         let skill_v = self.skill_mode.unwrap_or(if s.skill_creator { "auto" } else { "manual" });
         let me = cx.entity().downgrade();
+        // v2: satu grup kartu per pilihan; kelebihan & catatan ditulis netral (tanpa hijau/merah, tanpa +/−).
         let choice = |kind: &'static str, value: &'static str| {
             let me = me.clone();
-            card(t, SurfaceKind::Chrome)
+            let ctl = segmented(t, &format!("onb-{kind}"), i.t("onb.mode.legend"), ["auto", "manual", "off"].iter().map(|m| (m.to_string(), i.t(&format!("onb.mode.{m}")))).collect(), value, move |v, _, cx| {
+                let m: &'static str = match v.as_str() {
+                    "auto" => "auto",
+                    "off" => "off",
+                    _ => "manual",
+                };
+                me.update(cx, |s, cx| s.set_mode(kind, m, cx)).ok();
+            });
+            let pros = div()
                 .flex()
                 .flex_col()
-                .gap(t.space(2))
-                .p(t.space(3))
-                .child(segmented(t, &format!("onb-{kind}"), i.t(&format!("onb.{kind}.legend")), ["auto", "manual", "off"].iter().map(|m| (m.to_string(), i.t(&format!("onb.mode.{m}")))).collect(), value, move |v, _, cx| {
-                    let m: &'static str = match v.as_str() {
-                        "auto" => "auto",
-                        "off" => "off",
-                        _ => "manual",
-                    };
-                    me.update(cx, |s, cx| s.set_mode(kind, m, cx)).ok();
-                }))
-                .child(muted(t, i.t(&format!("onb.{kind}.what"))))
-                .child(div().small(t).text_color(t.colors.success).child(format!("+ {}", i.t(&format!("onb.{kind}.{value}.pro")))))
-                .child(div().small(t).text_color(t.colors.danger).child(format!("− {}", i.t(&format!("onb.{kind}.{value}.con")))))
+                .gap(t.space(1))
+                .child(div().small(t).child(format!("{} {}", i.t("onb.mode.pro"), i.t(&format!("onb.{kind}.{value}.pro")))))
+                .child(muted(t, format!("{} {}", i.t("onb.mode.con"), i.t(&format!("onb.{kind}.{value}.con")))));
+            crate::ui::settings_group(
+                t,
+                i.t(&format!("onb.{kind}.legend")),
+                Some(i.t(&format!("onb.{kind}.what")).into()),
+                vec![div().flex().flex_col().gap(t.space(3)).px(t.space(4)).py(t.space(3)).child(ctl).child(pros).into_any_element()],
+            )
         };
-        div().flex().flex_col().gap(t.space(3)).child(choice("mem", mem_v)).child(choice("skill", skill_v)).child(muted(t, i.t("onb.memory.later"))).into_any_element()
+        div().flex().flex_col().child(choice("mem", mem_v)).child(choice("skill", skill_v)).child(muted(t, i.t("onb.memory.later"))).into_any_element()
     }
 
     fn import_step(&mut self, t: &Theme, i: &I18n, cx: &mut Context<Self>) -> AnyElement {
@@ -971,8 +1003,9 @@ impl Render for OnboardingPage {
                     .h(t.rem(0.375))
                     .rounded_full()
                     .cursor_pointer()
-                    .bg(if cur || done { t.colors.accent } else { t.colors.active })
-                    .when(done, |d| d.opacity(0.6))
+                    // selesai = abu tua, aktif = warna teks penuh, belum = abu muda.
+                    .bg(if cur { t.colors.fg } else if done { t.colors.fg_muted } else { t.colors.active })
+                    .hover(|d| d.opacity(0.8))
                     .tooltip(crate::ui::tooltip::text_tooltip(i.t(&format!("onb.{s}.title")).into()))
                     .on_click(cx.listener(move |me, _, _, cx| me.go(n + 1, cx))),
             );
