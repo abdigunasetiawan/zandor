@@ -1258,12 +1258,15 @@ impl Render for Sidebar {
             }
         };
         let user_entries = vec![
+            // v2: dikelompokkan — akun · pengaturan · data/pemakaian.
             entry(i.t("profile.manage"), nav("/settings/profile")).icon("user"),
+            MenuEntry::Separator,
             entry(i.t("settings.title"), nav("/settings")).icon("settings"),
+            entry(i.t("cmd.appearance"), nav("/appearance")).icon("eye"),
             entry(i.t("pv.manage"), nav("/settings/models")).icon("globe"),
+            MenuEntry::Separator,
             entry(i.t("mem.manage"), nav("/memory")).icon("brain"),
             entry(i.t("usage.page.menu"), nav("/usage")).icon("activity"),
-            entry(i.t("cmd.appearance"), nav("/appearance")).icon("eye"),
         ];
         let foot = div()
             .flex()
