@@ -17,7 +17,15 @@ pub struct EditorSection {
     results: Option<Result<Vec<OvsxItem>, String>>,
     searching: bool,
     busy: Option<String>,
+    res_scroll: gpui::UniformListScrollHandle,
+    res_drag: crate::ui::ScrollDrag,
+    inst_scroll: gpui::UniformListScrollHandle,
+    inst_drag: crate::ui::ScrollDrag,
 }
+
+/// Tinggi baris daftar (rem), jarak antarbaris, dan jumlah baris terlihat sebelum menggulir.
+const ROW: f32 = 3.5;
+const VISIBLE: usize = 5;
 
 impl EditorSection {
     pub fn new(cx: &mut Context<Self>) -> Self {
@@ -30,7 +38,7 @@ impl EditorSection {
             ti
         });
         cx.subscribe(&query, |s, _, _: &InputSubmit, cx| s.search(cx)).detach();
-        Self { store, errors: vec![], query, results: None, searching: false, busy: None }
+        Self { store, errors: vec![], query, results: None, searching: false, busy: None, res_scroll: Default::default(), res_drag: Default::default(), inst_scroll: Default::default(), inst_drag: Default::default() }
     }
 
     fn search(&mut self, cx: &mut Context<Self>) {
@@ -140,32 +148,42 @@ impl Render for EditorSection {
         items.extend(BUILTIN_EDITOR_THEMES.iter().map(|b| (SharedString::from(*b), SharedString::from(i.tp("ap.editor2.builtin", &[("name", b)])))));
         items.extend(installed.iter().map(|(id, n, _)| (SharedString::from(id.clone()), SharedString::from(n.clone()))));
         let store = self.store.clone();
-        let mut list = div().flex().flex_col().gap(t.space(2));
-        if installed.is_empty() {
-            list = list.child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("ap.editor2.none")));
-        }
-        for (id, name, src) in installed {
-            let st = self.store.clone();
-            list = list.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(t.space(2))
-                    .p(t.space(3))
-                    .rounded(t.rem(rem::RADIUS_LG))
-                    .border_1()
-                    .border_color(t.colors.border_soft)
-                    .bg(if id == cur { t.colors.active } else { t.colors.raised })
-                    .child(div().flex_1().min_w_0().child(div().truncate().child(name)).child(div().small(&t).text_color(t.colors.fg_subtle).child(src)))
-                    .child(
-                        button(SharedString::from(format!("ed-rm-{id}")))
-                            .label(i.t("ap.editor2.remove"))
-                            .size(ControlSize::Sm)
-                            .variant(ButtonVariant::Ghost)
-                            .on_click(move |_, _, cx| st.update(cx, |s, cx| s.remove_editor_theme(&id, cx))),
-                    ),
-            );
-        }
+        let list = if installed.is_empty() {
+            div().small(&t).text_color(t.colors.fg_muted).child(i.t("ap.editor2.none")).into_any_element()
+        } else {
+            let rows = std::rc::Rc::new(installed);
+            crate::ui::capped_list(
+                "ed-installed",
+                rows.len(),
+                t.rem(ROW + rem::SPACE[1]),
+                VISIBLE,
+                &self.inst_scroll,
+                &self.inst_drag,
+                cx.processor(move |this: &mut Self, range: std::ops::Range<usize>, _w, cx| {
+                    let t = cx.global::<Theme>().clone();
+                    let i = cx.global::<I18n>().clone();
+                    let cur = this.store.read(cx).editor_theme.clone();
+                    range
+                        .map(|ix| {
+                            let (id, name, src) = rows[ix].clone();
+                            let st = this.store.clone();
+                            div().pb(t.space(1)).child(
+                                row(&t, id == cur)
+                                    .child(div().flex_1().min_w_0().child(div().truncate().child(name)).child(div().truncate().small(&t).text_color(t.colors.fg_subtle).child(src)))
+                                    .child(
+                                        button(SharedString::from(format!("ed-rm-{id}")))
+                                            .label(i.t("ap.editor2.remove"))
+                                            .size(ControlSize::Sm)
+                                            .variant(ButtonVariant::Ghost)
+                                            .on_click(move |_, _, cx| st.update(cx, |s, cx| s.remove_editor_theme(&id, cx))),
+                                    ),
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                }),
+            )
+            .into_any_element()
+        };
         div()
             .flex()
             .flex_col()
@@ -203,41 +221,58 @@ impl EditorSection {
             Err(e) => return Some(div().small(t).text_color(t.colors.danger).child(e.clone()).into_any_element()),
             Ok(v) => v.clone(),
         };
-        let mut col = div().flex().flex_col().gap(t.space(2));
         if items.is_empty() {
-            col = col.child(div().small(t).text_color(t.colors.fg_muted).child(i.t("ap.editor2.noResults")));
+            return Some(div().small(t).text_color(t.colors.fg_muted).child(i.t("ap.editor2.noResults")).into_any_element());
         }
-        for it in items {
-            let busy = self.busy.as_deref() == Some(it.download.as_str());
-            let it2 = it.clone();
-            col = col.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(t.space(2))
-                    .p(t.space(3))
-                    .rounded(t.rem(rem::RADIUS_LG))
-                    .border_1()
-                    .border_color(t.colors.border_soft)
-                    .bg(t.colors.raised)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().truncate().child(it.display_name.clone()))
-                            .child(div().small(t).text_color(t.colors.fg_muted).child(format!("{}.{}@{}", it.namespace, it.name, it.version))),
-                    )
-                    .child(div().small(t).text_color(t.colors.fg_muted).child(i.tp("ap.editor2.downloads", &[("n", &it.downloads.to_string())])))
-                    .child(
-                        button(SharedString::from(format!("ovsx-{}", it.download)))
-                            .label(i.t("ap.editor2.install"))
-                            .size(ControlSize::Sm)
-                            .variant(ButtonVariant::Solid)
-                            .disabled(busy || self.busy.is_some())
-                            .on_click(cx.listener(move |s, _, _, cx| s.install(it2.clone(), cx))),
-                    ),
-            );
-        }
-        Some(col.into_any_element())
+        // tervirtualisasi: hanya baris terlihat yang dirender; maks 5 terlihat, sisanya digulir
+        let items = std::rc::Rc::new(items);
+        let list = crate::ui::capped_list(
+            "ovsx-results",
+            items.len(),
+            t.rem(ROW + rem::SPACE[1]),
+            VISIBLE,
+            &self.res_scroll,
+            &self.res_drag,
+            cx.processor(move |this: &mut Self, range: std::ops::Range<usize>, _w, cx| {
+                let t = cx.global::<Theme>().clone();
+                let i = cx.global::<I18n>().clone();
+                range.map(|ix| div().pb(t.space(1)).child(this.result_row(&t, &i, &items[ix], cx))).collect::<Vec<_>>()
+            }),
+        );
+        Some(list.into_any_element())
     }
+
+    fn result_row(&self, t: &Theme, i: &I18n, it: &OvsxItem, cx: &mut Context<Self>) -> impl IntoElement {
+        let busy = self.busy.as_deref() == Some(it.download.as_str());
+        let it2 = it.clone();
+        row(t, false)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().truncate().child(it.display_name.clone()))
+                    .child(div().truncate().small(t).text_color(t.colors.fg_subtle).child(format!("{}.{}@{} · {}", it.namespace, it.name, it.version, i.tp("ap.editor2.downloads", &[("n", &it.downloads.to_string())])))),
+            )
+            .child(
+                button(SharedString::from(format!("ovsx-{}", it.download)))
+                    .label(i.t("ap.editor2.install"))
+                    .size(ControlSize::Sm)
+                    .variant(ButtonVariant::Solid)
+                    .disabled(busy || self.busy.is_some())
+                    .on_click(cx.listener(move |s, _, _, cx| s.install(it2.clone(), cx))),
+            )
+    }
+}
+
+/// Baris daftar bertinggi tetap (wajib untuk `uniform_list`); hover di seluruh baris.
+fn row(t: &Theme, active: bool) -> gpui::Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(t.space(2))
+        .h(t.rem(ROW))
+        .px(t.space(3))
+        .rounded(t.rem(rem::RADIUS_MD))
+        .bg(if active { t.colors.active } else { gpui::transparent_black() })
+        .hover(|d| d.bg(t.colors.hover))
 }

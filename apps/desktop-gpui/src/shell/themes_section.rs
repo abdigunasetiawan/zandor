@@ -26,7 +26,7 @@ pub struct ThemesSection {
     mp_results: Option<Result<Vec<crate::openvsx::OvsxItem>, String>>,
     mp_searching: bool,
     mp_busy: Option<String>,
-    mp_scroll: gpui::ScrollHandle,
+    mp_scroll: gpui::UniformListScrollHandle,
     mp_drag: crate::ui::ScrollDrag,
 }
 
@@ -61,7 +61,7 @@ impl ThemesSection {
             ti
         });
         cx.subscribe(&mp_query, |s, _, _: &crate::ui::InputSubmit, cx| s.mp_search(cx)).detach();
-        Self { store, editor: None, import_errors: vec![], confirm_reset: false, mp_query, mp_results: None, mp_searching: false, mp_busy: None, mp_scroll: gpui::ScrollHandle::new(), mp_drag: Default::default() }
+        Self { store, editor: None, import_errors: vec![], confirm_reset: false, mp_query, mp_results: None, mp_searching: false, mp_busy: None, mp_scroll: gpui::UniformListScrollHandle::new(), mp_drag: Default::default() }
     }
 
     fn mp_search(&mut self, cx: &mut Context<Self>) {
@@ -576,7 +576,7 @@ impl Render for ThemesSection {
 
 /// Tinggi satu baris hasil marketplace (rem) dan jumlah baris yang terlihat sebelum menggulir.
 const MP_ROW: f32 = 3.0;
-const MP_VISIBLE: f32 = 5.;
+const MP_VISIBLE: usize = 5;
 
 impl ThemesSection {
     /// Marketplace: cari tema VS Code di Open VSX lalu pasang sebagai tema aplikasi.
@@ -612,48 +612,52 @@ impl ThemesSection {
             Some(Err(e)) => col = col.child(div().small(t).text_color(t.colors.danger).child(e.clone())),
             Some(Ok(items)) if items.is_empty() => col = col.child(div().small(t).text_color(t.colors.fg_muted).child(i.t("ap.editor2.noResults"))),
             Some(Ok(items)) => {
-                let mut list = div().flex().flex_col().gap(t.space(1)).pr(t.space(3));
-                for it in items.clone() {
-                    let busy = self.mp_busy.as_deref() == Some(it.download.as_str());
-                    let it2 = it.clone();
-                    list = list.child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .gap(t.space(2))
-                            .h(t.rem(MP_ROW))
-                            .px(t.space(2))
-                            .rounded(t.rem(rem::RADIUS_MD))
-                            .hover(|d| d.bg(t.colors.hover))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(div().truncate().child(it.display_name.clone()))
-                                    .child(div().truncate().small(t).text_color(t.colors.fg_subtle).child(format!("{}.{} · {}", it.namespace, it.name, i.tp("ap.editor2.downloads", &[("n", &it.downloads.to_string())])))),
-                            )
-                            .child(
-                                button(SharedString::from(format!("mp-{}", it.download)))
-                                    .label(i.t("ap.editor2.install"))
-                                    .size(ControlSize::Sm)
-                                    .disabled(busy || self.mp_busy.is_some())
-                                    .on_click(cx.listener(move |s, _, _, cx| s.mp_install(it2.clone(), cx))),
-                            ),
-                    );
-                }
-                // maks 5 hasil terlihat; sisanya digulir (scrollbar tipis bawaan)
-                let max_h = t.rem(MP_ROW * MP_VISIBLE + rem::SPACE[1] * (MP_VISIBLE - 1.));
-                col = col.child(
-                    div()
-                        .relative()
-                        .max_h(max_h)
-                        .child(div().id("mp-results").max_h(max_h).overflow_y_scroll().track_scroll(&self.mp_scroll).child(list))
-                        .child(crate::ui::vscrollbar(&self.mp_scroll, &self.mp_drag)),
-                );
+                // tervirtualisasi: hanya baris terlihat yang dirender; maks 5 terlihat, sisanya digulir
+                let items = std::rc::Rc::new(items.clone());
+                let row = t.rem(MP_ROW + rem::SPACE[1]);
+                col = col.child(crate::ui::capped_list(
+                    "mp-results",
+                    items.len(),
+                    row,
+                    MP_VISIBLE,
+                    &self.mp_scroll,
+                    &self.mp_drag,
+                    cx.processor(move |this: &mut Self, range: std::ops::Range<usize>, _w, cx| {
+                        let t = cx.global::<Theme>().clone();
+                        let i = cx.global::<I18n>().clone();
+                        range.map(|ix| div().pb(t.space(1)).child(this.mp_row(&t, &i, &items[ix], cx))).collect::<Vec<_>>()
+                    }),
+                ));
             }
         }
         col
+    }
+
+    fn mp_row(&self, t: &Theme, i: &I18n, it: &crate::openvsx::OvsxItem, cx: &mut Context<Self>) -> impl IntoElement {
+        let busy = self.mp_busy.as_deref() == Some(it.download.as_str());
+        let it2 = it.clone();
+        div()
+            .flex()
+            .items_center()
+            .gap(t.space(2))
+            .h(t.rem(MP_ROW))
+            .px(t.space(2))
+            .rounded(t.rem(rem::RADIUS_MD))
+            .hover(|d| d.bg(t.colors.hover))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().truncate().child(it.display_name.clone()))
+                    .child(div().truncate().small(t).text_color(t.colors.fg_subtle).child(format!("{}.{} · {}", it.namespace, it.name, i.tp("ap.editor2.downloads", &[("n", &it.downloads.to_string())])))),
+            )
+            .child(
+                button(SharedString::from(format!("mp-{}", it.download)))
+                    .label(i.t("ap.editor2.install"))
+                    .size(ControlSize::Sm)
+                    .disabled(busy || self.mp_busy.is_some())
+                    .on_click(cx.listener(move |s, _, _, cx| s.mp_install(it2.clone(), cx))),
+            )
     }
 }
 

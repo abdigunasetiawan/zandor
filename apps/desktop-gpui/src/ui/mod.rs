@@ -40,7 +40,7 @@ pub use typo::TypeExt;
 pub use menu::{entry, menu_popup, MenuEntry};
 pub use markdown::{markdown, markdown_selectable};
 pub use select::{select, Select};
-pub use scrollbar::{vscrollbar, ScrollDrag};
+pub use scrollbar::{capped_list, vscrollbar, ScrollDrag};
 
 thread_local! {
     static OVERLAY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };

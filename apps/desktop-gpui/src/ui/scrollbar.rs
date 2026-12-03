@@ -3,7 +3,7 @@
 //! posisi thumb selalu mengikuti gulir tanpa perlu `notify`. Thumb bisa diseret; klik di trek melompat ke posisi itu.
 //! Pakai: bungkus wadah gulir dalam `div().relative()` lalu tambahkan `.child(vscrollbar(&handle, &drag))`.
 use crate::theme::Theme;
-use gpui::{point, px, Bounds, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollHandle, Styled};
+use gpui::{point, prelude::FluentBuilder, px, Bounds, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollHandle, Styled};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -87,4 +87,26 @@ pub fn vscrollbar(handle: &ScrollHandle, drag: &ScrollDrag) -> impl IntoElement 
     .right_0()
     .h_full()
     .w(px(WIDTH))
+}
+
+/// Daftar tervirtualisasi (`uniform_list`, hanya baris terlihat yang dirender) dengan tinggi maksimum `visible` baris
+/// dan scrollbar tipis. `row` = tinggi satu baris termasuk jarak antarbaris (baris wajib setinggi itu).
+pub fn capped_list<R: IntoElement + 'static>(
+    id: impl Into<gpui::ElementId>,
+    count: usize,
+    row: Pixels,
+    visible: usize,
+    handle: &gpui::UniformListScrollHandle,
+    drag: &ScrollDrag,
+    render: impl 'static + Fn(std::ops::Range<usize>, &mut gpui::Window, &mut gpui::App) -> Vec<R>,
+) -> impl IntoElement {
+    use gpui::ParentElement;
+    let base = handle.0.borrow().base_handle.clone();
+    let scroll = count > visible;
+    gpui::div()
+        .relative()
+        .w_full()
+        .h(row * count.min(visible) as f32)
+        .child(gpui::uniform_list(id, count, render).track_scroll(handle).size_full().when(scroll, |l| l.pr(px(WIDTH + 2.))))
+        .when(scroll, |d| d.child(vscrollbar(&base, drag)))
 }
