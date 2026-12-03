@@ -441,6 +441,60 @@
         }
       }
     },
+    "chatBackdrop": {
+      "type": "string",
+      "title": "Dekorasi latar chat",
+      "description": "Ilustrasi lembut di belakang panel chat; Otomatis mengikuti jam dan tanggal.",
+      "enum": [
+        "auto",
+        "off",
+        "fuji",
+        "aurora",
+        "stars",
+        "sunset",
+        "rain",
+        "snow",
+        "fireworks"
+      ],
+      "default": "auto",
+      "x-zandor": {
+        "titleKey": "settings.chatBackdrop",
+        "descriptionKey": "settings.chatBackdropBody",
+        "group": "chat",
+        "enumLabelKeys": {
+          "auto": "backdrop.auto",
+          "off": "backdrop.off",
+          "fuji": "backdrop.fuji",
+          "aurora": "backdrop.aurora",
+          "stars": "backdrop.stars",
+          "sunset": "backdrop.sunset",
+          "rain": "backdrop.rain",
+          "snow": "backdrop.snow",
+          "fireworks": "backdrop.fireworks"
+        }
+      }
+    },
+    "chatBackdropFps": {
+      "type": "number",
+      "title": "Kehalusan animasi latar",
+      "description": "Semakin halus, semakin besar pemakaian CPU/GPU.",
+      "enum": [
+        0,
+        30,
+        60
+      ],
+      "default": 30,
+      "x-zandor": {
+        "titleKey": "settings.chatBackdropFps",
+        "descriptionKey": "settings.chatBackdropFpsBody",
+        "group": "chat",
+        "enumLabelKeys": {
+          "0": "backdrop.fps.0",
+          "30": "backdrop.fps.30",
+          "60": "backdrop.fps.60"
+        }
+      }
+    },
     "confirmDelete": {
       "type": "boolean",
       "title": "Konfirmasi sebelum menghapus sesi",

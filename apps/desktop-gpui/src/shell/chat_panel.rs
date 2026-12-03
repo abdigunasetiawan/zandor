@@ -45,6 +45,8 @@ mod chat_tabs;
 mod chat_scrollbar;
 #[path = "chat_welcome.rs"]
 mod chat_welcome;
+#[path = "chat_backdrop.rs"]
+mod chat_backdrop;
 use chat_welcome::greeting;
 
 gpui::actions!(chat_select, [CopyChatSelection, ClearChatScreen]);
@@ -77,6 +79,7 @@ struct VoiceRun {
 
 pub struct ChatPanel {
     app: Entity<AppState>,
+    backdrop: Entity<chat_backdrop::ChatBackdrop>,
     store: Entity<ProjectStore>,
     chat: Entity<ChatStore>,
     engine: Entity<EngineStatus>,
@@ -273,6 +276,7 @@ impl ChatPanel {
         .detach();
         cx.observe(&input, |_, _, cx| cx.notify()).detach();
         let mut me = Self {
+            backdrop: cx.new(chat_backdrop::ChatBackdrop::new),
             app,
             store,
             chat,
@@ -1594,6 +1598,8 @@ impl Render for ChatPanel {
                     window.refresh();
                 }
             })
+            .relative()
+            .child(self.backdrop.clone())
             .child(tabs_bar)
             .child(body)
             .child(div().w_full().max_w(t.rem(cw * ratio)).mx_auto().child(composer))

@@ -1,5 +1,6 @@
 //! Port packages/ui (atom & molekul) ke GPUI.
 #![allow(dead_code, unused_imports)]
+pub mod backdrop;
 pub mod button;
 pub mod chart;
 pub mod choice;
