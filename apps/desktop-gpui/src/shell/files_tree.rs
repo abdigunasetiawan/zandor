@@ -671,7 +671,6 @@ impl FilesTree {
         let r1 = root.clone();
         let explorer = button("ftree-explorer")
             .size(ControlSize::Sm)
-            .full_width(true)
             .child(ex_lead)
             .label(i.t("files.openInExplorer"))
             .tooltip_text(root.clone())
@@ -744,11 +743,11 @@ impl FilesTree {
         div()
             .px(t.space(3))
             .pb(t.space(3))
-            .grid()
-            .grid_cols(2)
+            // Explorer selebar isinya; tombol aplikasi mengisi sisa lebar agar namanya (mis. VS Code) tidak terpotong.
+            .flex()
             .gap(t.space(1))
-            .child(explorer)
-            .child(div().relative().min_w_0().child(other).children(menu))
+            .child(div().flex_none().child(explorer))
+            .child(div().relative().flex_1().min_w_0().child(other).children(menu))
             .into_any_element()
     }
 
@@ -867,6 +866,7 @@ impl Render for FilesTree {
                     })))
                     .children(umenu),
             )
+            .child(div().w(gpui::px(1.)).h(t.rem(1.)).mx(t.space(1)).bg(t.colors.border))
             .child(icon_button("ftree-collapse", "collapse_all", i.t("files.collapseAll")).size(ControlSize::Sm).disabled(!has || self.open.is_empty()).on_click(cx.listener(|s, _, _, cx| {
                 s.open.clear();
                 s.capped = false;

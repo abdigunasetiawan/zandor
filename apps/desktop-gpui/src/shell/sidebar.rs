@@ -942,7 +942,7 @@ impl Render for Sidebar {
             )
             .child(div().typo(&t, H4).child("Zandor"))
             // Lencana hanya di build dev (pembeda dari Zandor terpasang); build rilis tanpa lencana.
-            .when(cfg!(debug_assertions), |d| d.child(badge("Dev").tone(BadgeTone::Warning)))
+            .when(cfg!(debug_assertions), |d| d.child(badge("Dev").tone(BadgeTone::Neutral)))
             .child(div().flex_1())
             .child(
                 icon_button("sb-search", "search", i.t("sb.searchToggle"))
@@ -1002,7 +1002,7 @@ impl Render for Sidebar {
                 button("sb-newchat")
                     .full_width(true)
                     .align_start(true)
-                    .variant(ButtonVariant::Outline)
+                    .variant(ButtonVariant::Ghost)
                     .leading_icon("plus")
                     .radius(act_r)
                     .child(div().flex_1().truncate().child(i.t("sb.newChat")))
