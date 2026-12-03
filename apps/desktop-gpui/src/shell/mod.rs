@@ -52,6 +52,7 @@ pub mod browser_agent;
 pub mod browser_agent_ui;
 pub mod browser_devices;
 pub mod trajectory_panel;
+pub mod notes_panel;
 pub mod usage_page;
 pub mod type_section;
 pub mod titlebar;

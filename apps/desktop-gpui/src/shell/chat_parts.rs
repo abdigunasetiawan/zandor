@@ -791,6 +791,7 @@ impl ChatPanel {
         .and_then(|_| std::fs::write(&path, mem::append_note(&existing, &stamp, &text)));
         match r {
             Ok(_) => {
+                crate::shell::notes_panel::bump_revision(cx);
                 let scope_l = i.t(&format!("msg.scope.{scope}"));
                 toast(cx, i.tp("msg.noteSaved", &[("scope", &scope_l)]), crate::ui::ToastTone::Success, None);
             }

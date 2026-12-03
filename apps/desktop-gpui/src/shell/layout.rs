@@ -90,6 +90,7 @@ pub enum ToolId {
     Changes,
     Files,
     Explorer,
+    Notes,
     Browser,
     Info,
     Session,
@@ -110,8 +111,8 @@ pub fn open_in_zandor_browser(url: String, cx: &mut gpui::App) {
     cx.set_global(OpenToolRequest(Some(ToolId::Browser)));
 }
 
-pub const TOOL_IDS: [ToolId; 11] = [
-    ToolId::Terminal, ToolId::Jobs, ToolId::Git, ToolId::Changes, ToolId::Files, ToolId::Explorer,
+pub const TOOL_IDS: [ToolId; 12] = [
+    ToolId::Terminal, ToolId::Jobs, ToolId::Git, ToolId::Changes, ToolId::Files, ToolId::Explorer, ToolId::Notes,
     ToolId::Browser, ToolId::Info, ToolId::Session, ToolId::Trajectory, ToolId::Log,
 ];
 impl ToolId {
@@ -123,6 +124,7 @@ impl ToolId {
             ToolId::Changes => "changes",
             ToolId::Files => "files",
             ToolId::Explorer => "explorer",
+            ToolId::Notes => "notes",
             ToolId::Browser => "browser",
             ToolId::Info => "info",
             ToolId::Session => "session",
@@ -138,6 +140,7 @@ impl ToolId {
             ToolId::Changes => "diff",
             ToolId::Files => "files",
             ToolId::Explorer => "folder",
+            ToolId::Notes => "bookmark",
             ToolId::Browser => "globe",
             ToolId::Info => "layout",
             ToolId::Session => "activity",

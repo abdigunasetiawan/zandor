@@ -27,6 +27,7 @@ pub struct ToolsHost {
     browser: Option<Entity<super::browser::BrowserPanel>>,
     log_filter: String,
     trajectory: Option<Entity<super::trajectory_panel::TrajectoryPanel>>,
+    notes: Option<Entity<super::notes_panel::NotesPanel>>,
     log_observed: bool,
 }
 
@@ -80,6 +81,7 @@ impl ToolsHost {
             browser: None,
             log_filter: "all".into(),
             trajectory: None,
+            notes: None,
             log_observed: false,
         };
         me.sync(cx);
@@ -471,6 +473,10 @@ impl Render for ToolsHost {
         }
         if self.tool == ToolId::Trajectory {
             let p = self.trajectory.get_or_insert_with(|| cx.new(super::trajectory_panel::TrajectoryPanel::new)).clone();
+            return div().size_full().child(p).into_any_element();
+        }
+        if self.tool == ToolId::Notes {
+            let p = self.notes.get_or_insert_with(|| cx.new(super::notes_panel::NotesPanel::new)).clone();
             return div().size_full().child(p).into_any_element();
         }
         if self.tool == ToolId::Terminal {
