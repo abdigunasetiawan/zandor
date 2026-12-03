@@ -69,6 +69,7 @@ pub struct Button {
     trailing_icon: Option<&'static str>,
     round: bool,
     square_right: bool,
+    square_left: bool,
     soft_border: bool,
     full_width: bool,
     align_start: bool,
@@ -97,6 +98,7 @@ pub fn button(id: impl Into<ElementId>) -> Button {
         trailing_icon: None,
         round: false,
         square_right: false,
+        square_left: false,
         soft_border: false,
         full_width: false,
         align_start: false,
@@ -127,6 +129,11 @@ impl Button {
     /// Sudut kanan siku (kontrol yang menyambung ke kontrol lain di kanannya): hanya sudut luar yang membulat.
     pub fn square_right(mut self, v: bool) -> Self {
         self.square_right = v;
+        self
+    }
+    /// Sudut kiri siku (kontrol yang menyambung ke kontrol lain di kirinya).
+    pub fn square_left(mut self, v: bool) -> Self {
+        self.square_left = v;
         self
     }
     pub fn round(mut self, v: bool) -> Self {
@@ -253,6 +260,7 @@ impl RenderOnce for Button {
             .when(self.round, |d| d.rounded_full())
             .when(!self.round, |d| d.rounded(self.custom_radius.unwrap_or_else(|| t.rem(rem::RADIUS_MD))))
             .when(self.square_right, |d| d.rounded_tr_none().rounded_br_none())
+            .when(self.square_left, |d| d.rounded_tl_none().rounded_bl_none())
             .bg(bg)
             .text_color(fg)
             .text_size(t.rem(t.ty(crate::theme::BUTTON).size))

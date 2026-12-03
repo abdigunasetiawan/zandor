@@ -676,17 +676,38 @@ impl FilesTree {
             .label(i.t("files.openInExplorer"))
             .tooltip_text(root.clone())
             .on_click(move |_, _, cx| cx.open_with_system(Path::new(&r1)));
-        let other = button("ftree-openwith")
+        let app_icon = |a: &fa::FolderApp, t: &Theme| -> AnyElement {
+            match a.icon.clone().or_else(|| a.logo.and_then(|k| crate::core::model_logo::logo_image(k, t.colors.fg))) {
+                Some(img) => gpui::img(img).size(t.rem(1.)).flex_none().into_any_element(),
+                None => icon(if a.kind == fa::Kind::Cli { "terminal" } else { "external_link" }).size(IconSize::Sm).into_any_element(),
+            }
+        };
+        // Tombol utama = aplikasi pertama (langsung membuka); chevron = daftar lengkap.
+        let first = apps.and_then(|l| l.first());
+        let mut main = button("ftree-openwith").size(ControlSize::Sm).full_width(true).square_right(true).disabled(first.is_none());
+        main = match first {
+            Some(a) => {
+                let (app, dir) = (a.clone(), root.clone());
+                main.child(app_icon(a, t)).child(div().min_w_0().truncate().child(a.name.clone())).tooltip_text(i.tp("files.openWithApp", &[("name", &a.name)])).on_click(move |_, _, cx| {
+                    if let Err(e) = fa::launch(&app, Path::new(&dir)) {
+                        let i = cx.global::<I18n>().clone();
+                        Toasts::show(ToastInput { tone: ToastTone::Danger, ..ToastInput::new(i.tp("sb.error", &[("error", &e)])) }, cx);
+                    }
+                })
+            }
+            None => main.leading_icon("external_link").label(if apps.is_none() { i.t("doc.openWith.loading") } else { i.t("files.openWithNone") }),
+        };
+        let chevron = button("ftree-openwith-more")
             .size(ControlSize::Sm)
-            .full_width(true)
+            .square_left(true)
             .pressed(self.apps_menu)
-            .leading_icon("external_link")
-            .label(i.t("files.openWith"))
-            .trailing_icon("chevron_up")
+            .leading_icon("chevron_up")
+            .tooltip_text(i.t("files.openWith"))
             .on_click(cx.listener(|s, _, _, cx| {
                 s.apps_menu = !s.apps_menu;
                 cx.notify();
             }));
+        let other = div().flex().gap(t.rem(0.0625)).min_w_0().child(div().flex_1().min_w_0().child(main)).child(chevron);
         let menu = self.apps_menu.then(|| {
             let me = cx.entity().downgrade();
             let entries: Vec<MenuEntry> = match apps {
@@ -695,10 +716,10 @@ impl FilesTree {
                 Some(list) => list
                     .iter()
                     .map(|a| {
+                        let (fb_cli, size) = (a.kind == fa::Kind::Cli, t.rem(1.));
                         let img = a.icon.clone().or_else(|| a.logo.and_then(|k| crate::core::model_logo::logo_image(k, t.colors.fg)));
-                        let size = t.rem(1.);
                         let (app, dir) = (a.clone(), root.clone());
-                        let label = if a.kind == fa::Kind::Cli { i.tp("files.openWithCli", &[("name", a.name)]) } else { a.name.to_string() };
+                        let label = if a.kind == fa::Kind::Cli { i.tp("files.openWithCli", &[("name", &a.name)]) } else { a.name.clone() };
                         entry(label, move |_, cx| {
                             if let Err(e) = fa::launch(&app, Path::new(&dir)) {
                                 let i = cx.global::<I18n>().clone();
@@ -707,7 +728,7 @@ impl FilesTree {
                         })
                         .lead(move || match &img {
                             Some(img) => gpui::img(img.clone()).size(size).into_any_element(),
-                            None => icon("external_link").size(IconSize::Sm).into_any_element(),
+                            None => icon(if fb_cli { "terminal" } else { "external_link" }).size(IconSize::Sm).into_any_element(),
                         })
                     })
                     .collect(),
