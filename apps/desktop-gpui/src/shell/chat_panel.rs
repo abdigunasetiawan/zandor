@@ -21,6 +21,8 @@ use std::collections::HashSet;
 mod composer_assist;
 #[path = "rewind_dialog.rs"]
 mod rewind_dialog;
+#[path = "chat_clear.rs"]
+mod chat_clear;
 #[path = "queue_dock.rs"]
 mod queue_dock;
 #[path = "orch_dock.rs"]
@@ -45,10 +47,13 @@ mod chat_scrollbar;
 mod chat_welcome;
 use chat_welcome::greeting;
 
-gpui::actions!(chat_select, [CopyChatSelection]);
+gpui::actions!(chat_select, [CopyChatSelection, ClearChatScreen]);
 
 pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([gpui::KeyBinding::new("ctrl-c", CopyChatSelection, Some("ChatMsgs"))]);
+    cx.bind_keys([
+        gpui::KeyBinding::new("ctrl-c", CopyChatSelection, Some("ChatMsgs")),
+        gpui::KeyBinding::new("ctrl-l", ClearChatScreen, Some("ChatMsgs")),
+    ]);
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -81,7 +86,11 @@ pub struct ChatPanel {
     expanded: HashSet<String>,
     last_count: usize,
     measure_key: u64,
-    turns_cache: Option<((String, u64, Option<String>), std::rc::Rc<Vec<crate::core::chat::Turn>>)>,
+    turns_cache: Option<((String, u64, Option<String>, usize), std::rc::Rc<Vec<crate::core::chat::Turn>>)>,
+    /// `/clear-screen`: jumlah giliran yang disembunyikan per sesi (hanya di memori, hilang saat restart).
+    screen_cleared: std::collections::HashMap<String, usize>,
+    /// `/clear` menunggu konfirmasi: (kunci project, id sesi, judul).
+    clear_confirm: Option<(String, String, String)>,
     msg_list: gpui::ListState,
     msg_list_sid: Option<String>,
     pending_new: bool,
@@ -275,6 +284,8 @@ impl ChatPanel {
             last_count: 0,
             measure_key: 0,
             turns_cache: None,
+            screen_cleared: Default::default(),
+            clear_confirm: None,
             busy_sid: None,
             msg_list: {
                 let l = gpui::ListState::new(0, gpui::ListAlignment::Top, gpui::px(600.));
@@ -733,6 +744,8 @@ struct ChatItems {
     sid: String,
     key: String,
     has_pinned: bool,
+    /// Jumlah giliran yang disembunyikan `/clear-screen` (0 = tidak ada penanda).
+    cleared: usize,
     has_turn_nav: bool,
     has_project: bool,
     /// Folder kerja sesi (untuk kartu dokumen sesi Chat).
@@ -765,9 +778,11 @@ impl ChatPanel {
                 .child(div().w_full().max_w(t.rem(cw)).mx_auto().when_some(t.chat.font.clone(), |d, f| d.font_family(f)).child(el))
                 .into_any_element()
         };
-        let off = usize::from(c.has_pinned);
-        if c.has_pinned && ix == 0 {
-            return wrap(self.pinned_bar(&t, i, &c.sid, &c.turns, cx).unwrap_or_else(|| div().into_any_element()));
+        let off = usize::from(c.has_pinned || c.cleared > 0);
+        if off == 1 && ix == 0 {
+            let marker = (c.cleared > 0).then(|| self.screen_cleared_marker(&t, i, &c.sid, c.cleared, cx));
+            let pins = if c.has_pinned { self.pinned_bar(&t, i, &c.sid, &c.turns, cx) } else { None };
+            return wrap(div().flex().flex_col().children(marker).children(pins).into_any_element());
         }
         let k = ix - off;
         if k >= c.turns.len() {
@@ -987,10 +1002,13 @@ impl Render for ChatPanel {
             let src = cur.as_ref().and_then(|(_, id, _, _)| self.chat.read(cx).sessions.get(id));
             match src {
                 Some(s) => {
-                    let key = (s.session_id.clone(), s.rev, s.revert.clone());
+                    let cut = self.screen_cleared.get(&s.session_id).copied().unwrap_or(0);
+                    let key = (s.session_id.clone(), s.rev, s.revert.clone(), cut);
                     let hit = self.turns_cache.as_ref().filter(|(k, _)| *k == key).map(|(_, t)| t.clone());
                     let turns = hit.unwrap_or_else(|| {
-                        let t = std::rc::Rc::new(s.turns());
+                        let mut all = s.turns();
+                        all.drain(..crate::core::composer::visible_from(cut, all.len()));
+                        let t = std::rc::Rc::new(all);
                         self.turns_cache = Some((key, t.clone()));
                         t
                     });
@@ -1369,6 +1387,7 @@ impl Render for ChatPanel {
         // Popup pratinjau lampiran (dipakai di halaman sesi baru maupun sesi berjalan)
         let pv_h = window.viewport_size().height * 0.62;
         let revert_dialog = self.rewind_dialog(&t, i, cx);
+        let clear_dialog = self.clear_dialog(i, cx);
         let att_dialog = self.att_preview.clone().map(|(title, view)| {
             crate::ui::dialog(title)
                 .width_rem(rem::SPACE[7] * 20.)
@@ -1451,7 +1470,8 @@ impl Render for ChatPanel {
         let ns_count = self.chat.read(cx).next_steps.get(&sid).map_or(0, |v| v.len());
         let count: usize = turns.iter().map(|x| x.message.parts.len() + 1).sum::<usize>() + ns_count;
         let has_pinned = self.has_pinned(&sid, &turns, cx);
-        let off = usize::from(has_pinned);
+        let cleared = self.screen_cleared.get(&sid).copied().unwrap_or(0);
+        let off = usize::from(has_pinned || cleared > 0);
         let n = off + turns.len() + 1;
         let focus = cx.try_global::<MessageFocus>().and_then(|f| f.0.clone());
         let ml = self.msg_list.clone();
@@ -1502,6 +1522,7 @@ impl Render for ChatPanel {
             sid: sid.clone(),
             key: cur.as_ref().map(|c| c.0.clone()).unwrap_or_default(),
             has_pinned,
+            cleared,
             has_turn_nav,
             has_project,
             dir: cur.as_ref().map(|c| c.2.clone()).unwrap_or_default(),
@@ -1552,6 +1573,11 @@ impl Render for ChatPanel {
             .size_full()
             .key_context("ChatMsgs")
             .track_focus(&self.sel_focus)
+            .on_action(cx.listener(|s, _: &ClearChatScreen, _, cx| {
+                if let Some((_, sid, _, _)) = s.current(cx) {
+                    s.clear_screen(&sid, cx);
+                }
+            }))
             .on_action(cx.listener(|s, _: &CopyChatSelection, window, cx| {
                 if let Some(text) = crate::ui::text_select::selected_text() {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -1569,6 +1595,7 @@ impl Render for ChatPanel {
             .child(div().w_full().max_w(t.rem(cw * ratio)).mx_auto().child(composer))
             .children(att_dialog)
             .children(revert_dialog)
+            .children(clear_dialog)
             .into_any_element()
     }
 }

@@ -64,7 +64,18 @@ pub fn parse_slash(text: &str) -> Option<ParsedSlash> {
     Some(ParsedSlash { name: c[1].to_string(), args: c.get(2).map(|m| m.as_str().trim().to_string()).unwrap_or_default() })
 }
 
-pub const BUILTIN_COMMANDS: [&str; 9] = ["btw", "new", "compact", "undo", "redo", "fork", "copy", "mode", "stop"];
+pub const BUILTIN_COMMANDS: [&str; 11] = ["btw", "new", "clear", "clear-screen", "compact", "undo", "redo", "fork", "copy", "mode", "stop"];
+
+/// Batas `/clear-screen`: jumlah giliran yang disembunyikan. Giliran asisten yang sedang berjalan (ekor) tetap tampil
+/// agar streaming-nya tidak ikut hilang.
+pub fn screen_cut(turns: usize, busy_assistant_tail: bool) -> usize {
+    if busy_assistant_tail { turns.saturating_sub(1) } else { turns }
+}
+
+/// Indeks giliran pertama yang tampil setelah `/clear-screen` (dibatasi bila riwayat menyusut, mis. setelah undo).
+pub fn visible_from(cut: usize, turns: usize) -> usize {
+    cut.min(turns)
+}
 pub const BUILTIN_NEEDS_ARGS: [&str; 2] = ["btw", "mode"];
 pub fn is_builtin(name: &str) -> bool {
     BUILTIN_COMMANDS.contains(&name)
@@ -235,6 +246,23 @@ mod tests {
     }
     fn m_tok() -> ComposerToken {
         active_token("lihat @sr", 9).unwrap()
+    }
+
+    #[test]
+    fn clear_screen_cut() {
+        assert_eq!(screen_cut(5, false), 5);
+        assert_eq!(screen_cut(5, true), 4);
+        assert_eq!(screen_cut(0, true), 0);
+        assert_eq!(visible_from(5, 3), 3);
+        assert_eq!(visible_from(2, 6), 2);
+    }
+
+    #[test]
+    fn clear_commands() {
+        assert!(is_builtin("clear") && is_builtin("clear-screen"));
+        assert_eq!(parse_slash("/clear-screen").unwrap().name, "clear-screen");
+        let r = rank_by_query(&BUILTIN_COMMANDS, "cl", |s| s.to_string());
+        assert_eq!(&r[..2], &["clear", "clear-screen"]);
     }
 
     #[test]

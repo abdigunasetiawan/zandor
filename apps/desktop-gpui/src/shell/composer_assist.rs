@@ -55,6 +55,8 @@ fn builtin_icon(name: &str) -> &'static str {
     match name {
         "btw" => "sparkles",
         "new" => "plus",
+        "clear" => "trash",
+        "clear-screen" => "eye_off",
         "compact" | "redo" => "refresh",
         "undo" => "undo",
         "fork" => "git",
@@ -388,6 +390,19 @@ impl ChatPanel {
                     .detach();
                     return;
                 }
+                "clear" => {
+                    // Tanpa riwayat tidak ada yang dihapus: cukup sesi baru, tanpa konfirmasi.
+                    let has_msgs = state.as_ref().is_some_and(|s| !s.messages.is_empty());
+                    match cur.filter(|_| has_msgs) {
+                        Some((key, sid, _, title)) => {
+                            self.clear_composer(cx);
+                            self.clear_confirm = Some((key, sid, title));
+                            cx.notify();
+                            return;
+                        }
+                        None => return self.run_slash(ParsedSlash { name: "new".into(), args: String::new() }, cx),
+                    }
+                }
                 "mode" => {
                     if !PERMISSION_MODES.contains(&args.as_str()) {
                         return warn(cx, "slash.badMode", &[("mode", &args)]);
@@ -423,6 +438,10 @@ impl ChatPanel {
                         .ok();
                     })
                     .detach();
+                }
+                "clear-screen" => {
+                    self.clear_composer(cx);
+                    self.clear_screen(&sid, cx);
                 }
                 "stop" => {
                     self.clear_composer(cx);
