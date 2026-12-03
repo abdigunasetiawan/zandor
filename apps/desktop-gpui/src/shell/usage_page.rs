@@ -217,7 +217,7 @@ pub(crate) fn fmt_tokens(v: f64) -> String {
         return format!("{}", v.round() as u64);
     };
     let x = v / div;
-    if x >= 100. { format!("{:.0}{suf}", x) } else { format!("{:.1}{suf}", x).replace(".0", "") }
+    crate::i18n::localize_decimal(if x >= 100. { format!("{:.0}{suf}", x) } else { format!("{:.1}{suf}", x).replace(".0", "") })
 }
 
 fn fmt_pct(share: f64) -> String {
@@ -1102,7 +1102,7 @@ mod tests {
         assert_eq!(fmt_usd(0.004), "<$0.01");
         assert_eq!(fmt_usd(0.), "$0.00");
         assert_eq!(fmt_tokens(238_400_000.), "238M");
-        assert_eq!(fmt_tokens(1_200.), "1.2K");
+        assert_eq!(fmt_tokens(1_200.).replace(',', "."), "1.2K");
         assert_eq!(fmt_tokens(2_000.), "2K");
         assert_eq!(fmt_tokens(512.), "512");
         assert_eq!(fmt_pct(0.004), "<1%");

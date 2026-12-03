@@ -28,8 +28,17 @@ pub struct I18n {
 }
 impl Global for I18n {}
 
+/// Locale aktif terakhir (untuk formatter angka yang tidak memegang `I18n`): true = Indonesia (koma desimal).
+static DECIMAL_COMMA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Ganti titik desimal sesuai locale aktif ("12.4k" → "12,4k" untuk Indonesia).
+pub fn localize_decimal(s: String) -> String {
+    if DECIMAL_COMMA.load(std::sync::atomic::Ordering::Relaxed) { s.replace('.', ",") } else { s }
+}
+
 impl I18n {
     pub fn new(locale: Locale) -> Self {
+        DECIMAL_COMMA.store(matches!(locale, Locale::Id), std::sync::atomic::Ordering::Relaxed);
         let src = match locale {
             Locale::Id => include_str!("../assets/i18n/id.json"),
             Locale::En => include_str!("../assets/i18n/en.json"),

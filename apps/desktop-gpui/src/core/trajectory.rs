@@ -154,7 +154,7 @@ pub fn format_ms(ms: f64) -> String {
 }
 
 pub fn format_tokens(n: f64) -> String {
-    if n >= 10_000. { format!("{:.1}k", n / 1000.) } else { format!("{}", n as i64) }
+    if n >= 10_000. { crate::i18n::localize_decimal(format!("{:.1}k", n / 1000.)) } else { format!("{}", n as i64) }
 }
 
 /// Port toolSummary (process-label.ts).
@@ -529,7 +529,7 @@ mod tests {
         assert_eq!(format_ms(250.), "250 ms");
         assert_eq!(format_ms(2500.), "2.50 s");
         assert_eq!(format_ms(125_000.), "2m 5s");
-        assert_eq!(format_tokens(12_345.), "12.3k");
+        assert_eq!(format_tokens(12_345.).replace(',', "."), "12.3k");
         assert_eq!(format_tokens(42.), "42");
     }
 

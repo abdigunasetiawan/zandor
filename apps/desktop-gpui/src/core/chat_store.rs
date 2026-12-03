@@ -790,12 +790,12 @@ impl ChatStore {
                 let i = cx.global::<crate::i18n::I18n>().clone();
                 let (u, l) = (used.unwrap_or(0.), if cross { super::context_policy::handoff_budget(new_limit, 0, 0) } else { new_limit.unwrap_or(0) });
                 let key = if cross { "context.handoffCompact" } else { "context.switchCompact" };
-                notify(cx, i.tp(key, &[("used", &super::usage::format_tokens(u, false)), ("limit", &super::usage::format_tokens(l as f64, false))]), crate::ui::ToastTone::Warning);
+                notify(cx, i.tp(key, &[("used", &super::usage::format_tokens(u, matches!(i.locale, crate::i18n::Locale::Id))), ("limit", &super::usage::format_tokens(l as f64, matches!(i.locale, crate::i18n::Locale::Id)))]), crate::ui::ToastTone::Warning);
             } else {
                 let i = cx.global::<crate::i18n::I18n>().clone();
                 let (u, l) = (used.unwrap_or(0.), if cross { super::context_policy::handoff_budget(new_limit, 0, 0) } else { new_limit.unwrap_or(0) });
                 let key = if cross { "context.handoffTight" } else { "context.switchTight" };
-                notify(cx, i.tp(key, &[("used", &super::usage::format_tokens(u, false)), ("limit", &super::usage::format_tokens(l as f64, false))]), crate::ui::ToastTone::Warning);
+                notify(cx, i.tp(key, &[("used", &super::usage::format_tokens(u, matches!(i.locale, crate::i18n::Locale::Id))), ("limit", &super::usage::format_tokens(l as f64, matches!(i.locale, crate::i18n::Locale::Id)))]), crate::ui::ToastTone::Warning);
             }
         }
         self.select_model(m, cx);
