@@ -6,10 +6,10 @@ use crate::core::orchestrator::{default_roster, AgentRole, Isolation, Orchestrat
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
 use crate::ui::{
-    button, icon, icon_button, section_header, select, surface, switch, tabs, ButtonVariant, ControlSize, IconSize,
-    InputChanged, SurfaceKind, TabItem, TextInput, ToastInput, ToastTone, Toasts, TypeExt,
+    button, icon, icon_button, select, switch, tabs, ButtonVariant, IconSize,
+    InputChanged, TabItem, TextInput, ToastInput, Toasts, TypeExt,
 };
-use gpui::{div, prelude::*, AnyElement, Context, Entity, EventEmitter, FontWeight, IntoElement, SharedString, Window};
+use gpui::{div, prelude::*, AnyElement, Context, Entity, EventEmitter, IntoElement, SharedString, Window};
 
 pub struct OrchClosed;
 impl EventEmitter<OrchClosed> for OrchestratorDialog {}
@@ -30,6 +30,10 @@ pub struct OrchestratorDialog {
     roles: Vec<RoleEdit>,
     open_role: Option<usize>,
     models: Vec<ModelOption>,
+    /// Peran dengan nama kosong (error ditampilkan di kolom Nama, bukan toast).
+    name_err: Option<usize>,
+    /// Peran yang baru dihapus (posisi, data) untuk Urungkan.
+    removed: Option<(usize, RoleEdit)>,
 }
 
 /// Id peran unik dari nama (huruf kecil, alfanumerik + `-`), dengan akhiran angka bila sudah dipakai.
@@ -71,7 +75,7 @@ fn input(cx: &mut Context<OrchestratorDialog>, v: &str, ph: String, multiline: b
 impl OrchestratorDialog {
     pub fn new(project: String, name: String, cx: &mut Context<Self>) -> Self {
         let cfg = OrchestratorStore::global(cx).read(cx).config(&project);
-        let mut me = Self { _modal: crate::ui::ModalGuard::new(), project, name, cfg: cfg.clone(), roles: vec![], open_role: None, models: vec![] };
+        let mut me = Self { _modal: crate::ui::ModalGuard::new(), project, name, cfg: cfg.clone(), roles: vec![], open_role: None, models: vec![], name_err: None, removed: None };
         me.set_roles(cfg.roster, cx);
         me.load_models(cx);
         me
@@ -138,14 +142,49 @@ impl OrchestratorDialog {
         cx.notify();
     }
 
-    fn save(&mut self, cx: &mut Context<Self>) {
+    fn remove_role(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if ix >= self.roles.len() {
+            return;
+        }
+        let r = self.roles.remove(ix);
+        let name = r.name.read(cx).text().to_string();
+        self.removed = Some((ix, r));
+        self.open_role = None;
+        self.name_err = None;
         let i = cx.global::<I18n>().clone();
+        let me = cx.entity().downgrade();
+        Toasts::show(
+            ToastInput {
+                action: Some(crate::ui::ToastAction {
+                    label: i.t("ui.undo").into(),
+                    on_click: std::rc::Rc::new(move |_, cx| {
+                        me.update(cx, |s, cx| {
+                            if let Some((ix, r)) = s.removed.take() {
+                                let ix = ix.min(s.roles.len());
+                                s.roles.insert(ix, r);
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                    }),
+                }),
+                ..ToastInput::new(i.tp("orch.role.removed", &[("name", &name)]))
+            },
+            cx,
+        );
+        cx.notify();
+    }
+
+    fn save(&mut self, cx: &mut Context<Self>) {
         let mut roster = Vec::with_capacity(self.roles.len());
         for r in &self.roles {
             let mut role = r.role.clone();
             role.name = r.name.read(cx).text().trim().to_string();
             if role.name.is_empty() {
-                Toasts::show(ToastInput { title: i.t("orch.err.emptyName").into(), description: None, tone: ToastTone::Danger, timeout_ms: None, action: None }, cx);
+                let ix = roster.len();
+                self.name_err = Some(ix);
+                self.open_role = Some(ix);
+                cx.notify();
                 return;
             }
             role.description = r.desc.read(cx).text().trim().to_string();
@@ -160,7 +199,8 @@ impl OrchestratorDialog {
         cx.emit(OrchClosed);
     }
 
-    fn role_card(&self, t: &Theme, i: &I18n, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+    /// Satu baris peran di kartu "Tim agent": nama · model · sakelar aktif · × saat hover; klik baris = buka form.
+    fn role_row(&self, t: &Theme, i: &I18n, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let r = &self.roles[ix];
         let open = self.open_role == Some(ix);
         let name = r.name.read(cx).text().to_string();
@@ -168,42 +208,49 @@ impl OrchestratorDialog {
             Some(m) => self.models.iter().find(|x| x.provider_id == m.provider_id && x.model_id == m.model_id).map(|x| x.name.clone()).unwrap_or(m.model_id),
             None => i.t("orch.model.inherit"),
         };
+        let gid = SharedString::from(format!("orr-g-{ix}"));
+        let me = cx.entity().downgrade();
         let head = div()
             .id(SharedString::from(format!("orr-h-{ix}")))
+            .group(gid.clone())
             .flex()
             .items_center()
-            .gap(t.space(2))
-            .px(t.space(3))
-            .h(t.rem(rem::CONTROL_MD))
-            .rounded(t.inner_radius(rem::RADIUS_LG, 0.))
-            .when(open, |d| d.rounded_b_none())
+            .gap(t.space(3))
+            .px(t.space(4))
+            .min_h(t.rem(3.25))
             .cursor_pointer()
-            .hover(|s| s.bg(t.colors.hover))
             .on_click(cx.listener(move |s, _, _, cx| {
                 s.open_role = if s.open_role == Some(ix) { None } else { Some(ix) };
                 cx.notify();
             }))
             .child(icon(if open { "chevron_down" } else { "chevron_right" }).size(IconSize::Sm).color(t.colors.fg_muted))
-            .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(if r.role.enabled { t.colors.fg } else { t.colors.fg_subtle }).child(if name.trim().is_empty() { i.t("orch.role.unnamed") } else { name.clone() }))
-            .child(div().flex_1().min_w_0().truncate().small(t).text_color(t.colors.fg_subtle).child(model_label))
-            .when(!r.role.enabled, |d| d.child(div().flex_none().small(t).text_color(t.colors.fg_subtle).child(i.t("orch.role.disabled"))))
             .child(
-                icon_button(SharedString::from(format!("orr-del-{ix}")), "close", i.tp("orch.role.remove", &[("name", &name)]))
-                    .variant(ButtonVariant::Ghost)
-                    .size(ControlSize::Sm)
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        cx.stop_propagation();
-                        if ix < s.roles.len() {
-                            s.roles.remove(ix);
-                            s.open_role = None;
-                            cx.notify();
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(div().truncate().text_color(if r.role.enabled { t.colors.fg } else { t.colors.fg_muted }).child(if name.trim().is_empty() { i.t("orch.role.unnamed") } else { name.clone() }))
+                    .child(div().truncate().small(t).text_color(t.colors.fg_muted).child(model_label)),
+            )
+            .child(div().opacity(0.).group_hover(gid, |d| d.opacity(1.)).child(icon_button(SharedString::from(format!("orr-del-{ix}")), "close", i.tp("orch.role.remove", &[("name", &name)])).variant(ButtonVariant::Ghost).on_click(cx.listener(move |s, _, _, cx| {
+                cx.stop_propagation();
+                s.remove_role(ix, cx);
+            }))))
+            .child(div().on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(switch(SharedString::from(format!("orr-en-{ix}")), "", r.role.enabled).on_change({
+                let me = me.clone();
+                move |v, _, cx| {
+                    me.update(cx, |s, cx| {
+                        if let Some(r) = s.roles.get_mut(ix) {
+                            r.role.enabled = v;
                         }
-                    })),
-            );
-        let mut card = surface(t, SurfaceKind::Chrome).flex().flex_col().child(head);
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            })));
+        let mut col = div().flex().flex_col().child(head);
         if open {
-            let lbl = |s: String| div().typo(t, crate::theme::LABEL).text_color(t.colors.fg_muted).child(s);
-            // model: "" = warisi; nilai lain = provider/model
             let cur_key = r.role.model_ref().map(|m| format!("{}/{}", m.provider_id, m.model_id)).unwrap_or_default();
             let mut items: Vec<(SharedString, SharedString)> = vec![("".into(), i.t("orch.model.inherit").into())];
             for m in &self.models {
@@ -212,8 +259,7 @@ impl OrchestratorDialog {
             if !cur_key.is_empty() && !items.iter().any(|x| x.0.as_ref() == cur_key) {
                 items.push((cur_key.clone().into(), cur_key.clone().into()));
             }
-            let me = cx.entity().downgrade();
-            let model_sel = select(SharedString::from(format!("orr-model-{ix}")), items, cur_key).match_input().on_change({
+            let model_sel = select(SharedString::from(format!("orr-model-{ix}")), items, cur_key).on_change({
                 let me = me.clone();
                 move |v, _, cx| {
                     me.update(cx, |s, cx| {
@@ -231,7 +277,7 @@ impl OrchestratorDialog {
             for m in crate::core::composer::PERMISSION_MODES {
                 perm_items.push((m.into(), i.t(&format!("chat.mode.{m}")).into()));
             }
-            let perm_sel = select(SharedString::from(format!("orr-perm-{ix}")), perm_items, r.role.permission_mode.clone().unwrap_or_default()).match_input().on_change({
+            let perm_sel = select(SharedString::from(format!("orr-perm-{ix}")), perm_items, r.role.permission_mode.clone().unwrap_or_default()).on_change({
                 let me = me.clone();
                 move |v, _, cx| {
                     me.update(cx, |s, cx| {
@@ -244,51 +290,45 @@ impl OrchestratorDialog {
                 }
             });
             let iso_items: Vec<(SharedString, SharedString)> = vec![("shared".into(), i.t("orch.iso.shared").into()), ("worktree".into(), i.t("orch.iso.worktree").into())];
-            let iso_sel = select(SharedString::from(format!("orr-iso-{ix}")), iso_items, r.role.isolation.as_str()).match_input().on_change({
-                let me = me.clone();
-                move |v, _, cx| {
-                    me.update(cx, |s, cx| {
-                        if let Some(r) = s.roles.get_mut(ix) {
-                            r.role.isolation = Isolation::parse_str(&v).unwrap_or_default();
-                        }
-                        cx.notify();
-                    })
-                    .ok();
-                }
-            });
-            let en = switch(SharedString::from(format!("orr-en-{ix}")), i.t("orch.role.enabled"), r.role.enabled).on_change(move |v, _, cx| {
+            let iso_sel = select(SharedString::from(format!("orr-iso-{ix}")), iso_items, r.role.isolation.as_str()).on_change(move |v, _, cx| {
                 me.update(cx, |s, cx| {
                     if let Some(r) = s.roles.get_mut(ix) {
-                        r.role.enabled = v;
+                        r.role.isolation = Isolation::parse_str(&v).unwrap_or_default();
                     }
                     cx.notify();
                 })
                 .ok();
             });
-            let col = |a: AnyElement, b: AnyElement| div().flex().flex_col().flex_1().min_w_0().gap(t.space(1)).child(a).child(b);
-            card = card.child(
+            // Form: baris label kiri + kontrol kanan; teks panjang (deskripsi, instruksi) selebar penuh di bawah labelnya.
+            let fld = |label: String, hint: Option<String>, ctl: AnyElement| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(t.space(4))
+                    .child(div().flex_1().min_w_0().flex().flex_col().child(label).children(hint.map(|h| div().small(t).text_color(t.colors.fg_muted).child(h))))
+                    .child(div().w(t.rem(15.)).flex_none().child(ctl))
+            };
+            let full = |label: String, hint: String, ctl: AnyElement| div().flex().flex_col().gap(t.space(1)).child(label).child(div().small(t).text_color(t.colors.fg_muted).child(hint)).child(ctl);
+            let err = self.name_err == Some(ix) && name.trim().is_empty();
+            col = col.child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(t.space(3))
-                    .px(t.space(3))
+                    .gap(t.space(4))
+                    .pl(t.space(11))
+                    .pr(t.space(4))
                     .pt(t.space(1))
-                    .pb(t.space(3))
-                    .child(div().flex().gap(t.space(3)).child(col(lbl(i.t("orch.role.name")).into_any_element(), r.name.clone().into_any_element())).child(col(lbl(i.t("orch.role.model")).into_any_element(), model_sel.into_any_element())))
-                    .child(col(lbl(i.t("orch.role.desc")).into_any_element(), div().max_h(t.rem(6.)).child(r.desc.clone()).into_any_element()))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(t.space(3))
-                            .child(col(lbl(i.t("orch.role.variant")).into_any_element(), r.variant.clone().into_any_element()))
-                            .child(col(lbl(i.t("orch.role.perm")).into_any_element(), perm_sel.into_any_element()))
-                            .child(col(lbl(i.t("orch.role.iso")).into_any_element(), iso_sel.into_any_element())),
-                    )
-                    .child(col(lbl(i.t("orch.role.instr")).into_any_element(), div().max_h(t.rem(12.)).child(r.instr.clone()).into_any_element()))
-                    .child(en),
+                    .pb(t.space(4))
+                    .child(div().flex().flex_col().gap(t.space(1)).child(fld(i.t("orch.role.name"), None, r.name.clone().into_any_element())).when(err, |d| d.child(div().small(t).text_color(t.colors.danger).text_right().child(i.t("orch.err.emptyName")))))
+                    .child(fld(i.t("orch.role.model"), None, model_sel.into_any_element()))
+                    .child(fld(i.t("orch.role.variant"), Some(i.t("orch.role.variantHint")), r.variant.clone().into_any_element()))
+                    .child(fld(i.t("orch.role.perm"), None, perm_sel.into_any_element()))
+                    .child(fld(i.t("orch.role.iso"), Some(i.t("orch.role.isoHint")), iso_sel.into_any_element()))
+                    .child(full(i.t("orch.role.desc"), i.t("orch.role.descHint"), div().max_h(t.rem(6.)).child(r.desc.clone()).into_any_element()))
+                    .child(full(i.t("orch.role.instr"), i.t("orch.role.instrHint"), div().max_h(t.rem(12.)).child(r.instr.clone()).into_any_element())),
             );
         }
-        card.into_any_element()
+        col.into_any_element()
     }
 }
 
@@ -327,45 +367,41 @@ impl Render for OrchestratorDialog {
                 .ok();
             }
         });
-        let any = switch("orch-any", i.t("orch.anyModel"), self.cfg.allow_any_model).on_change(move |v, _, cx| {
+        let any = switch("orch-any", "", self.cfg.allow_any_model).on_change(move |v, _, cx| {
             me.update(cx, |s, cx| {
                 s.cfg.allow_any_model = v;
                 cx.notify();
             })
             .ok();
         });
-        let row = |label: String, desc: String, ctl: AnyElement| {
-            div()
-                .flex()
-                .items_center()
-                .gap(t.space(4))
-                .child(div().flex().flex_col().flex_1().min_w_0().child(div().font_weight(FontWeight::MEDIUM).child(label)).child(div().small(&t).text_color(t.colors.fg_muted).child(desc)))
-                .child(div().flex_none().child(ctl))
-        };
-        let mut body = div()
+        // v2: grup "Mode" (baris kartu) lalu grup "Tim agent" (kartu daftar dengan aksi di judul).
+        let mode_rows = vec![
+            crate::ui::settings_row(&t, i.t("orch.mode.title"), Some(i.t(if orch { "orch.mode.orchestratorDesc" } else { "orch.mode.singleDesc" }).into()), mode, None),
+            crate::ui::settings_row(&t, i.t("orch.maxParallel"), Some(i.t("orch.maxParallelDesc").into()), par, None),
+            crate::ui::settings_row(&t, i.t("orch.anyModelTitle"), Some(i.t("orch.anyModelDesc").into()), any, None),
+        ];
+        let team_head = div()
             .flex()
-            .flex_col()
-            .gap(t.space(4))
-            .child(div().flex().flex_col().gap(t.space(1)).child(mode).child(div().small(&t).text_color(t.colors.fg_muted).child(i.t(if orch { "orch.mode.orchestratorDesc" } else { "orch.mode.singleDesc" }))))
-            .child(row(i.t("orch.maxParallel"), i.t("orch.maxParallelDesc"), par.into_any_element()))
-            .child(row(i.t("orch.anyModelTitle"), i.t("orch.anyModelDesc"), any.into_any_element()))
-            .child(section_header(
-                &t,
-                i.t("orch.roster"),
-                Some(self.roles.len()),
-                vec![
-                    button("orch-preset").label(i.t("orch.restorePreset")).variant(ButtonVariant::Ghost).size(ControlSize::Sm).leading_icon("restore").on_click(cx.listener(|s, _, _, cx| s.set_roles(default_roster(), cx))).into_any_element(),
-                    button("orch-add").label(i.t("orch.addRole")).size(ControlSize::Sm).leading_icon("plus").on_click(cx.listener(|s, _, _, cx| s.add_role(cx))).into_any_element(),
-                ],
-            ));
-        let mut list = div().flex().flex_col().gap(t.space(2));
+            .items_center()
+            .gap(t.space(2))
+            .px(t.space(1))
+            .mb(t.space(2))
+            .child(div().flex_1().flex().flex_col().gap(t.rem(0.125)).child(div().typo(&t, crate::theme::H3).child(i.tp("orch.roster", &[("n", &self.roles.len().to_string())]))).child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("orch.rosterDesc"))))
+            .child(button("orch-preset").label(i.t("orch.restorePreset")).variant(ButtonVariant::Ghost).leading_icon("undo").on_click(cx.listener(|s, _, _, cx| s.set_roles(default_roster(), cx))))
+            .child(button("orch-add").label(i.t("orch.addRole")).variant(ButtonVariant::Outline).leading_icon("plus").on_click(cx.listener(|s, _, _, cx| s.add_role(cx))));
+        let mut team: Vec<AnyElement> = vec![];
         if self.roles.is_empty() {
-            list = list.child(div().small(&t).text_color(t.colors.fg_subtle).child(i.t("orch.rosterEmpty")));
+            team.push(div().px(t.space(4)).py(t.space(3)).text_color(t.colors.fg_muted).child(i.t("orch.rosterEmpty")).into_any_element());
         }
         for ix in 0..self.roles.len() {
-            list = list.child(self.role_card(&t, &i, ix, cx));
+            team.push(self.role_row(&t, &i, ix, cx));
         }
-        body = body.child(list);
+        let body = div()
+            .flex()
+            .flex_col()
+            .child(crate::ui::settings_group(&t, i.t("orch.mode.group"), None, mode_rows))
+            .child(team_head)
+            .child(crate::ui::list_group(&t, "", None, team));
         crate::ui::dialog(i.tp("orch.title", &[("name", &self.name)]))
             .description(i.t("orch.desc"))
             .width_rem(rem::SPACE[7] * 13.)

@@ -168,7 +168,7 @@ impl ChatPanel {
                 cx.notify();
             }))
             .child(icon("bot").size(IconSize::Sm).color(t.colors.fg_muted))
-            .child(div().typo(&t, crate::theme::P).font_weight(FontWeight(t.ty(crate::theme::H4).weight)).child(i.t("orch.dock.title")))
+            .child(div().font_weight(FontWeight::MEDIUM).child(i.t("orch.dock.title")))
             .child(div().flex_1().small(&t).text_color(t.colors.fg_muted).child(i.tp("orch.dock.count", &[("active", &active.to_string()), ("total", &tasks.len().to_string())])))
             .child(icon(if closed { "chevron_up" } else { "chevron_down" }).size(IconSize::Sm).color(t.colors.fg_muted));
         let mut card = surface(&t, SurfaceKind::Composer).flex().flex_col().child(head);
@@ -229,7 +229,10 @@ impl ChatPanel {
             rem::ICON_SM,
         );
         let busy = self.orch.busy.contains(&tk.id);
-        let mut actions = div().flex().flex_none().items_center().gap(t.space(1));
+        let gid = SharedString::from(format!("org-{}", tk.id));
+        // Aksi sekunder (buka, hentikan, hapus worktree) muncul saat baris disorot; Gabungkan tetap terlihat.
+        let mut actions = div().flex().flex_none().items_center().gap(t.space(1)).opacity(0.).group_hover(gid.clone(), |d| d.opacity(1.));
+        let mut merge: Option<AnyElement> = None;
         {
             let (k, s) = (tk.project_id.clone(), tk.child_session_id.clone());
             actions = actions.child(
@@ -256,14 +259,15 @@ impl ChatPanel {
         if tk.worktree.is_some() && tk.status.is_terminal() {
             if tk.status == TaskStatus::Done && !tk.merged {
                 let id = tk.id.clone();
-                actions = actions.child(
+                merge = Some(
                     button(SharedString::from(format!("orm-{}", tk.id)))
                         .label(i.t("orch.merge"))
                         .leading_icon("git")
                         .size(ControlSize::Sm)
                         .loading(busy)
                         .disabled(busy)
-                        .on_click(cx.listener(move |s, _, _, cx| s.merge_task(id.clone(), cx))),
+                        .on_click(cx.listener(move |s, _, _, cx| s.merge_task(id.clone(), cx)))
+                        .into_any_element(),
                 );
             }
             let id = tk.id.clone();
@@ -282,6 +286,7 @@ impl ChatPanel {
         };
         div()
             .id(SharedString::from(format!("orr-{}", tk.id)))
+            .group(gid)
             .flex()
             .items_center()
             .gap(t.space(2))
@@ -296,6 +301,7 @@ impl ChatPanel {
             .child(div().flex().flex_none().items_center().gap(t.space(1)).max_w(t.rem(10.)).small(t).text_color(t.colors.fg_subtle).child(logo).child(div().min_w_0().truncate().font_family(t.font_code.clone()).child(model_name)))
             .child(div().flex_none().small(t).text_color(t.colors.fg_subtle).font_family(t.font_code.clone()).child(short_duration(task_secs(tk))))
             .child(actions)
+            .children(merge)
             .into_any_element()
     }
 
@@ -376,7 +382,7 @@ impl ChatPanel {
                         .text_color(t.colors.fg_muted)
                         .child(i.tp("orch.childBanner", &[("role", tk.display_role()), ("parent", &parent_title)])),
                 )
-                .child(button("orch-to-main").label(i.t("orch.toMain")).leading_icon("arrow_left").size(ControlSize::Sm).on_click(move |_, _, cx| open_session(k.clone(), p.clone(), cx)))
+                .child(button("orch-to-main").label(i.t("orch.toMain")).leading_icon("arrow_left").on_click(move |_, _, cx| open_session(k.clone(), p.clone(), cx)))
                 .into_any_element(),
         )
     }
