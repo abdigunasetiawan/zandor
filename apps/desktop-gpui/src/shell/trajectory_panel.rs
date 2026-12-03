@@ -165,7 +165,7 @@ impl TrajectoryPanel {
                     .flex()
                     .items_center()
                     .gap(t.space(2))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(i.t(&format!("traj.kind.{}", r.kind.key()))))
+                    .child(div().font_weight(FontWeight::MEDIUM).child(i.t(&format!("traj.kind.{}", r.kind.key()))))
                     .children(r.name.clone().map(|n| div().font_family(t.font_code.clone()).code(t).child(n)))
                     .child(div().flex_1())
                     .child({
@@ -436,7 +436,7 @@ impl Render for TrajectoryPanel {
                         cx.notify();
                     }))
                     .child(icon(if folded { "chevron_right" } else { "chevron_down" }).size(IconSize::Sm))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(i.tp("traj.turn", &[("n", &tn.to_string())])))
+                    .child(div().font_weight(FontWeight::MEDIUM).child(i.tp("traj.turn", &[("n", &tn.to_string())])))
                     .child(div().small(&t).text_color(t.colors.fg_muted).child(meta))
                     .when(turn.errors > 0, |d| d.child(div().small(&t).text_color(t.colors.danger).child(i.tp("traj.errors", &[("count", &turn.errors.to_string())])))),
             );

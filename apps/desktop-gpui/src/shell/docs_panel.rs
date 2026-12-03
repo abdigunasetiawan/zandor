@@ -1778,7 +1778,7 @@ impl DocsPanel {
         let p0 = path.to_string();
         let mut list = crate::ui::popup(t)
             .w(t.rem(18.))
-            .child(div().px(t.space(2)).py(t.space(1)).small(t).font_weight(FontWeight::SEMIBOLD).child(i.t("doc.openWith.title")))
+            .child(div().px(t.space(2)).py(t.space(1)).small(t).font_weight(FontWeight::MEDIUM).child(i.t("doc.openWith.title")))
             .child(item("ow-system".into(), generic(), i.t("doc.openWith.system")).on_click(cx.listener(move |s, _, _, cx| {
                 s.open_with = None;
                 cx.open_with_system(std::path::Path::new(&p0));
@@ -1933,7 +1933,7 @@ impl DocsPanel {
                             })
                             .ok();
                         })
-                        .child(div().px(t.space(3)).pt(t.space(3)).pb(t.space(2)).font_weight(FontWeight::SEMIBOLD).child(i.t("docStyle.title")))
+                        .child(div().px(t.space(3)).pt(t.space(3)).pb(t.space(2)).font_weight(FontWeight::MEDIUM).child(i.t("docStyle.title")))
                         .child(div().id("dstyle-pop-body").flex_1().min_h_0().overflow_y_scroll().px(t.space(3)).pb(t.space(3)).child(ds))
                         .child(
                             div().flex().border_t_1().border_color(t.colors.border).p(t.space(2)).child(

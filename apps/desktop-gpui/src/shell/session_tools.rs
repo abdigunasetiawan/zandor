@@ -230,7 +230,7 @@ impl Render for InfoPanel {
 
         div()
             .id("infop")
-            .child(div().flex().flex_col().gap(t.space(3)).child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(sel.title.clone().unwrap_or_else(|| i.t("sb.untitled")))).child(grid).child(memory))
+            .child(div().flex().flex_col().gap(t.space(3)).child(div().font_weight(gpui::FontWeight::MEDIUM).child(sel.title.clone().unwrap_or_else(|| i.t("sb.untitled")))).child(grid).child(memory))
             .into_any_element()
     }
 }
@@ -311,7 +311,7 @@ impl Render for SessionFiles {
                     "write" => t.colors.code_add,
                     _ => t.colors.warning,
                 };
-                ops = ops.child(div().small(&t).font_weight(gpui::FontWeight::SEMIBOLD).text_color(color).child(i.t(&format!("sfil.op.{op}"))));
+                ops = ops.child(div().small(&t).font_weight(gpui::FontWeight::MEDIUM).text_color(color).child(i.t(&format!("sfil.op.{op}"))));
             }
             if f.count > 1 {
                 ops = ops.child(div().small(&t).text_color(t.colors.fg_subtle).child(format!("×{}", f.count)));

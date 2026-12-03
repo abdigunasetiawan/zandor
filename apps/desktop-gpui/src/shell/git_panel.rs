@@ -358,7 +358,7 @@ impl GitPanel {
                     .hover(|s| s.bg(t.colors.hover))
                     .tooltip(crate::ui::tooltip::text_tooltip(i.tp("git.diff", &[("name", &p1)]).into()))
                     .on_click(cx.listener(move |s, _, _, cx| s.show_diff(&fc, staged, cx)))
-                    .child(div().flex_none().px(t.space(1)).rounded(t.rem(rem::RADIUS_XS)).small(t).font_weight(FontWeight::SEMIBOLD).text_color(color).child(status_label(i, f, staged)))
+                    .child(div().flex_none().px(t.space(1)).rounded(t.rem(rem::RADIUS_XS)).small(t).font_weight(FontWeight::MEDIUM).text_color(color).child(status_label(i, f, staged)))
                     .child(div().flex_1().min_w_0().truncate().child(label)),
             )
             .child(button(SharedString::from(format!("gs-{staged}-{}", f.path))).size(ControlSize::Sm).disabled(self.busy).tooltip_text(i.tp(if staged { "git.unstage" } else { "git.stage" }, &[("name", &f.path)])).label(if staged { "−" } else { "+" }).on_click(cx.listener(move |s, _, _, cx| s.stage(vec![p2.clone()], !staged, cx))))
@@ -426,7 +426,7 @@ impl Render for GitPanel {
                 me.update(cx, |s, cx| s.act(move |d| crate::git::switch(d, &name).map(|_| String::new()), |_, _, _| {}, cx)).ok();
             }));
         } else {
-            bar = bar.child(div().font_weight(FontWeight::SEMIBOLD).child(if st.detached { i.t("git.detached") } else { st.branch.clone().unwrap_or_else(|| "?".into()) }));
+            bar = bar.child(div().font_weight(FontWeight::MEDIUM).child(if st.detached { i.t("git.detached") } else { st.branch.clone().unwrap_or_else(|| "?".into()) }));
         }
         bar = bar
             .child(div().flex_1())
@@ -465,7 +465,7 @@ impl Render for GitPanel {
         if st.files.is_empty() {
             col = col.child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("git.clean")));
         }
-        let head = |title: String, extra: Vec<AnyElement>| div().flex().items_center().gap(t.space(2)).mt(t.space(2)).child(div().flex_1().small(&t).font_weight(FontWeight::SEMIBOLD).text_color(t.colors.fg_subtle).child(title)).children(extra);
+        let head = |title: String, extra: Vec<AnyElement>| div().flex().items_center().gap(t.space(2)).mt(t.space(2)).child(div().flex_1().small(&t).font_weight(FontWeight::MEDIUM).text_color(t.colors.fg_subtle).child(title)).children(extra);
         if !groups.conflicts.is_empty() {
             col = col.child(head(i.t("git.conflicts"), vec![]));
             for f in &groups.conflicts {
@@ -487,7 +487,7 @@ impl Render for GitPanel {
                 format!("{} ({n})", i.t("git.changes")),
                 vec![
                     button("git-stage-all").size(ControlSize::Sm).disabled(busy).label(i.t("git.stageAll")).on_click(cx.listener(move |s, _, _, cx| s.stage(paths.clone(), true, cx))).into_any_element(),
-                    button("git-discard-all").size(ControlSize::Sm).variant(ButtonVariant::Danger).disabled(busy).label(i.t("git.discardAll")).on_click(cx.listener(move |s, _, _, cx| {
+                    button("git-discard-all").size(ControlSize::Sm).variant(ButtonVariant::Ghost).disabled(busy).label(i.t("git.discardAll")).on_click(cx.listener(move |s, _, _, cx| {
                         let label = cx.global::<I18n>().tp("git.discardAllName", &[("n", &n.to_string())]);
                         s.confirm = Some((p2.clone(), label));
                         cx.notify();

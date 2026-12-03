@@ -235,7 +235,7 @@ impl ToolsHost {
                             }
                             cx.notify();
                         }))
-                        .child(div().flex_none().small(t).font_weight(gpui::FontWeight::SEMIBOLD).text_color(color).child(i.t(key)))
+                        .child(div().flex_none().small(t).font_weight(gpui::FontWeight::MEDIUM).text_color(color).child(i.t(key)))
                         .child(div().flex_1().min_w_0().truncate().child(rel)),
                 )
                 .child(div().flex_none().code(t).text_color(t.colors.code_add).child(format!("+{}", d.additions)))
@@ -286,7 +286,7 @@ impl ToolsHost {
                 return note(t, i.t("todo.heading"));
             }
             let done = todos.iter().filter(|x| x.status == TodoStatus::Completed).count();
-            let mut col = div().flex().flex_col().gap(t.space(1)).p(t.space(3)).child(div().font_weight(FontWeight::SEMIBOLD).child(i.tp("todo.title", &[("done", &done.to_string()), ("total", &todos.len().to_string())])));
+            let mut col = div().flex().flex_col().gap(t.space(1)).p(t.space(3)).child(div().font_weight(FontWeight::MEDIUM).child(i.tp("todo.title", &[("done", &done.to_string()), ("total", &todos.len().to_string())])));
             for td in todos {
                 let (ic, c) = match td.status {
                     TodoStatus::Completed => ("check", t.colors.success),
@@ -420,7 +420,7 @@ impl ToolsHost {
         for m in &chat.messages {
             if m.info.role == Role::User {
                 turn += 1;
-                col = col.child(div().mt(t.space(2)).font_weight(FontWeight::SEMIBOLD).child(i.tp("traj.turn", &[("n", &turn.to_string())])));
+                col = col.child(div().mt(t.space(2)).font_weight(FontWeight::MEDIUM).child(i.tp("traj.turn", &[("n", &turn.to_string())])));
             }
             for p in &m.parts {
                 let (kind, label, color, dur): (&str, String, gpui::Hsla, Option<f64>) = match &p.kind {

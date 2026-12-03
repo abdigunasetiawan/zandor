@@ -268,7 +268,7 @@ impl ChatPanel {
             }
             let id = tk.id.clone();
             actions = actions.child(
-                icon_button(SharedString::from(format!("orw-{}", tk.id)), "trash", i.t("orch.removeWorktree"))
+                icon_button(SharedString::from(format!("orw-{}", tk.id)), "close", i.t("orch.removeWorktree"))
                     .variant(ButtonVariant::Ghost)
                     .size(ControlSize::Sm)
                     .disabled(busy)

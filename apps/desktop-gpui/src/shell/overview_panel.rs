@@ -146,7 +146,7 @@ impl OverviewPanel {
 }
 
 fn section_title(t: &Theme, text: String) -> AnyElement {
-    div().font_weight(FontWeight::SEMIBOLD).text_color(t.colors.fg).child(text).into_any_element()
+    div().font_weight(FontWeight::MEDIUM).text_color(t.colors.fg).child(text).into_any_element()
 }
 
 fn env_row(t: &Theme, ic: &'static str, text: impl Into<SharedString>) -> gpui::Div {
