@@ -733,20 +733,20 @@ impl FilesTree {
                     })
                     .collect(),
             };
-            div().absolute().bottom_full().right_0().child(anchored().child(menu_popup("ftree-apps", t, entries, Anchor::BottomRight, move |_, cx| {
+            div().absolute().top_0().right_0().child(anchored().anchor(Anchor::BottomRight).child(div().pb(t.space(1)).child(menu_popup("ftree-apps", t, entries, Anchor::BottomRight, move |_, cx| {
                 me.update(cx, |s, cx| {
                     s.apps_menu = false;
                     cx.notify();
                 })
                 .ok();
-            })))
+            }))))
         });
         div()
             .px(t.space(3))
             .pb(t.space(3))
             .grid()
             .grid_cols(2)
-            .gap(t.space(2))
+            .gap(t.space(1))
             .child(explorer)
             .child(div().relative().min_w_0().child(other).children(menu))
             .into_any_element()
