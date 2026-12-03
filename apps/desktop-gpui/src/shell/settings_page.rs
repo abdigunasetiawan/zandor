@@ -38,7 +38,11 @@ const SECTIONS: [(&str, &str, &str); 14] = [
     ("data", "settings.data", "database"),
 ];
 
+/// Pengaturan teknis: disembunyikan di bagian "Lanjutan" yang bisa dibuka (tetap muncul saat mencari).
+const ADVANCED: [&str; 6] = ["distinctChrome", "pasteLongText", "contextMax", "autoCompactAt", "voiceModel", "notifyOnlyAway"];
+
 pub struct SettingsPage {
+    adv_open: bool,
     app: Entity<AppState>,
     settings: Entity<SettingsStore>,
     search: Entity<TextInput>,
@@ -162,7 +166,7 @@ impl SettingsPage {
             }
         })
         .detach();
-        let mut me = Self { sliders, memory, skills, automation, app, settings, search, active: "general", ap_tab: "themes", models_tab: "agents", scroll: ScrollHandle::new(), scroll_drag: Default::default(), models: None, show_json: false, on_reset_layout: None, providers, agents, update, models_sec, notif, profile, voice, themes, typography, chat_style, keys, pstyles, editor, remote, docs_style, browser_agent };
+        let mut me = Self { adv_open: false, sliders, memory, skills, automation, app, settings, search, active: "general", ap_tab: "themes", models_tab: "agents", scroll: ScrollHandle::new(), scroll_drag: Default::default(), models: None, show_json: false, on_reset_layout: None, providers, agents, update, models_sec, notif, profile, voice, themes, typography, chat_style, keys, pstyles, editor, remote, docs_style, browser_agent };
         me.load_models(cx);
         me
     }
@@ -329,6 +333,7 @@ impl Render for SettingsPage {
                 continue;
             }
             let mut rows: Vec<AnyElement> = vec![];
+            let mut adv_rows: Vec<AnyElement> = vec![];
             // Komponen besar milik grup ini dirender DI LUAR kartu (tidak bersarang).
             let mut extras: Vec<AnyElement> = vec![];
             for k in keys().into_iter().filter(|k| group_of(k) == g) {
@@ -416,7 +421,12 @@ impl Render for SettingsPage {
                 } else {
                     control
                 };
-                rows.push(row(&t, title, desc, ctl, None).into_any_element());
+                let r = row(&t, title, desc, ctl, None).into_any_element();
+                if q.is_empty() && ADVANCED.contains(&k) {
+                    adv_rows.push(r);
+                } else {
+                    rows.push(r);
+                }
             }
             if g == "chat" && matches_q(&q, &[&i.t("voice.vocabulary"), &i.t("voice.corrections"), &i.t("settings.voiceLanguage")]) {
                 extras.push(self.voice.clone().into_any_element());
@@ -505,6 +515,31 @@ impl Render for SettingsPage {
                 extras.push(self.notif.clone().into_any_element());
             }
             let searching = !q.is_empty();
+            if !adv_rows.is_empty() {
+                let open = self.adv_open;
+                rows.push(
+                    div()
+                        .id(SharedString::from(format!("adv-{g}")))
+                        .flex()
+                        .items_center()
+                        .gap(t.space(2))
+                        .px(t.space(4))
+                        .min_h(t.rem(3.))
+                        .cursor_pointer()
+                        .text_color(t.colors.fg_muted)
+                        .hover(|d| d.text_color(t.colors.fg))
+                        .child(crate::ui::icon(if open { "chevron_down" } else { "chevron_right" }).size(crate::ui::IconSize::Sm))
+                        .child(i.t("settings.advanced"))
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.adv_open = !s.adv_open;
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                );
+                if open {
+                    rows.extend(adv_rows);
+                }
+            }
             if !rows.is_empty() {
                 content = content.child(group(&t, if searching { i.t(&format!("settings.{g}")) } else { String::new() }, rows));
             }

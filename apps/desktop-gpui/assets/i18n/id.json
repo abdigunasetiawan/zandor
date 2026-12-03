@@ -2393,5 +2393,6 @@
  "skills.cat.close": "Tutup",
  "skills.cat.ok": "Skill dipasang: {name}",
  "mem.settings.colProject": "Project",
- "auto.emptyBody": "Jalankan prompt otomatis sesuai jadwal, mis. merangkum commit setiap pagi atau mengecek dependensi tiap minggu."
+ "auto.emptyBody": "Jalankan prompt otomatis sesuai jadwal, mis. merangkum commit setiap pagi atau mengecek dependensi tiap minggu.",
+ "settings.advanced": "Lanjutan"
 }

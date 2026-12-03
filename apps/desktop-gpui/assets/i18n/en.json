@@ -2393,5 +2393,6 @@
  "skills.cat.close": "Close",
  "skills.cat.ok": "Skill installed: {name}",
  "mem.settings.colProject": "Project",
- "auto.emptyBody": "Run a prompt automatically on a schedule, e.g. summarize commits every morning or check dependencies weekly."
+ "auto.emptyBody": "Run a prompt automatically on a schedule, e.g. summarize commits every morning or check dependencies weekly.",
+ "settings.advanced": "Advanced"
 }
