@@ -4,7 +4,7 @@ use crate::core::settings::SettingsStore;
 use crate::i18n::I18n;
 use crate::sound;
 use crate::theme::Theme;
-use crate::ui::{button, ButtonVariant, ControlSize, ToastInput, ToastTone, Toasts, TypeExt};
+use crate::ui::{button, settings_group, ButtonVariant, ControlSize, ToastInput, ToastTone, Toasts, TypeExt};
 use gpui::{div, prelude::*, App, Context, FontWeight, IntoElement, SharedString, Window};
 
 pub struct NotificationSection;
@@ -46,15 +46,16 @@ impl Render for NotificationSection {
                 .flex()
                 .items_center()
                 .gap(t.space(4))
+                .px(t.space(4))
                 .py(t.space(3))
-                .child(div().flex().flex_col().flex_1().min_w_0().gap(t.space(1)).child(div().font_weight(FontWeight::MEDIUM).child(title)).child(div().small(t).text_color(t.colors.fg_muted).child(body)))
+                .min_h(t.rem(3.5))
+                .child(div().flex().flex_col().flex_1().min_w_0().gap(t.rem(0.125)).child(div().font_weight(FontWeight::MEDIUM).child(title)).child(div().small(t).text_color(t.colors.fg_muted).child(body)))
                 .child(div().flex().flex_none().gap(t.space(2)).child(ctl))
         };
         // Windows: toast sistem selalu tersedia (izin diatur di Pengaturan Windows → Notifikasi).
-        let mut col = div()
-            .flex()
-            .flex_col()
-            .child(row(
+        // v2: dua grup kartu — "Uji dan izin" lalu "Suara per kejadian" (judul di luar kartu).
+        let mut sys_rows: Vec<gpui::AnyElement> = vec![];
+        sys_rows.push(row(
                 &t,
                 i.t("notif.permission.title"),
                 i.t("notif.permission.granted"),
@@ -63,8 +64,8 @@ impl Render for NotificationSection {
                     .label(i.t("notif.permission.request"))
                     .on_click(|_, _, cx| cx.open_url("ms-settings:notifications"))
                     .into_any_element(),
-            ))
-            .child(row(
+            ).into_any_element());
+        sys_rows.push(row(
                 &t,
                 i.t("notif.testAll.title"),
                 i.t("notif.testAll.help"),
@@ -87,9 +88,8 @@ impl Render for NotificationSection {
                         }
                     })
                     .into_any_element(),
-            ))
-            .child(div().mt(t.space(3)).font_weight(FontWeight::MEDIUM).child(i.t("notif.custom.title")))
-            .child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("notif.custom.help")));
+            ).into_any_element());
+        let mut custom_rows: Vec<gpui::AnyElement> = vec![];
         for ev in sound::EVENTS {
             let custom = sound::custom_sound(ev);
             let ev_s = ev.to_string();
@@ -134,8 +134,12 @@ impl Render for NotificationSection {
                     })))
                 })
                 .child(button(SharedString::from(format!("snd-test-{ev}"))).size(ControlSize::Sm).label(i.t("notif.test")).on_click(move |_, _, cx| test_sound(&e3, cx)));
-            col = col.child(row(&t, i.t(&format!("notif.event.{ev}")), body, ctl.into_any_element()));
+            custom_rows.push(row(&t, i.t(&format!("notif.event.{ev}")), body, ctl.into_any_element()).into_any_element());
         }
-        col
+        div()
+            .flex()
+            .flex_col()
+            .child(settings_group(&t, i.t("notif.permission.title"), None, sys_rows))
+            .child(settings_group(&t, i.t("notif.custom.title"), Some(i.t("notif.custom.help").into()), custom_rows))
     }
 }

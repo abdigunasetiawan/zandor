@@ -209,6 +209,19 @@ fn group(t: &Theme, title: String, rows: Vec<AnyElement>) -> AnyElement {
     settings_group(t, title, None, rows)
 }
 
+/// Bagian besar (komponen halaman sendiri: model, memori, skill, dst.) TANPA dibungkus kartu — v2: satu tingkat kartu.
+/// Judul hanya saat mencari (saat tidak mencari, breadcrumb header sudah menyebut bagiannya).
+fn block(t: &Theme, title: Option<String>, el: AnyElement) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap(t.space(3))
+        .mb(t.space(6))
+        .children(title.map(|x| div().typo(t, crate::theme::H3).px(t.space(1)).child(x)))
+        .child(el)
+        .into_any_element()
+}
+
 fn subs_id(v: &str) -> &'static str {
     ["themes", "type", "chat", "editor", "keys"].into_iter().find(|x| *x == v).unwrap_or("themes")
 }
@@ -305,7 +318,7 @@ impl Render for SettingsPage {
             .py(t.space(5));
 
         if show("profile") && matches_q(&q, &[&i.t("settings.profile"), &i.t("profile.name")]) {
-            content = content.child(group(&t, i.t("settings.profile"), vec![div().px(t.space(4)).py(t.space(3)).child(self.profile.clone()).into_any_element()]));
+            content = content.child(block(&t, (!q.is_empty()).then(|| i.t("settings.profile")), self.profile.clone().into_any_element()));
         }
 
         for g in GROUPS {
@@ -313,6 +326,8 @@ impl Render for SettingsPage {
                 continue;
             }
             let mut rows: Vec<AnyElement> = vec![];
+            // Komponen besar milik grup ini dirender DI LUAR kartu (tidak bersarang).
+            let mut extras: Vec<AnyElement> = vec![];
             for k in keys().into_iter().filter(|k| group_of(k) == g) {
                 let p = &properties()[k];
                 let meta = &p["x-zandor"];
@@ -401,13 +416,13 @@ impl Render for SettingsPage {
                 rows.push(row(&t, title, desc, ctl, None).into_any_element());
             }
             if g == "chat" && matches_q(&q, &[&i.t("voice.vocabulary"), &i.t("voice.corrections"), &i.t("settings.voiceLanguage")]) {
-                rows.push(div().px(t.space(4)).child(self.voice.clone()).into_any_element());
+                extras.push(self.voice.clone().into_any_element());
             }
             if g == "general" && matches_q(&q, &[&i.t("bset.domains"), &i.t("bset.secrets"), &i.t("settings.browserAgent")]) {
-                rows.push(div().px(t.space(4)).py(t.space(3)).child(self.browser_agent.clone()).into_any_element());
+                extras.push(self.browser_agent.clone().into_any_element());
             }
             if g == "general" && matches_q(&q, &[&i.t("update.title"), &i.t("update.keywords")]) {
-                rows.push(div().px(t.space(4)).child(self.update.clone()).into_any_element());
+                extras.push(self.update.clone().into_any_element());
             }
             if g == "layout" && matches_q(&q, &[&i.t("settings.layout.reset"), &i.t("settings.layout.resetBody")]) {
                 rows.push(
@@ -442,10 +457,9 @@ impl Render for SettingsPage {
                         .iter()
                         .map(|(id, k, _, ic, _)| TabItem { value: SharedString::from(*id), label: SharedString::from(i.t(k)), icon: Some(*ic), disabled: false })
                         .collect();
-                    rows.push(
+                    extras.push(
                         div()
-                            .px(t.space(4))
-                            .py(t.space(3))
+                            .mb(t.space(4))
                             .child(
                                 div()
                                     .id("ap-tabs-scroll")
@@ -477,26 +491,28 @@ impl Render for SettingsPage {
                         "editor" => self.editor.clone().into_any_element(),
                         _ => self.keys.clone().into_any_element(),
                     };
-                    let mut d = div().px(t.space(4)).py(t.space(3));
+                    let mut d = div().mb(t.space(6));
                     if searching {
-                        d = d.child(div().typo(&t, crate::theme::H4).mb(t.space(2)).child(i.t(k)));
+                        d = d.child(div().typo(&t, crate::theme::H3).mb(t.space(2)).child(i.t(k)));
                     }
-                    rows.push(d.child(body).into_any_element());
+                    extras.push(d.child(body).into_any_element());
                 }
             }
             if g == "notifications" && matches_q(&q, &[&i.t("notif.permission.title"), &i.t("notif.testAll.title"), &i.t("notif.custom.title")]) {
-                rows.push(div().px(t.space(4)).py(t.space(3)).child(self.notif.clone()).into_any_element());
+                extras.push(self.notif.clone().into_any_element());
             }
+            let searching = !q.is_empty();
             if !rows.is_empty() {
-                content = content.child(group(&t, i.t(&format!("settings.{g}")), rows));
+                content = content.child(group(&t, if searching { i.t(&format!("settings.{g}")) } else { String::new() }, rows));
             }
+            content = content.children(extras);
         }
 
         if show("documents") && matches_q(&q, &[&i.t("docStyle.section"), &i.t("docStyle.body"), &i.t("docStyle.title")]) {
-            content = content.child(group(
+            content = content.child(block(
                 &t,
-                i.t("docStyle.section"),
-                vec![div().flex().flex_col().gap(t.space(3)).px(t.space(4)).py(t.space(3)).child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("docStyle.body"))).child(self.docs_style.clone()).into_any_element()],
+                (!q.is_empty()).then(|| i.t("docStyle.section")),
+                div().flex().flex_col().gap(t.space(3)).child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("docStyle.body"))).child(self.docs_style.clone()).into_any_element(),
             ));
         }
         if show("models") && matches_q(&q, &[&i.t("settings.models"), &i.t("ms.defaults"), &i.t("ms.providers"), &i.t("acp.title"), &i.t("acp.keywords")]) {
@@ -509,8 +525,6 @@ impl Render for SettingsPage {
                 let items = subs.iter().map(|(id, k, ic)| TabItem { value: SharedString::from(*id), label: SharedString::from(i.t(k)), icon: Some(*ic), disabled: false }).collect();
                 rows.push(
                     div()
-                        .px(t.space(4))
-                        .py(t.space(3))
                         .child(div().id("ms-tabs-scroll").w_full().overflow_x_scroll().flex().items_start().child(tabs("ms-tabs", items, self.models_tab).on_change(move |v, _, cx| {
                             me.update(cx, |s, cx| {
                                 s.models_tab = match v.as_ref() {
@@ -527,19 +541,19 @@ impl Render for SettingsPage {
             }
             let on = |id: &str| searching || self.models_tab == id;
             if on("agents") {
-                rows.push(div().px(t.space(4)).py(t.space(3)).child(self.agents.clone()).into_any_element());
+                rows.push(self.agents.clone().into_any_element());
             }
             if on("providers") {
-                rows.push(div().px(t.space(4)).py(t.space(3)).child(self.providers.clone()).into_any_element());
+                rows.push(self.providers.clone().into_any_element());
             }
             if on("defaults") {
-                rows.push(div().px(t.space(4)).py(t.space(3)).child(self.models_sec.clone()).into_any_element());
+                rows.push(self.models_sec.clone().into_any_element());
             }
-            content = content.child(group(&t, i.t("settings.models"), rows));
+            content = content.child(block(&t, searching.then(|| i.t("settings.models")), div().flex().flex_col().gap(t.space(4)).children(rows).into_any_element()));
         }
 
         if show("engines") && matches_q(&q, &[&i.t("settings.engines"), &i.t("remote.intro"), &i.t("remote.add")]) {
-            content = content.child(group(&t, i.t("settings.engines"), vec![div().px(t.space(4)).py(t.space(3)).child(self.remote.clone()).into_any_element()]));
+            content = content.child(block(&t, (!q.is_empty()).then(|| i.t("settings.engines")), self.remote.clone().into_any_element()));
         }
 
         for (sec, key, body, el) in [
@@ -547,12 +561,12 @@ impl Render for SettingsPage {
             ("automation", "settings.more.automation", "settings.more.automationBody", self.automation.clone().into_any_element()),
         ] {
             if show(sec) && matches_q(&q, &[&i.t(key), &i.t(body), &i.t(if sec == "memory" { "mem.title" } else { "auto.title" })]) {
-                content = content.child(group(&t, i.t(key), vec![div().px(t.space(4)).py(t.space(3)).child(el).into_any_element()]));
+                content = content.child(block(&t, (!q.is_empty()).then(|| i.t(key)), el));
             }
         }
 
         if show("skills") && matches_q(&q, &[&i.t("settings.skills"), &i.t("skills.keywords")]) {
-            content = content.child(group(&t, i.t("settings.skills"), vec![div().px(t.space(4)).py(t.space(3)).child(self.skills.clone()).into_any_element()]));
+            content = content.child(block(&t, (!q.is_empty()).then(|| i.t("settings.skills")), self.skills.clone().into_any_element()));
         }
 
         if show("data") && matches_q(&q, &[&i.t("settings.data"), &i.t("settings.export"), &i.t("settings.import"), &i.t("settings.resetAll")]) {
@@ -646,7 +660,7 @@ impl Render for SettingsPage {
                     .when(self.show_json, |d| d.child(card(&t, SurfaceKind::Inset).p(t.space(3)).code(&t).child(json)))
                     .into_any_element(),
             ];
-            content = content.child(group(&t, i.t("settings.data"), rows));
+            content = content.child(group(&t, if q.is_empty() { String::new() } else { i.t("settings.data") }, rows));
         }
 
         div()

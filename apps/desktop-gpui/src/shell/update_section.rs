@@ -4,7 +4,7 @@
 use crate::core::update::{release_version, Disabled, Phase, Updater};
 use crate::i18n::I18n;
 use crate::theme::Theme;
-use crate::ui::{badge, button, BadgeTone, ButtonVariant, ControlSize, TypeExt};
+use crate::ui::{badge, button, settings_group, BadgeTone, ButtonVariant, ControlSize, TypeExt};
 use gpui::{div, prelude::*, Context, Entity, FontWeight, IntoElement, Window};
 
 pub struct UpdateSection {
@@ -77,13 +77,14 @@ impl Render for UpdateSection {
             .flex()
             .flex_col()
             .gap(t.space(2))
+            .px(t.space(4))
             .py(t.space(3))
             .child(head)
             .child(div().small(&t).text_color(if matches!(phase, Phase::Error(_)) { t.colors.danger } else { t.colors.fg_muted }).child(status));
 
         if let Phase::Downloading { done, total, .. } = &phase {
             let p = if *total > 0 { (*done as f32 / *total as f32).clamp(0., 1.) } else { 0. };
-            col = col.child(div().h(t.space(1)).w_full().rounded_full().bg(t.colors.segment).child(div().h_full().w(gpui::relative(p)).rounded_full().bg(t.colors.fg)));
+            col = col.child(crate::ui::progress_bar_colored(&t, p, t.colors.fg));
         }
         if let Phase::Ready { notes, .. } = &phase {
             if !notes.trim().is_empty() {
@@ -116,6 +117,7 @@ impl Render for UpdateSection {
             );
             col = col.child(actions);
         }
-        col
+        // v2: satu kartu "Pembaruan" dengan judul di luar kartu.
+        settings_group(&t, i.t("update.title"), None, vec![col.into_any_element()])
     }
 }

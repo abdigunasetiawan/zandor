@@ -3,7 +3,7 @@
 use super::browser_agent as ba;
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
-use crate::ui::{button, dialog, icon_button, ButtonVariant, ControlSize, InputChanged, InputSubmit, TextInput, TypeExt};
+use crate::ui::{button, dialog, icon_button, settings_group, ButtonVariant, ControlSize, InputChanged, InputSubmit, TextInput, TypeExt};
 use gpui::{div, prelude::*, AnyElement, Context, Entity, IntoElement, SharedString, Window};
 
 /// Jawab permintaan aksi yang sedang tampil lalu tutup dialognya.
@@ -145,12 +145,15 @@ fn item_row(t: &Theme, id: SharedString, text: String, remove_label: String, on_
         .id(SharedString::from(format!("{id}-row")))
         .flex()
         .items_center()
+        .group("bset-item")
         .gap(t.space(2))
+        .h(t.rem(rem::CONTROL_MD))
         .pl(t.space(2))
         .rounded(t.rem(rem::RADIUS_MD))
         .hover(|s| s.bg(t.colors.hover))
         .child(div().flex_1().min_w_0().truncate().font_family(t.font_code.clone()).code(t).child(text))
-        .child(icon_button(id, "trash", remove_label).size(ControlSize::Sm).variant(ButtonVariant::Ghost).on_click(move |_, _, cx| on_remove(cx)))
+        // K9: hapus = ikon × yang hanya tampak saat baris di-hover.
+        .child(div().opacity(0.).group_hover("bset-item", |s| s.opacity(1.)).child(icon_button(id, "x", remove_label).size(ControlSize::Sm).variant(ButtonVariant::Ghost).on_click(move |_, _, cx| on_remove(cx))))
 }
 
 impl Render for BrowserAgentSection {
@@ -198,56 +201,74 @@ impl Render for BrowserAgentSection {
             }));
         }
 
-        div()
-            .flex()
-            .flex_col()
-            .gap(t.space(2))
-            .child(heading(i.t("bset.domains")))
-            .child(muted(i.t("bset.domainsBody")))
-            .child(label(i.t("bset.always")))
-            .child(always_list)
-            .child(
-                div()
+        // v2: dua grup pengaturan (judul di luar kartu), setiap baris berpadding seragam, tombol setinggi input.
+        let row = |el: gpui::Div| el.px(t.space(4)).py(t.space(3)).into_any_element();
+        let domains = settings_group(
+            &t,
+            i.t("bset.domains"),
+            Some(i.t("bset.domainsBody").into()),
+            vec![
+                row(div()
                     .flex()
-                    .items_center()
+                    .flex_col()
                     .gap(t.space(2))
-                    .child(div().flex_1().min_w_0().child(self.domain.clone()))
-                    .child(button("bset-add-domain").label(i.t("bset.add")).size(ControlSize::Sm).on_click(cx.listener(|s, _, _, cx| s.add_domain(cx)))),
-            )
-            .children(err(self.domain_err.clone()))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(t.space(2))
-                    .child(div().flex_1().child(label(i.t("bset.session"))))
+                    .child(label(i.t("bset.always")))
+                    .child(always_list)
                     .child(
-                        button("bset-clear-session")
-                            .label(i.t("bset.clearSession"))
-                            .size(ControlSize::Sm)
-                            .variant(ButtonVariant::Ghost)
-                            .disabled(!has_session)
-                            .on_click(cx.listener(|_, _, _, cx| {
-                                ba::clear_session_domains();
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .child(session_list)
-            .child(div().h(t.space(3)))
-            .child(heading(i.t("bset.secrets")))
-            .child(muted(i.t("bset.secretsBody")))
-            .child(muted(i.t("bset.secretsPlain")))
-            .child(secret_list)
-            .child(
-                div()
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(t.space(2))
+                            .child(div().flex_1().min_w_0().child(self.domain.clone()))
+                            .child(button("bset-add-domain").label(i.t("bset.add")).match_input().on_click(cx.listener(|s, _, _, cx| s.add_domain(cx)))),
+                    )
+                    .children(err(self.domain_err.clone()))),
+                row(div()
                     .flex()
-                    .items_center()
+                    .flex_col()
                     .gap(t.space(2))
-                    .child(div().w(t.rem(9.)).flex_none().child(self.secret_name.clone()))
-                    .child(div().flex_1().min_w_0().child(self.secret_value.clone()))
-                    .child(button("bset-add-secret").label(i.t("bset.save")).size(ControlSize::Sm).on_click(cx.listener(|s, _, _, cx| s.add_secret(cx)))),
-            )
-            .children(err(self.secret_err.clone()))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(t.space(2))
+                            .child(div().flex_1().child(label(i.t("bset.session"))))
+                            .child(
+                                button("bset-clear-session")
+                                    .label(i.t("bset.clearSession"))
+                                    .variant(ButtonVariant::Ghost)
+                                    .disabled(!has_session)
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        ba::clear_session_domains();
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(session_list)),
+            ],
+        );
+        let secrets = settings_group(
+            &t,
+            i.t("bset.secrets"),
+            Some(i.t("bset.secretsBody").into()),
+            vec![row(div()
+                .flex()
+                .flex_col()
+                .gap(t.space(2))
+                .child(secret_list)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(t.space(2))
+                        .child(div().w(t.rem(10.)).flex_none().child(self.secret_name.clone()))
+                        .child(div().flex_1().min_w_0().child(self.secret_value.clone()))
+                        .child(button("bset-add-secret").label(i.t("bset.save")).match_input().on_click(cx.listener(|s, _, _, cx| s.add_secret(cx)))),
+                )
+                .children(err(self.secret_err.clone()))
+                .child(muted(i.t("bset.secretsPlain"))))],
+        );
+        let _ = heading;
+        div().flex().flex_col().child(domains).child(secrets)
     }
 }

@@ -5,7 +5,7 @@ use crate::core::chat_store::{read_pref, write_pref};
 use crate::core::settings::SettingsStore;
 use crate::i18n::I18n;
 use crate::theme::Theme;
-use crate::ui::{button, ButtonVariant, ControlSize, InputChanged, TextInput, ToastInput, ToastTone, Toasts, TypeExt};
+use crate::ui::{banner, button, settings_group, BannerTone, ButtonVariant, ControlSize, InputChanged, TextInput, ToastInput, ToastTone, Toasts, TypeExt};
 use crate::voice_models::{self, DlEvent};
 use gpui::{div, prelude::*, AnyElement, Context, Entity, FontWeight, IntoElement, SharedString, Window};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -130,13 +130,8 @@ impl Render for VoiceSection {
         let i = cx.global::<I18n>().clone();
         let model = SettingsStore::global(cx).read(cx).str("voiceModel");
         let ready = crate::voice_stt::model_ready(&model);
-        let mut status = i.tp(if ready { "voice.modelReady" } else { "voice.modelMissing" }, &[("model", &model)]);
-        if !ready {
-            // Sebutkan path yang dicek supaya salah folder data langsung terlihat.
-            if let Some(p) = crate::voice_stt::model_path(&model) {
-                status = format!("{status} ({})", p.display());
-            }
-        }
+        let status = i.tp(if ready { "voice.modelReady" } else { "voice.modelMissing" }, &[("model", &model)]);
+
 
         // Baris unduhan: progres + Batal (berjalan), atau tombol Unduh (model belum ada), atau tidak ada (siap).
         let action: Option<AnyElement> = if let Some(d) = &self.dl {
@@ -173,24 +168,39 @@ impl Render for VoiceSection {
             None
         };
 
-        let field = |title: String, help: String, input: Entity<TextInput>| {
+        // v2: satu grup "Dikte suara" — status model sebagai callout bernada (path teknis di keterangan kecil saja),
+        // kosakata & kamus koreksi sebagai baris bertumpuk di kartu yang sama (tidak tercerai-berai).
+        let stacked = |title: String, help: String, input: Entity<TextInput>| {
             div()
                 .flex()
                 .flex_col()
                 .gap(t.space(1))
+                .px(t.space(4))
+                .py(t.space(3))
                 .child(div().font_weight(FontWeight::MEDIUM).child(title))
                 .child(div().small(&t).text_color(t.colors.fg_muted).child(help))
-                .child(div().mt(t.space(1)).child(input))
+                .child(div().mt(t.space(2)).child(input))
+                .into_any_element()
         };
-        div()
+        let tone = if ready { BannerTone::Success } else { BannerTone::Warning };
+        let status_row = div()
+            .px(t.space(4))
+            .py(t.space(3))
             .flex()
             .flex_col()
-            .gap(t.space(4))
-            .py(t.space(3))
-            .child(div().small(&t).text_color(if ready { t.colors.fg_muted } else { t.colors.warning }).child(SharedString::from(status)))
-            .children(action)
+            .gap(t.space(2))
+            .child(banner(tone, SharedString::from(status)).when_some(action, |b, a| b.action(a)))
             .children(self.dl_error.as_ref().map(|e| div().small(&t).text_color(t.colors.danger).child(i.tp("voice.downloadFailed", &[("error", e)]))))
-            .child(field(i.t("voice.vocabulary"), i.t("voice.vocabularyHelp"), self.vocab.clone()))
-            .child(field(i.t("voice.corrections"), i.t("voice.correctionsHelp"), self.corrections.clone()))
+            .into_any_element();
+        settings_group(
+            &t,
+            i.t("voice.section"),
+            None,
+            vec![
+                status_row,
+                stacked(i.t("voice.vocabulary"), i.t("voice.vocabularyHelp"), self.vocab.clone()),
+                stacked(i.t("voice.corrections"), i.t("voice.correctionsHelp"), self.corrections.clone()),
+            ],
+        )
     }
 }

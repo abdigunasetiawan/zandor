@@ -902,20 +902,24 @@ pub fn settings_group(
     for (n, r) in rows.into_iter().enumerate() {
         box_card = box_card.child(div().when(n > 0, |d| d.border_t_1().border_color(t.colors.border_soft)).child(r));
     }
+    let title: SharedString = title.into();
+    let has_head = !title.is_empty() || desc.is_some();
     div()
         .flex()
         .flex_col()
         .gap(t.space(2))
-        .mb(t.space(4))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(t.rem(0.125))
-                .px(t.space(1))
-                .child(div().typo(t, H3).text_color(t.colors.fg).child(title.into()))
-                .children(desc.map(|d| div().small(t).text_color(t.colors.fg_muted).child(d))),
-        )
+        .mb(t.space(6))
+        .when(has_head, |d| {
+            d.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(t.rem(0.125))
+                    .px(t.space(1))
+                    .when(!title.is_empty(), |d| d.child(div().typo(t, H3).text_color(t.colors.fg).child(title)))
+                    .children(desc.map(|d| div().small(t).text_color(t.colors.fg_muted).child(d))),
+            )
+        })
         .child(box_card)
         .into_any_element()
 }
