@@ -748,7 +748,7 @@ impl ChatPanel {
                         .rounded(t.rem(rem::RADIUS_MD))
                         .cursor_pointer()
                         .hover(|s| s.bg(t.colors.hover))
-                        .when(selected, |d| d.bg(t.colors.active).font_weight(FontWeight::MEDIUM))
+                        .when(selected, |d| d.bg(t.colors.active))
                         .on_click(cx.listener(move |s, _, _, cx| {
                             let v = (!v_click.is_empty()).then(|| v_click.clone());
                             match (s.child_sid(cx), s.picker_model(cx).0) {
@@ -764,8 +764,8 @@ impl ChatPanel {
                                 .flex_none()
                                 .items_center()
                                 .gap(t.space(1))
-                                .when(is_def, |d| d.child(div().small(t).text_color(t.colors.fg_subtle).child(def_tag)))
-                                .when(selected, |d| d.child(icon("check").size(IconSize::Sm).color(t.colors.fg))),
+                                .when(is_def, |d| d.child(crate::ui::badge(def_tag)))
+                                .when(selected, |d| d.child(icon("check").size(IconSize::Sm).color(t.colors.focus))),
                         )
                 }))
                 .into_any_element()
