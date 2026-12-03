@@ -1,21 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="440" height="96" viewBox="0 0 440 96">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#2563EB"/>
-      <stop offset="1" stop-color="#7C3AED"/>
-    </linearGradient>
-    <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.22"/>
-      <stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0"/>
+    <linearGradient id="win" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3CCBF4"/>
+      <stop offset="1" stop-color="#0067C0"/>
     </linearGradient>
   </defs>
-  <rect width="440" height="96" rx="20" fill="url(#bg)"/>
-  <rect width="440" height="96" rx="20" fill="url(#shine)"/>
-  <rect x="20" y="16" width="64" height="64" rx="14" fill="#FFFFFF"/>
-  <rect x="31" y="27" width="20" height="20" fill="#F25022"/>
-  <rect x="53" y="27" width="20" height="20" fill="#7FBA00"/>
-  <rect x="31" y="49" width="20" height="20" fill="#00A4EF"/>
-  <rect x="53" y="49" width="20" height="20" fill="#FFB900"/>
-  <text x="104" y="44" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="27" font-weight="700" fill="#FFFFFF">Download for Windows</text>
-  <text x="104" y="70" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="16" fill="#FFFFFF" fill-opacity="0.85">Latest installer · Windows 10/11 x64</text>
+  <rect width="440" height="96" rx="20" fill="#000000"/>
+  <rect x="0.5" y="0.5" width="439" height="95" rx="19.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.18"/>
+  <g fill="url(#win)">
+    <rect x="28" y="24" width="23" height="23" rx="1.5"/>
+    <rect x="53" y="24" width="23" height="23" rx="1.5"/>
+    <rect x="28" y="49" width="23" height="23" rx="1.5"/>
+    <rect x="53" y="49" width="23" height="23" rx="1.5"/>
+  </g>
+  <text x="100" y="44" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="27" font-weight="700" fill="#FFFFFF">Download for Windows</text>
+  <text x="100" y="70" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="16" fill="#FFFFFF" fill-opacity="0.7">Latest installer · Windows 10/11 x64</text>
 </svg>
