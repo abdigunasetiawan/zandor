@@ -254,7 +254,7 @@ impl SkillsSection {
             };
             zrows.push(skill_row(t, &name, &desc, None, action, confirming).into_any_element());
         }
-        col = col.child(crate::ui::settings_group(t, i.t("skills.zandor"), None, zrows));
+        col = col.child(crate::ui::list_group(t, i.t("skills.zandor"), None, zrows));
 
         // Sumber luar: satu kartu, satu baris per sumber.
         let mut srows: Vec<gpui::AnyElement> = vec![];
@@ -478,7 +478,6 @@ fn skill_row(t: &Theme, name: &str, desc: &str, extra: Option<gpui::AnyElement>,
         .px(t.space(4))
         .py(t.space(2))
         .min_h(t.rem(3.25))
-        .hover(|d| d.bg(t.colors.hover))
         .child(crate::ui::icon("file_text").size(crate::ui::IconSize::Md).color(t.colors.fg_muted))
         .child(div().flex_1().min_w_0().child(div().truncate().child(name.to_string())).when(!desc.is_empty(), |d| d.child(div().truncate().small(t).text_color(t.colors.fg_muted).child(desc.to_string()))))
         .children(extra)

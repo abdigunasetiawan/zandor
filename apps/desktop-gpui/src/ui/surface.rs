@@ -898,9 +898,32 @@ pub fn settings_group(
     desc: Option<SharedString>,
     rows: Vec<AnyElement>,
 ) -> AnyElement {
+    group_card(t, title, desc, rows, false)
+}
+
+/// Seperti [`settings_group`], tetapi tiap baris mendapat latar hover. Latar hover dipasang di pembungkus baris
+/// dengan radius bersarang di baris pertama/terakhir (GPUI tidak memotong anak mengikuti sudut bulat), jadi baris
+/// yang dimasukkan JANGAN memasang `.hover(bg)` sendiri.
+pub fn list_group(
+    t: &Theme,
+    title: impl Into<SharedString>,
+    desc: Option<SharedString>,
+    rows: Vec<AnyElement>,
+) -> AnyElement {
+    group_card(t, title, desc, rows, true)
+}
+
+fn group_card(t: &Theme, title: impl Into<SharedString>, desc: Option<SharedString>, rows: Vec<AnyElement>, hoverable: bool) -> AnyElement {
     let mut box_card = surface(t, SurfaceKind::Chrome).flex().flex_col().overflow_hidden();
+    let last = rows.len().saturating_sub(1);
+    let inner = t.rem(rem::RADIUS_LG) - gpui::px(1.);
     for (n, r) in rows.into_iter().enumerate() {
-        box_card = box_card.child(div().when(n > 0, |d| d.border_t_1().border_color(t.colors.border_soft)).child(r));
+        box_card = box_card.child(
+            div()
+                .when(n > 0, |d| d.border_t_1().border_color(t.colors.border_soft))
+                .when(hoverable, |d| d.hover(|d| d.bg(t.colors.hover)).when(n == 0, |d| d.rounded_t(inner)).when(n == last, |d| d.rounded_b(inner)))
+                .child(r),
+        );
     }
     let title: SharedString = title.into();
     let has_head = !title.is_empty() || desc.is_some();

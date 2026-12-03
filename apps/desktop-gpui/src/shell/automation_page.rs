@@ -251,7 +251,6 @@ impl Render for AutomationPage {
                     .gap(t.space(3))
                     .px(t.space(4))
                     .py(t.space(3))
-                    .hover(|d| d.bg(t.colors.hover))
                     .child(
                         div()
                             .flex()
@@ -293,7 +292,7 @@ impl Render for AutomationPage {
             );
         }
         if !rows.is_empty() {
-            body = body.child(crate::ui::settings_group(&t, "", None, rows));
+            body = body.child(crate::ui::list_group(&t, "", None, rows));
         }
 
         let embedded = self.embedded;
