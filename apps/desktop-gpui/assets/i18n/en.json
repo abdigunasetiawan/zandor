@@ -2395,5 +2395,8 @@
  "mem.settings.colProject": "Project",
  "auto.emptyBody": "Run a prompt automatically on a schedule, e.g. summarize commits every morning or check dependencies weekly.",
  "settings.advanced": "Advanced",
- "chat.mode.default": "Default"
+ "chat.mode.default": "Default",
+ "notes.memoryOpen": "Memory settings",
+ "notes.saving": "Saving…",
+ "notes.autosaved": "Saved automatically"
 }

@@ -9,7 +9,7 @@ use crate::core::mem;
 use crate::core::projects::ProjectStore;
 use crate::i18n::I18n;
 use crate::theme::Theme;
-use crate::ui::{button, icon, icon_button, tabs, ButtonVariant, ControlSize, IconSize, InputChanged, TabItem, TextInput, Toasts, ToastInput, ToastTone, TypeExt};
+use crate::ui::{banner, button, icon_button, BannerTone, tabs, ButtonVariant, ControlSize, InputChanged, TabItem, TextInput, TypeExt};
 use gpui::{div, prelude::*, Context, Entity, IntoElement, Window};
 
 /// Naik setiap kali catatan ditulis dari luar panel (mis. menu pesan) agar panel memuat ulang.
@@ -52,6 +52,7 @@ pub struct NotesPanel {
     base: String,
     dirty: bool,
     error: Option<String>,
+    save_gen: u64,
 }
 
 impl NotesPanel {
@@ -65,6 +66,21 @@ impl NotesPanel {
         });
         cx.subscribe(&editor, |s, _, _: &InputChanged, cx| {
             s.dirty = s.editor.read(cx).text() != s.base.as_str();
+            if s.dirty {
+                // v2: simpan otomatis ±0,8 dtk setelah berhenti mengetik (tanpa tombol Simpan).
+                s.save_gen += 1;
+                let tick = s.save_gen;
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(std::time::Duration::from_millis(800)).await;
+                    this.update(cx, |s, cx| {
+                        if s.save_gen == tick && s.dirty {
+                            s.save(cx);
+                        }
+                    })
+                    .ok();
+                })
+                .detach();
+            }
             cx.notify();
         })
         .detach();
@@ -78,7 +94,7 @@ impl NotesPanel {
             }
         })
         .detach();
-        let mut me = Self { scope: Scope::Session, target: Target::default(), editor, base: String::new(), dirty: false, error: None };
+        let mut me = Self { scope: Scope::Session, target: Target::default(), editor, base: String::new(), dirty: false, error: None, save_gen: 0 };
         me.target = Self::current_target(cx);
         if me.target.session.is_none() {
             me.scope = if me.target.project.is_some() { Scope::Project } else { Scope::Global };
@@ -151,7 +167,6 @@ impl NotesPanel {
                 self.base = text;
                 self.dirty = false;
                 self.error = None;
-                Toasts::show(ToastInput { tone: ToastTone::Success, ..ToastInput::new(i.t("mem.notes.saved")) }, cx);
             }
             Err(e) => self.error = Some(e),
         }
@@ -219,17 +234,12 @@ impl Render for NotesPanel {
         col = col.child(div().small(&t).text_color(t.colors.fg_muted).child(i.t(&hint_key)));
         if !self.memory_on() {
             col = col.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(t.space(2))
-                    .px(t.space(2))
-                    .py(t.space(1))
-                    .rounded(t.rem(crate::theme::rem::RADIUS_MD))
-                    .bg(t.colors.hover)
-                    .small(&t)
-                    .child(icon("triangle_alert").size(IconSize::Sm).color(t.colors.warning))
-                    .child(div().flex_1().min_w_0().text_color(t.colors.fg_muted).child(i.t("notes.memoryOff"))),
+                banner(BannerTone::Warning, i.t("notes.memoryOff")).action(
+                    button("notes-mem-open").label(i.t("notes.memoryOpen")).variant(ButtonVariant::Outline).on_click(|_, _, cx| {
+                        let app = crate::shell::state::AppState::global(cx);
+                        app.update(cx, |a, cx| a.push("/settings/memory", cx));
+                    }),
+                ),
             );
         }
         let empty = self.editor.read(cx).text().is_empty();
@@ -245,7 +255,7 @@ impl Render for NotesPanel {
                 .rounded(t.rem(crate::theme::rem::RADIUS_MD))
                 .bg(t.colors.surface)
                 .border_1()
-                .border_color(if self.error.is_some() { t.colors.danger } else { t.colors.border_soft })
+                .border_color(if self.error.is_some() { t.colors.danger } else { t.colors.border })
                 .code(&t)
                 .child(self.editor.clone())
                 .when(empty, |d| d.child(div().absolute().top(t.space(2)).left(t.space(2)).text_color(t.colors.fg_subtle).child(i.t("notes.empty")))),
@@ -259,9 +269,7 @@ impl Render for NotesPanel {
                 .flex()
                 .items_center()
                 .gap(t.space(2))
-                .child(div().flex_1().small(&t).text_color(t.colors.fg_muted).child(if self.dirty { i.t("mem.notes.unsaved") } else { i.tp("mem.notes.count", &[("n", &chars.to_string())]) }))
-                .child(button("notes-revert").size(ControlSize::Sm).variant(ButtonVariant::Ghost).disabled(!self.dirty).label(i.t("notes.revert")).on_click(cx.listener(|s, _, _, cx| s.load(cx))))
-                .child(button("notes-save").size(ControlSize::Sm).variant(ButtonVariant::Solid).disabled(!self.dirty).label(i.t("mem.notes.save")).on_click(cx.listener(|s, _, _, cx| s.save(cx)))),
+                .child(div().flex_1().small(&t).text_color(t.colors.fg_muted).child(if self.dirty { i.t("notes.saving") } else { format!("{} · {}", i.t("notes.autosaved"), i.tp("mem.notes.count", &[("n", &chars.to_string())])) })),
         );
         div().size_full().flex().flex_col().child(bar).child(col).into_any_element()
     }

@@ -2395,5 +2395,8 @@
  "mem.settings.colProject": "Project",
  "auto.emptyBody": "Jalankan prompt otomatis sesuai jadwal, mis. merangkum commit setiap pagi atau mengecek dependensi tiap minggu.",
  "settings.advanced": "Lanjutan",
- "chat.mode.default": "Bawaan"
+ "chat.mode.default": "Bawaan",
+ "notes.memoryOpen": "Atur memori",
+ "notes.saving": "Menyimpan…",
+ "notes.autosaved": "Tersimpan otomatis"
 }
