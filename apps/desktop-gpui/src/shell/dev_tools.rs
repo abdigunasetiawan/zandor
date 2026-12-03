@@ -65,6 +65,21 @@ pub fn report(cx: &gpui::App) -> String {
         out.push_str(&format!("dependensi engine: {}\n", exists(&deps)));
         out.push_str(&format!("dependensi bawaan installer: {}\n", seed.as_deref().map(exists).unwrap_or("-")));
         out.push_str(&format!("penanda guard: {}\n", exists(&p.marker)));
+        if let Some(home) = std::env::var_os("USERPROFILE") {
+            out.push_str(&format!("~/.opencode: {}\n", exists(&Path::new(&home).join(".opencode"))));
+        }
+        // Log internal opencode (bootstrap instance) — kunci diagnosis saat engine "listening" tapi menggantung.
+        let dir = p.engine_root.join("data").join("opencode").join("log");
+        let newest = std::fs::read_dir(&dir).ok().and_then(|r| r.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "log")).max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok()));
+        if let Some(f) = newest {
+            let text = std::fs::read_to_string(f.path()).unwrap_or_default();
+            let lines: Vec<&str> = text.lines().collect();
+            out.push_str(&format!("\n[Log opencode — {}]\n", f.path().display()));
+            for l in &lines[lines.len().saturating_sub(60)..] {
+                out.push_str(&l.chars().take(300).collect::<String>());
+                out.push('\n');
+            }
+        }
     }
     let logs = st.manager.engine_logs();
     out.push_str(&format!("\n[Log engine — {} baris terakhir]\n", logs.len().min(80)));

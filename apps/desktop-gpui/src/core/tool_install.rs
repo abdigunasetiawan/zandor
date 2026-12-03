@@ -161,7 +161,8 @@ fn run(mut c: Command, prog: &Shared) -> Result<String, String> {
     let _ = (t1.join(), t2.join());
     let text = all.lock().unwrap().clone();
     // winget: "sudah terpasang" (0x8A15002B) bukan kegagalan.
-    if status.success() || text.contains("already installed") || text.contains("No newer package") {
+    // 0x8A15002B (-1978335189) = UPDATE_NOT_APPLICABLE: paket sudah terpasang (keluaran bisa berbahasa lain).
+    if status.success() || status.code() == Some(-1978335189) || text.contains("already installed") || text.contains("No newer package") {
         Ok(text)
     } else {
         let tail: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
