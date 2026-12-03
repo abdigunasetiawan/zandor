@@ -581,54 +581,55 @@ impl MemoryPage {
         let rel = self.note_rel.clone();
         let chars = self.note.read(cx).text().chars().count();
         let dirty = self.note_dirty;
-        card(t)
-            .gap(t.space(3))
-            .child(field(
+        // v2: satu kartu — baris File (dropdown), editor, lalu status + aksi.
+        let rows = vec![
+            crate::ui::settings_row(
                 t,
                 i.t("mem.notes.file"),
-                div().flex().flex_col().gap(t.space(1)).child(select("mem-file", items, self.note_rel.clone()).on_change(move |v, _, cx| {
+                Some(i.t("mem.notes.hint").into()),
+                select("mem-file", items, self.note_rel.clone()).on_change(move |v, _, cx| {
                     let v = v.to_string();
                     me.update(cx, |s, cx| {
                         s.note_rel = v;
                         s.load_note(cx);
                     })
                     .ok();
-                })).child(muted(t, i.t("mem.notes.hint"))),
-            ))
-            .child(
-                div()
-                    .id("mem-note")
-                    .min_h(t.rem(14.))
-                    .max_h(t.rem(32.))
-                    .overflow_y_scroll()
-                    .py(t.space(1))
-                    .border_t_1()
-                    .border_b_1()
-                    .border_color(if self.note_error.is_some() { t.colors.danger } else { t.colors.border_soft })
-                    .code(t)
-                    .child(self.note.clone()),
-            )
-            .children(self.note_error.clone().map(|e| err_note(t, e)))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(t.space(2))
-                    .child(button("mem-save").variant(ButtonVariant::Solid).disabled(!self.note_dirty).label(i.t("mem.notes.save")).on_click(cx.listener(|s, _, _, cx| s.save_note(cx))))
-                    .child(div().flex_1().child(muted(t, if dirty { i.t("mem.notes.unsaved") } else { i.tp("mem.notes.count", &[("n", &chars.to_string())]) })))
-                    .child(button("mem-del").variant(ButtonVariant::Danger).disabled(rel == mem::FILE_GLOBAL && empty).label(i.t("mem.notes.delete")).on_click(cx.listener(move |s, _, _, cx| {
-                        s.confirm = Some(Confirm::Note(rel.clone()));
-                        cx.notify();
-                    }))),
-            )
-            .into_any_element()
+                }),
+                None,
+            ),
+            div()
+                .id("mem-note")
+                .min_h(t.rem(14.))
+                .max_h(t.rem(32.))
+                .overflow_y_scroll()
+                .px(t.space(4))
+                .py(t.space(3))
+                .when(self.note_error.is_some(), |d| d.bg(t.colors.danger.opacity(0.06)))
+                .code(t)
+                .child(self.note.clone())
+                .into_any_element(),
+            div()
+                .flex()
+                .items_center()
+                .gap(t.space(2))
+                .px(t.space(4))
+                .py(t.space(3))
+                .child(div().flex_1().flex().flex_col().child(muted(t, if dirty { i.t("mem.notes.unsaved") } else { i.tp("mem.notes.count", &[("n", &chars.to_string())]) })).children(self.note_error.clone().map(|e| err_note(t, e))))
+                .child(button("mem-del").variant(ButtonVariant::Ghost).disabled(rel == mem::FILE_GLOBAL && empty).label(i.t("mem.notes.delete")).on_click(cx.listener(move |s, _, _, cx| {
+                    s.confirm = Some(Confirm::Note(rel.clone()));
+                    cx.notify();
+                })))
+                .child(button("mem-save").variant(ButtonVariant::Solid).disabled(!self.note_dirty).label(i.t("mem.notes.save")).on_click(cx.listener(|s, _, _, cx| s.save_note(cx))))
+                .into_any_element(),
+        ];
+        crate::ui::settings_group(t, "", None, rows)
     }
 
     fn queue_tab(&mut self, t: &Theme, i: &I18n, refs: &[ProjectRef], cx: &mut Context<Self>) -> AnyElement {
         let mut entries = self.queue.clone();
         entries.sort_by(|a, b| b["t"].as_f64().unwrap_or(0.).partial_cmp(&a["t"].as_f64().unwrap_or(0.)).unwrap_or(std::cmp::Ordering::Equal));
         if entries.is_empty() {
-            return muted(t, i.t("mem.queue.empty")).into_any_element();
+            return crate::ui::settings_group(t, "", None, vec![div().px(t.space(4)).py(t.space(3)).child(muted(t, i.t("mem.queue.empty"))).into_any_element()]);
         }
         let n_pending = entries.iter().filter(|e| e["status"] == "pending").count();
         let n_other = entries.len() - n_pending;
@@ -636,6 +637,7 @@ impl MemoryPage {
         entries.sort_by_key(|e| e["status"] != "pending");
         let mut col = div().flex().flex_col().gap(t.space(2));
         let mut shown_other = false;
+        let mut other_rows: Vec<AnyElement> = vec![];
         if n_pending > 0 {
             col = col.child(heading(t, i.tp("mem.queue.groupPending", &[("n", &n_pending.to_string())]), None));
         }
@@ -661,7 +663,7 @@ impl MemoryPage {
                 col = col.child(head);
             }
             let rm = id.clone();
-            let trash = icon_button(SharedString::from(format!("mq-rm-{id}")), "trash", i.t("mem.queue.removeTip")).size(ControlSize::Sm).variant(ButtonVariant::Ghost).on_click(cx.listener(move |s, _, _, cx| {
+            let trash = icon_button(SharedString::from(format!("mq-rm-{id}")), "close", i.t("mem.queue.removeTip")).size(ControlSize::Sm).variant(ButtonVariant::Ghost).on_click(cx.listener(move |s, _, _, cx| {
                 let rm = rm.clone();
                 s.drafts.remove(&rm);
                 s.mutate_queue(move |q| q.into_iter().filter(|e| e["id"] != rm.as_str()).collect(), cx);
@@ -680,18 +682,17 @@ impl MemoryPage {
                     Some(n) => format!("{n} — {}", e["description"].as_str().unwrap_or("")),
                     None => excerpt,
                 };
-                col = col.child(
+                other_rows.push(
                     div()
                         .flex()
                         .items_center()
                         .gap(t.space(3))
-                        .px(t.space(3))
-                        .py(t.space(1))
-                        .rounded(t.rem(rem::RADIUS_MD))
-                        .bg(t.colors.raised)
+                        .px(t.space(4))
+                        .py(t.space(2))
                         .child(meta)
                         .child(div().flex_1().min_w_0().truncate().small(t).text_color(t.colors.fg_muted).child(summary))
-                        .child(trash),
+                        .child(trash)
+                        .into_any_element(),
                 );
                 continue;
             }
@@ -744,6 +745,9 @@ impl MemoryPage {
             );
             col = col.child(c);
         }
+        if !other_rows.is_empty() {
+            col = col.child(crate::ui::list_group(t, "", None, other_rows));
+        }
         col.into_any_element()
     }
 
@@ -753,15 +757,16 @@ impl MemoryPage {
             groups.push(("project".into(), i.tp("mem.skills.project", &[("name", &r.name)]), Some(r.path.clone()), self.installed_projects.get(&r.path).cloned().unwrap_or_default()));
         }
         if groups.iter().all(|g| g.3.is_empty()) {
-            return muted(t, i.t("mem.skills.empty")).into_any_element();
+            return crate::ui::settings_group(t, "", None, vec![div().px(t.space(4)).py(t.space(3)).child(muted(t, i.t("mem.skills.empty"))).into_any_element()]);
         }
-        let mut col = div().flex().flex_col().gap(t.space(4));
+        let mut col = div().flex().flex_col();
         for (scope, title, project, skills) in groups.into_iter().filter(|g| !g.3.is_empty()) {
-            let mut sec = div().flex().flex_col().gap(t.space(2)).child(heading(t, format!("{title} ({})", skills.len()), None));
+            let sec_title = format!("{title} ({})", skills.len());
+            let mut sec: Vec<AnyElement> = vec![];
             for s in skills {
                 let k = format!("{scope}|{}|{}", project.clone().unwrap_or_default(), s.name);
                 let editing = self.skill_edits.contains_key(&k);
-                let mut c = card(t);
+                let mut c = div().flex().flex_col().gap(t.space(3)).px(t.space(4)).py(t.space(3));
                 let desc = crate::memory::read_skill(&skills_root(&scope, project.as_deref()), &s.name).ok().and_then(|md| mem::parse_skill_markdown(&md)).map(|p| p.description).filter(|d| !d.trim().is_empty()).unwrap_or_else(|| i.t("mem.skills.noDesc"));
                 let mut head = div().flex().items_center().gap(t.space(3)).child(crate::ui::icon("file_text").color(t.colors.fg_muted)).child(
                     div().flex_1().min_w_0().flex().flex_col().child(div().truncate().font_weight(FontWeight::MEDIUM).child(s.name.clone())).child(div().truncate().child(muted(t, desc))),
@@ -780,7 +785,7 @@ impl MemoryPage {
                     })));
                 }
                 let (sc, pj, nm) = (scope.clone(), project.clone(), s.name.clone());
-                head = head.child(icon_button(SharedString::from(format!("sk-del-{k}")), "trash", i.t("mem.skills.deleteTip")).size(ControlSize::Sm).variant(ButtonVariant::Ghost).on_click(cx.listener(move |me, _, _, cx| {
+                head = head.child(icon_button(SharedString::from(format!("sk-del-{k}")), "close", i.t("mem.skills.deleteTip")).size(ControlSize::Sm).variant(ButtonVariant::Ghost).on_click(cx.listener(move |me, _, _, cx| {
                     me.confirm = Some(Confirm::Skill { scope: sc.clone(), project: pj.clone(), name: nm.clone() });
                     cx.notify();
                 })));
@@ -801,9 +806,9 @@ impl MemoryPage {
                                 }))),
                         );
                 }
-                sec = sec.child(c);
+                sec.push(c.into_any_element());
             }
-            col = col.child(sec);
+            col = col.child(crate::ui::settings_group(t, sec_title, None, sec));
         }
         col.into_any_element()
     }
