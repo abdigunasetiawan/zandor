@@ -734,6 +734,16 @@ fn msg_theme(t: &Theme) -> Theme {
     m
 }
 
+/// Warna gelembung (pengguna, AI) dari pengaturan: `chatBubbleUser`/`chatBubbleAi` + `chatBubbleTransparency`
+/// (0 = buram, 100 = paling tembus; dibatasi 90% agar gelembung tetap terbaca bila diaktifkan).
+fn bubble_colors(t: &Theme, cx: &App) -> (gpui::Hsla, Option<gpui::Hsla>) {
+    let st = crate::core::settings::SettingsStore::global(cx).read(cx);
+    let tr = (st.num("chatBubbleTransparency") / 100.).clamp(0., 1.) as f32;
+    let bg = gpui::Hsla { a: t.colors.bubble.a * (1. - 0.9 * tr), ..t.colors.bubble };
+    let user = if st.bool("chatBubbleUser") { bg } else { gpui::transparent_black() };
+    (user, st.bool("chatBubbleAi").then_some(bg))
+}
+
 /// Lebar kolom isi chat (rem): gaya Tampilan, atau pengaturan chatWidth.
 fn chat_width(t: &Theme, cx: &App) -> f32 {
     t.chat.width.unwrap_or_else(|| match crate::core::settings::SettingsStore::global(cx).read(cx).str("chatWidth").as_str() {
@@ -816,13 +826,14 @@ impl ChatPanel {
         let streaming = c.active_ix == Some(k);
         let me = cx.entity().downgrade();
         let mut extra: Option<AnyElement> = None;
+        let (bub_user, bub_ai) = bubble_colors(&t, cx);
         let el = match m.info.role {
             Role::User => {
                 if let Some(card) = self.agent_result_msg(&t, i, &m.info.id, &crate::core::chat::message_text(m), cx) {
                     return wrap(div().w_full().mb(t.rem(t.chat.gap.unwrap_or(1.25))).child(card).into_any_element());
                 }
                 let tb = self.message_toolbar(&t, i, turn, &c.sid, &c.key, false, cx);
-                user_msg(&t, i, m, &c.dir, SharedString::from(format!("m-{}", m.info.id)), tb).unwrap_or_else(|| div().into_any_element())
+                user_msg(&t, i, m, &c.dir, SharedString::from(format!("m-{}", m.info.id)), tb, bub_user).unwrap_or_else(|| div().into_any_element())
             }
             Role::Assistant => {
                 let pid = m.info.provider_id.clone();
@@ -841,7 +852,12 @@ impl ChatPanel {
                         extra = Some(self.render_next_steps(&t, i, &c.sid, &ns, active, cx));
                     }
                 }
-                chat_parts::assistant_msg(&t, i, cx, &me, turn, &self.expanded, streaming, c.has_project, &c.dir, &provider_name, tb, &ctx)
+                let msg = chat_parts::assistant_msg(&t, i, cx, &me, turn, &self.expanded, streaming, c.has_project, &c.dir, &provider_name, tb, &ctx);
+                match bub_ai {
+                    // Gelembung AI (opsional): kartu lembut di belakang jawaban, berguna di atas dekorasi latar.
+                    Some(bg) => div().w_full().px(t.space(3)).py(t.space(2)).rounded(t.rem(rem::RADIUS_LG)).bg(bg).child(msg).into_any_element(),
+                    None => msg,
+                }
             }
         };
         let hl = self.focused_msg.as_deref() == Some(m.info.id.as_str());
@@ -858,7 +874,7 @@ impl ChatPanel {
     }
 }
 
-fn user_msg(t: &Theme, i: &I18n, m: &ChatMessage, dir: &str, id: SharedString, toolbar: AnyElement) -> Option<AnyElement> {
+fn user_msg(t: &Theme, i: &I18n, m: &ChatMessage, dir: &str, id: SharedString, toolbar: AnyElement, bubble_bg: gpui::Hsla) -> Option<AnyElement> {
     let text = message_text(m);
     let mut attachments: Vec<(String, Option<String>)> = Vec::new();
     for p in &m.parts {
@@ -898,7 +914,7 @@ fn user_msg(t: &Theme, i: &I18n, m: &ChatMessage, dir: &str, id: SharedString, t
         .px(t.space(3))
         .py(t.space(2))
         .rounded(t.rem(rem::RADIUS_LG))
-        .bg(t.colors.bubble);
+        .bg(bubble_bg);
     if !attachments.is_empty() {
         let cols = att_count.min(3) as u16;
         let mut chips = div().grid().grid_cols(cols).w_full().min_w_0().gap(t.space(1)).when(!text.is_empty(), |d| d.mb(t.space(2)));
@@ -993,6 +1009,7 @@ impl Render for ChatPanel {
         let cur = self.current(cx);
         // fokus otomatis ke composer saat sesi aktif berganti (mis. sesi baru)
         let cur_id = cur.as_ref().map(|c| c.1.clone());
+        chat_backdrop::on_session(cur_id.clone(), cx);
         if cur_id != self.focused_sid {
             if cur_id.is_some() {
                 let fh = gpui::Focusable::focus_handle(self.input.read(cx), cx);

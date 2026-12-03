@@ -64,10 +64,6 @@ impl Scene {
         !matches!(self, Scene::Fuji | Scene::Sunset)
     }
 
-    /// Adegan bernuansa malam (dipakai maskot otomatis: burung hantu).
-    pub fn is_night(self) -> bool {
-        matches!(self, Scene::Stars | Scene::Aurora | Scene::Fireworks | Scene::City | Scene::Room | Scene::Snow)
-    }
 }
 
 /// Adegan otomatis dari tanggal & jam lokal. Hujan sengaja tidak otomatis (butuh data cuaca; hanya manual).
@@ -99,6 +95,44 @@ pub fn resolve(setting: &str, month: u32, day: u32, hour: u32) -> Option<Scene> 
         "off" => None,
         "auto" => Some(auto_scene(month, day, hour)),
         s => Scene::from_id(s),
+    }
+}
+
+/// Undi adegan dari `seed`, selain `prev` (agar suasana benar-benar berganti).
+pub fn pick_other(seed: u32, prev: Option<Scene>) -> Scene {
+    let pool: Vec<Scene> = Scene::ALL.into_iter().filter(|s| Some(*s) != prev).collect();
+    pool[(rnd(seed, 991) * pool.len() as f32) as usize % pool.len()]
+}
+
+/// Tutup ulang keempat sudut `b` agar dekorasi tidak menyembul di luar sudut membulat panel: area di luar
+/// seperempat lingkaran berjari-jari `r` diisi warna latar `bg`, lalu garis tepi panel (`line`) digambar ulang.
+pub fn round_corners(b: Bounds<Pixels>, r: f32, bg: Hsla, line: Hsla, w: &mut Window) {
+    if r <= 0. {
+        return;
+    }
+    let (x0, y0) = (f32::from(b.origin.x), f32::from(b.origin.y));
+    let (x1, y1) = (x0 + f32::from(b.size.width), y0 + f32::from(b.size.height));
+    // (sudut, pusat lingkaran, sudut awal busur)
+    let corners = [((x0, y0), (x0 + r, y0 + r), std::f32::consts::PI), ((x1, y0), (x1 - r, y0 + r), -std::f32::consts::FRAC_PI_2), ((x1, y1), (x1 - r, y1 - r), 0.), ((x0, y1), (x0 + r, y1 - r), std::f32::consts::FRAC_PI_2)];
+    let n = 12;
+    for ((cx_, cy_), (ox, oy), a0) in corners {
+        let arc: Vec<Point<Pixels>> = (0..=n)
+            .map(|i| {
+                let a = a0 + std::f32::consts::FRAC_PI_2 * i as f32 / n as f32;
+                point(px(ox + a.cos() * r), px(oy + a.sin() * r))
+            })
+            .collect();
+        let mut pts = vec![point(px(cx_), px(cy_))];
+        pts.extend(arc.iter().copied());
+        poly(w, &pts, bg);
+        let mut pb = PathBuilder::stroke(px(1.));
+        pb.move_to(arc[0]);
+        for q in &arc[1..] {
+            pb.line_to(*q);
+        }
+        if let Ok(p) = pb.build() {
+            w.paint_path(p, line);
+        }
     }
 }
 
@@ -686,6 +720,14 @@ mod tests {
         assert_eq!(resolve("tidak-ada", 1, 1, 1), None);
         assert!(Scene::ALL.iter().all(|s| Scene::from_id(s.id()) == Some(*s)));
         assert!(!Scene::Fuji.animated() && Scene::Aurora.animated());
+    }
+
+    #[test]
+    fn undian_selalu_berganti() {
+        for seed in 0..200 {
+            let prev = Scene::ALL[(seed % 12) as usize];
+            assert_ne!(pick_other(seed, Some(prev)), prev);
+        }
     }
 
     #[test]

@@ -34,9 +34,36 @@ impl ChatBackdrop {
         use chrono::{Datelike, Timelike};
         let st = SettingsStore::global(cx).read(cx);
         let now = chrono::Local::now();
-        let scene = backdrop::resolve(&st.str("chatBackdrop"), now.month(), now.day(), now.hour());
+        let mut scene = backdrop::resolve(&st.str("chatBackdrop"), now.month(), now.day(), now.hour());
+        // Ganti suasana tiap sesi: latar diundi per sesi (maskot "Ikuti latar" ikut pasangannya).
+        if scene.is_some() && st.bool("chatBackdropShuffle") {
+            if let Some(sh) = cx.try_global::<Shuffle>() {
+                scene = Some(sh.scene);
+            }
+        }
         (scene, Mascot::resolve(&st.str("chatMascot"), scene), st.num("chatBackdropFps").max(0.) as u32)
     }
+}
+
+/// Latar hasil undian untuk sesi `key` (None = halaman sesi baru).
+struct Shuffle {
+    key: Option<String>,
+    scene: Scene,
+}
+impl gpui::Global for Shuffle {}
+
+/// Dipanggil panel chat tiap render: bila sesi aktif berganti (sesi baru dibuat/dibuka), undi latar baru yang
+/// berbeda dari sebelumnya. Tanpa efek bila opsi "Ganti suasana tiap sesi" mati.
+pub fn on_session(key: Option<String>, cx: &mut gpui::App) {
+    if !SettingsStore::global(cx).read(cx).bool("chatBackdropShuffle") {
+        return;
+    }
+    let prev = cx.try_global::<Shuffle>().map(|s| (s.key.clone(), s.scene));
+    if prev.as_ref().is_some_and(|(k, _)| *k == key) {
+        return;
+    }
+    let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(7);
+    cx.set_global(Shuffle { key, scene: backdrop::pick_other(seed, prev.map(|p| p.1)) });
 }
 
 /// Tinggi bagian maskot yang tampak di atas composer (rem); sisanya tersembunyi di balik composer.
@@ -79,13 +106,24 @@ impl Render for ChatBackdrop {
             .detach();
         }
         match (self.layer, scene, mascot) {
-            (Layer::Scene, Some(scene), _) => div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .child(canvas(|_, _, _| (), move |b, _, w, _| backdrop::paint(scene, b, dark, secs, w)).size_full())
-                .into_any_element(),
+            (Layer::Scene, Some(scene), _) => {
+                // GPUI tidak memotong anak mengikuti sudut membulat: sudut panel ditutup ulang (radius panel − border).
+                let (bg, line) = (t.colors.bg, t.colors.border_soft);
+                let r = f32::from(t.rem(crate::theme::rem::RADIUS_LG)) - 1.;
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .child(
+                        canvas(|_, _, _| (), move |b, _, w, _| {
+                            backdrop::paint(scene, b, dark, secs, w);
+                            backdrop::round_corners(b, r, bg, line, w);
+                        })
+                        .size_full(),
+                    )
+                    .into_any_element()
+            }
             (Layer::Mascot, _, Some(m)) => {
                 // mengintip dari balik tepi atas composer (digambar sebelum composer, jadi badan bawah tertutup)
                 let (mw, mh) = (t.rem(4.), t.rem(3.5));

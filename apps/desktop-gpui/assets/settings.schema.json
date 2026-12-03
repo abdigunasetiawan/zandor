@@ -441,6 +441,43 @@
         }
       }
     },
+    "chatBubbleUser": {
+      "type": "boolean",
+      "title": "Gelembung pesan Anda",
+      "description": "Tampilkan latar di belakang pesan yang Anda kirim.",
+      "default": true,
+      "x-zandor": {
+        "titleKey": "settings.chatBubbleUser",
+        "descriptionKey": "settings.chatBubbleUserBody",
+        "group": "chat"
+      }
+    },
+    "chatBubbleAi": {
+      "type": "boolean",
+      "title": "Gelembung jawaban AI",
+      "description": "Tampilkan latar di belakang jawaban AI agar mudah dibaca di atas dekorasi.",
+      "default": false,
+      "x-zandor": {
+        "titleKey": "settings.chatBubbleAi",
+        "descriptionKey": "settings.chatBubbleAiBody",
+        "group": "chat"
+      }
+    },
+    "chatBubbleTransparency": {
+      "type": "number",
+      "title": "Transparansi gelembung",
+      "description": "0 = buram, 100 = paling tembus.",
+      "minimum": 0,
+      "maximum": 100,
+      "default": 0,
+      "x-zandor": {
+        "titleKey": "settings.chatBubbleTransparency",
+        "descriptionKey": "settings.chatBubbleTransparencyBody",
+        "group": "chat",
+        "control": "slider",
+        "step": 5
+      }
+    },
     "chatBackdrop": {
       "type": "string",
       "title": "Dekorasi latar chat",
@@ -492,7 +529,11 @@
         "auto",
         "off",
         "owl",
-        "cat"
+        "cat",
+        "penguin",
+        "crab",
+        "turtle",
+        "frog"
       ],
       "default": "auto",
       "x-zandor": {
@@ -503,8 +544,23 @@
           "auto": "mascot.auto",
           "off": "backdrop.off",
           "owl": "mascot.owl",
-          "cat": "mascot.cat"
+          "cat": "mascot.cat",
+          "penguin": "mascot.penguin",
+          "crab": "mascot.crab",
+          "turtle": "mascot.turtle",
+          "frog": "mascot.frog"
         }
+      }
+    },
+    "chatBackdropShuffle": {
+      "type": "boolean",
+      "title": "Ganti suasana tiap sesi",
+      "description": "Setiap kali sesi baru dibuat atau dibuka, latar diundi ulang.",
+      "default": false,
+      "x-zandor": {
+        "titleKey": "settings.chatBackdropShuffle",
+        "descriptionKey": "settings.chatBackdropShuffleBody",
+        "group": "chat"
       }
     },
     "chatBackdropFps": {
