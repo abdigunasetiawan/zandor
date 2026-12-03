@@ -354,7 +354,9 @@ impl Theme {
     }
     pub fn space(&self, i: usize) -> Pixels {
         // Indeks di luar skala dijepit ke langkah terbesar (dulu panic → aplikasi crash).
-        debug_assert!(i < rem::SPACE.len(), "t.space({i}) di luar skala SPACE");
+        if i >= rem::SPACE.len() {
+            eprintln!("peringatan: t.space({i}) di luar skala SPACE");
+        }
         self.rem(rem::SPACE[i.min(rem::SPACE.len() - 1)])
     }
     /// Radius anak konsentris di dalam wadah beradius `outer_rem` dengan jarak `pad_rem`.
