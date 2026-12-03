@@ -398,6 +398,7 @@ impl Root {
                 set_setting("theme", serde_json::json!(if dark { "light" } else { "dark" }), cx);
             }
             "view.langId" | "view.langEn" => set_setting("language", serde_json::json!(if id == "view.langEn" { "en" } else { "id" }), cx),
+            m if m.starts_with("mascot.") => set_setting("chatMascot", serde_json::json!(&m["mascot.".len()..]), cx),
             b if b.starts_with("backdrop.") => set_setting("chatBackdrop", serde_json::json!(&b["backdrop.".len()..]), cx),
             "window.close" => window.remove_window(),
             // Layar penuh sungguhan (menutupi taskbar); tekan F11 lagi untuk keluar.

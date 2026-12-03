@@ -454,7 +454,12 @@
         "sunset",
         "rain",
         "snow",
-        "fireworks"
+        "fireworks",
+        "reef",
+        "room",
+        "beach",
+        "sakura",
+        "city"
       ],
       "default": "auto",
       "x-zandor": {
@@ -470,7 +475,35 @@
           "sunset": "backdrop.sunset",
           "rain": "backdrop.rain",
           "snow": "backdrop.snow",
-          "fireworks": "backdrop.fireworks"
+          "fireworks": "backdrop.fireworks",
+          "reef": "backdrop.reef",
+          "room": "backdrop.room",
+          "beach": "backdrop.beach",
+          "sakura": "backdrop.sakura",
+          "city": "backdrop.city"
+        }
+      }
+    },
+    "chatMascot": {
+      "type": "string",
+      "title": "Maskot di atas composer",
+      "description": "Teman kecil yang duduk di atas kolom pesan.",
+      "enum": [
+        "auto",
+        "off",
+        "owl",
+        "cat"
+      ],
+      "default": "auto",
+      "x-zandor": {
+        "titleKey": "settings.chatMascot",
+        "descriptionKey": "settings.chatMascotBody",
+        "group": "chat",
+        "enumLabelKeys": {
+          "auto": "mascot.auto",
+          "off": "backdrop.off",
+          "owl": "mascot.owl",
+          "cat": "mascot.cat"
         }
       }
     },

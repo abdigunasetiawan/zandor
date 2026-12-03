@@ -1,0 +1,159 @@
+//! Maskot kecil yang "duduk" di tepi atas composer (burung hantu, kucing). Digambar prosedural seperti
+//! `backdrop`, berkedip dan bergerak halus. Warna ilustrasi menyesuaikan tema terang/gelap.
+use super::backdrop::{dot, ellipse, poly, Scene};
+use gpui::{hsla, point, px, Bounds, Hsla, PathBuilder, Pixels, Window};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mascot {
+    Owl,
+    Cat,
+}
+
+impl Mascot {
+    /// `chatMascot`: auto → burung hantu untuk adegan malam, kucing selain itu.
+    pub fn resolve(setting: &str, scene: Option<Scene>) -> Option<Mascot> {
+        match setting {
+            "owl" => Some(Mascot::Owl),
+            "cat" => Some(Mascot::Cat),
+            "auto" => scene.map(|s| if s.is_night() { Mascot::Owl } else { Mascot::Cat }),
+            _ => None,
+        }
+    }
+}
+
+/// Kedipan: mata tertutup ±0,15 dtk tiap ~4 dtk (fase berbeda per maskot).
+fn eye_open(secs: f32, phase: f32) -> f32 {
+    let t = (secs + phase) % 4.2;
+    if t < 0.15 { (t / 0.075 - 1.).abs().max(0.08) } else { 1. }
+}
+
+pub fn paint(kind: Mascot, b: Bounds<Pixels>, dark: bool, secs: f32, w: &mut Window) {
+    let (x0, y0) = (f32::from(b.origin.x), f32::from(b.origin.y));
+    let (bw, bh) = (f32::from(b.size.width), f32::from(b.size.height));
+    // koordinat lokal 0..1 (alas = y 1.0, tepat di garis atas composer)
+    let p = |fx: f32, fy: f32| point(px(x0 + fx * bw), px(y0 + fy * bh));
+    let s = bh;
+    match kind {
+        Mascot::Owl => {
+            let body = if dark { hsla(0.07, 0.35, 0.42, 1.) } else { hsla(0.07, 0.4, 0.38, 1.) };
+            let belly = if dark { hsla(0.09, 0.35, 0.72, 1.) } else { hsla(0.09, 0.45, 0.78, 1.) };
+            let face = if dark { hsla(0.09, 0.3, 0.62, 1.) } else { hsla(0.09, 0.4, 0.7, 1.) };
+            // sedikit bergoyang
+            let sway = 0.015 * (secs * 1.1).sin();
+            let c = |fx: f32, fy: f32| p(fx + sway * (1. - fy), fy);
+            // telinga
+            poly(w, &[c(0.3, 0.3), c(0.34, 0.08), c(0.44, 0.24)], body);
+            poly(w, &[c(0.7, 0.3), c(0.66, 0.08), c(0.56, 0.24)], body);
+            // badan + perut
+            ellipse(w, c(0.5, 0.62), bw * 0.24, s * 0.38, body);
+            ellipse(w, c(0.5, 0.74), bw * 0.15, s * 0.22, belly);
+            for i in 0..3 {
+                let fy = 0.66 + i as f32 * 0.08;
+                let mut pb = PathBuilder::stroke(px(1.));
+                pb.move_to(c(0.44, fy));
+                pb.curve_to(c(0.56, fy), c(0.5, fy + 0.04));
+                if let Ok(path) = pb.build() {
+                    w.paint_path(path, Hsla { a: 0.5, ..body });
+                }
+            }
+            // wajah: dua cakram, mata besar berkedip
+            let er = s * 0.12;
+            let open = eye_open(secs, 0.0);
+            for fx in [0.4, 0.6] {
+                ellipse(w, c(fx, 0.4), er * 1.25, er * 1.25, face);
+                ellipse(w, c(fx, 0.4), er, er * open, hsla(0.14, 0.9, 0.62, 1.));
+                if open > 0.5 {
+                    // pupil mengikuti gerak pelan
+                    let look = 0.012 * (secs * 0.5).sin();
+                    dot(w, c(fx + look, 0.4), er * 0.5, hsla(0., 0., 0.08, 1.));
+                    dot(w, c(fx + look - 0.015, 0.37), er * 0.16, hsla(0., 0., 1., 0.9));
+                } else {
+                    let mut pb = PathBuilder::stroke(px(1.5));
+                    pb.move_to(c(fx - 0.06, 0.4));
+                    pb.line_to(c(fx + 0.06, 0.4));
+                    if let Ok(path) = pb.build() {
+                        w.paint_path(path, hsla(0., 0., 0.1, 1.));
+                    }
+                }
+            }
+            poly(w, &[c(0.47, 0.47), c(0.53, 0.47), c(0.5, 0.56)], hsla(0.1, 0.85, 0.5, 1.));
+            // kaki di garis composer
+            for fx in [0.43, 0.57] {
+                for d in [-0.025f32, 0., 0.025] {
+                    dot(w, p(fx + d, 0.98), s * 0.03, hsla(0.1, 0.8, 0.5, 1.));
+                }
+            }
+        }
+        Mascot::Cat => {
+            let fur = if dark { hsla(0.07, 0.15, 0.62, 1.) } else { hsla(0.0, 0.0, 0.22, 1.) };
+            let inner = hsla(0.97, 0.55, 0.72, 1.);
+            // ekor bergoyang di kanan
+            let wag = (secs * 1.6).sin();
+            let mut pb = PathBuilder::stroke(px((s * 0.07).max(3.)));
+            pb.move_to(p(0.66, 0.95));
+            pb.curve_to(p(0.88 + 0.06 * wag, 0.45), p(0.95, 0.95));
+            if let Ok(path) = pb.build() {
+                w.paint_path(path, fur);
+            }
+            // badan duduk + kepala
+            ellipse(w, p(0.47, 0.76), bw * 0.22, s * 0.25, fur);
+            let tilt = 0.01 * (secs * 0.7).sin();
+            let h = |fx: f32, fy: f32| p(fx + tilt, fy);
+            ellipse(w, h(0.47, 0.42), bw * 0.19, s * 0.2, fur);
+            // telinga
+            poly(w, &[h(0.31, 0.36), h(0.33, 0.12), h(0.44, 0.27)], fur);
+            poly(w, &[h(0.63, 0.36), h(0.61, 0.12), h(0.5, 0.27)], fur);
+            poly(w, &[h(0.34, 0.31), h(0.35, 0.18), h(0.41, 0.27)], inner);
+            poly(w, &[h(0.6, 0.31), h(0.59, 0.18), h(0.53, 0.27)], inner);
+            // mata berkedip
+            let open = eye_open(secs, 1.7);
+            let eye = hsla(0.3, 0.75, 0.55, 1.);
+            for fx in [0.4, 0.54] {
+                if open > 0.5 {
+                    ellipse(w, h(fx, 0.41), s * 0.05, s * 0.06 * open, eye);
+                    ellipse(w, h(fx, 0.41), s * 0.015, s * 0.05 * open, hsla(0., 0., 0.05, 1.));
+                } else {
+                    let mut pb = PathBuilder::stroke(px(1.5));
+                    pb.move_to(h(fx - 0.04, 0.41));
+                    pb.curve_to(h(fx + 0.04, 0.41), h(fx, 0.44));
+                    if let Ok(path) = pb.build() {
+                        w.paint_path(path, hsla(0., 0., if dark { 0.15 } else { 0.85 }, 1.));
+                    }
+                }
+            }
+            poly(w, &[h(0.45, 0.48), h(0.49, 0.48), h(0.47, 0.51)], inner);
+            // kumis
+            let whisk = Hsla { a: 0.7, ..hsla(0., 0., if dark { 0.9 } else { 0.75 }, 1.) };
+            for (dx, dy) in [(-1.0f32, -0.02f32), (-1.0, 0.02), (1.0, -0.02), (1.0, 0.02)] {
+                let mut pb = PathBuilder::stroke(px(0.8));
+                pb.move_to(h(0.47 + dx * 0.05, 0.5));
+                pb.line_to(h(0.47 + dx * 0.2, 0.5 + dy * 2.));
+                if let Ok(path) = pb.build() {
+                    w.paint_path(path, whisk);
+                }
+            }
+            // kaki depan
+            for fx in [0.41, 0.53] {
+                ellipse(w, p(fx, 0.97), bw * 0.05, s * 0.04, fur);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn maskot_otomatis() {
+        assert_eq!(Mascot::resolve("auto", Some(Scene::Stars)), Some(Mascot::Owl));
+        assert_eq!(Mascot::resolve("auto", Some(Scene::Beach)), Some(Mascot::Cat));
+        assert_eq!(Mascot::resolve("auto", None), None);
+        assert_eq!(Mascot::resolve("off", Some(Scene::Stars)), None);
+        assert_eq!(Mascot::resolve("cat", None), Some(Mascot::Cat));
+    }
+    #[test]
+    fn kedip_singkat() {
+        assert!(eye_open(1.0, 0.) == 1.);
+        assert!(eye_open(4.2 + 0.075, 0.) < 0.2);
+    }
+}

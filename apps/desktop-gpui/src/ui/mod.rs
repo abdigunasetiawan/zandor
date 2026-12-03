@@ -9,6 +9,7 @@ pub mod feedback;
 pub mod highlight;
 pub mod icon;
 pub mod markdown;
+pub mod mascot;
 pub mod text_select;
 pub mod math;
 pub mod menu;

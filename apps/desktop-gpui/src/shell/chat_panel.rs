@@ -80,6 +80,7 @@ struct VoiceRun {
 pub struct ChatPanel {
     app: Entity<AppState>,
     backdrop: Entity<chat_backdrop::ChatBackdrop>,
+    mascot: Entity<chat_backdrop::ChatBackdrop>,
     store: Entity<ProjectStore>,
     chat: Entity<ChatStore>,
     engine: Entity<EngineStatus>,
@@ -276,7 +277,8 @@ impl ChatPanel {
         .detach();
         cx.observe(&input, |_, _, cx| cx.notify()).detach();
         let mut me = Self {
-            backdrop: cx.new(chat_backdrop::ChatBackdrop::new),
+            backdrop: cx.new(|cx| chat_backdrop::ChatBackdrop::new(chat_backdrop::Layer::Scene, cx)),
+            mascot: cx.new(|cx| chat_backdrop::ChatBackdrop::new(chat_backdrop::Layer::Mascot, cx)),
             app,
             store,
             chat,
@@ -1437,7 +1439,7 @@ impl Render for ChatPanel {
                         .p(t.space(4))
                         .child(greeting(&t, i, engine_ready, cx))
                         .child(scope)
-                        .child(div().w_full().max_w(t.rem(cw * ratio)).child(composer))
+                        .child(div().relative().w_full().max_w(t.rem(cw * ratio)).child(self.mascot.clone()).child(composer))
                         .children(chips),
                 )
                 .children(att_dialog)
@@ -1604,7 +1606,7 @@ impl Render for ChatPanel {
             .child(self.backdrop.clone())
             .child(tabs_bar)
             .child(body)
-            .child(div().w_full().max_w(t.rem(cw * ratio)).mx_auto().child(composer))
+            .child(div().relative().w_full().max_w(t.rem(cw * ratio)).mx_auto().when(chat_backdrop::mascot_visible(cx), |d| d.mt(t.rem(chat_backdrop::MASCOT_PEEK_REM))).child(self.mascot.clone()).child(composer))
             .children(att_dialog)
             .children(revert_dialog)
             .children(clear_dialog)

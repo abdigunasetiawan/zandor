@@ -1,13 +1,23 @@
-//! Lapisan dekorasi latar panel chat (pengaturan `chatBackdrop` + `chatBackdropFps`).
-//! Entity terpisah agar hanya lapisan ini yang di-notify tiap frame. Animasi dibatasi fps pengaturan, berhenti saat
+//! Lapisan dekorasi panel chat: adegan latar (`chatBackdrop`) dan maskot di atas composer (`chatMascot`).
+//! Entity terpisah agar hanya lapisan ini yang di-notify tiap frame. Animasi dibatasi `chatBackdropFps`, membeku saat
 //! jendela tidak aktif, dan tidak berjalan sama sekali untuk adegan diam atau mode Hemat (0 fps).
 use crate::core::settings::SettingsStore;
 use crate::theme::Theme;
 use crate::ui::backdrop::{self, Scene};
+use crate::ui::mascot::{self, Mascot};
 use gpui::{canvas, div, prelude::*, Context, Window};
 use std::time::{Duration, Instant};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Layer {
+    /// Adegan penuh di belakang isi chat.
+    Scene,
+    /// Maskot kecil yang duduk di atas composer.
+    Mascot,
+}
+
 pub struct ChatBackdrop {
+    layer: Layer,
     /// Jam animasi: hanya maju saat jendela aktif, jadi adegan membeku saat dijeda.
     clock: f32,
     last: Instant,
@@ -15,31 +25,44 @@ pub struct ChatBackdrop {
 }
 
 impl ChatBackdrop {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(layer: Layer, cx: &mut Context<Self>) -> Self {
         cx.observe(&SettingsStore::global(cx), |_, _, cx| cx.notify()).detach();
-        Self { clock: 0., last: Instant::now(), pending: false }
+        Self { layer, clock: 0., last: Instant::now(), pending: false }
     }
 
-    fn scene(cx: &gpui::App) -> (Option<Scene>, u32) {
+    fn resolve(cx: &gpui::App) -> (Option<Scene>, Option<Mascot>, u32) {
         use chrono::{Datelike, Timelike};
         let st = SettingsStore::global(cx).read(cx);
         let now = chrono::Local::now();
-        (backdrop::resolve(&st.str("chatBackdrop"), now.month(), now.day(), now.hour()), st.num("chatBackdropFps").max(0.) as u32)
+        let scene = backdrop::resolve(&st.str("chatBackdrop"), now.month(), now.day(), now.hour());
+        (scene, Mascot::resolve(&st.str("chatMascot"), scene), st.num("chatBackdropFps").max(0.) as u32)
     }
+}
+
+/// Tinggi bagian maskot yang tampak di atas composer (rem); sisanya tersembunyi di balik composer.
+pub const MASCOT_PEEK_REM: f32 = 2.3;
+
+/// Apakah maskot sedang tampil (dipakai panel chat untuk memberi ruang di atas composer).
+pub fn mascot_visible(cx: &gpui::App) -> bool {
+    ChatBackdrop::resolve(cx).1.is_some()
 }
 
 impl Render for ChatBackdrop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (scene, fps) = Self::scene(cx);
-        let Some(scene) = scene else { return div().into_any_element() };
-        let dark = cx.global::<Theme>().dark;
-        let animate = scene.animated() && fps > 0;
-        // Mode Hemat: bingkai diam pada detik tetap agar adegan tetap terlihat utuh.
+        let (scene, mascot, fps) = Self::resolve(cx);
+        let t = cx.global::<Theme>().clone();
+        let dark = t.dark;
+        let animate = match (self.layer, scene, mascot) {
+            (Layer::Scene, Some(s), _) => s.animated() && fps > 0,
+            (Layer::Mascot, _, Some(_)) => fps > 0,
+            _ => return div().into_any_element(),
+        };
         let now = Instant::now();
         if window.is_window_active() {
             self.clock += (now - self.last).as_secs_f32().min(0.25);
         }
         self.last = now;
+        // Mode Hemat: bingkai diam pada detik tetap agar adegan tetap terlihat utuh.
         let secs = if animate { self.clock + 3.0 } else { 3.0 };
         if animate && !self.pending {
             self.pending = true;
@@ -55,12 +78,27 @@ impl Render for ChatBackdrop {
             })
             .detach();
         }
-        div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .child(canvas(|_, _, _| (), move |b, _, w, _| backdrop::paint(scene, b, dark, secs, w)).size_full())
-            .into_any_element()
+        match (self.layer, scene, mascot) {
+            (Layer::Scene, Some(scene), _) => div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .child(canvas(|_, _, _| (), move |b, _, w, _| backdrop::paint(scene, b, dark, secs, w)).size_full())
+                .into_any_element(),
+            (Layer::Mascot, _, Some(m)) => {
+                // mengintip dari balik tepi atas composer (digambar sebelum composer, jadi badan bawah tertutup)
+                let (mw, mh) = (t.rem(4.), t.rem(3.5));
+                div()
+                    .absolute()
+                    .top(-t.rem(MASCOT_PEEK_REM))
+                    .right(t.rem(2.5))
+                    .w(mw)
+                    .h(mh)
+                    .child(canvas(|_, _, _| (), move |b, _, w, _| mascot::paint(m, b, dark, secs, w)).size_full())
+                    .into_any_element()
+            }
+            _ => div().into_any_element(),
+        }
     }
 }
