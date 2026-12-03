@@ -67,7 +67,15 @@ website. Referensi (baca saja, nilai ditulis sendiri, ADR-009): `reference/t3cod
 ### Copywriting
 - Ramah pemula: judul baris kata benda singkat, **setiap baris punya deskripsi** satu kalimat manfaat.
 - Tanpa istilah teknis bocor (path, PID, nama API, format `{{x}}`, "opt-in", "tool call") — pindahkan ke tooltip/Lanjutan.
-- Tidak campur bahasa kecuali istilah di glosarium (`docs/redesign/rencana.md` §3.6). "Otomasi", bukan "Automasi".
+- **Bahasa Indonesia yang wajar, bukan terjemahan paksa.** Tulis seperti orang Indonesia melek teknologi berbicara. Bila
+  padanan Indonesia terdengar aneh, kaku, atau jarang dipakai, **biarkan istilah Inggris** yang sudah umum. Uji: "apakah
+  orang biasa akan bilang begitu?" Contoh pakai Inggris: *error* (bukan "galat"), *chat*, *skill*, *token*, *prompt*,
+  *agent*, *model*, *provider*, *engine*, *project*, *branch*, *commit*, *push*, *log*, *cache*, *update*, *login*,
+  *server*, *API key*, *download* bila "unduh" janggal di konteksnya. Contoh pakai Indonesia karena sudah wajar: pengaturan,
+  simpan, hapus, batal, cari, berkas/file, folder, tampilan, pemberitahuan/notifikasi, izin, riwayat, unggah.
+- Jangan mencampur dua istilah untuk satu hal (pilih satu dari glosarium `docs/redesign/rencana.md` §3.6 dan konsisten).
+  Istilah Inggris ditulis biasa (tanpa miring) dan mengikuti tata bahasa Indonesia ("skill terpasang", "error saat login").
+  "Otomasi", bukan "Automasi".
 - Format angka/tanggal mengikuti bahasa UI (koma desimal di ID). Elipsis "…" hanya untuk aksi yang membuka dialog.
 
 ## Langkah 1 — Inventaris: apakah sudah ada?
