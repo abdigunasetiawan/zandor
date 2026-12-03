@@ -56,6 +56,8 @@ pub struct MemorySettings {
     pub skill_creator_sessions: BTreeMap<String, bool>,
     /// Mode ala Hermes: skill dipasang langsung tanpa persetujuan per skill.
     pub skill_auto_install: bool,
+    /// Sumber skill di luar Zandor yang dinyalakan (id dari `skill_sources::SOURCES`).
+    pub skill_sources: Vec<String>,
 }
 
 fn bool_map(v: Option<&Value>) -> BTreeMap<String, bool> {
@@ -72,6 +74,7 @@ pub fn parse_settings(text: &str) -> MemorySettings {
         skill_creator_projects: bool_map(v.get("skillCreatorProjects")),
         skill_creator_sessions: bool_map(v.get("skillCreatorSessions")),
         skill_auto_install: v.get("skillAutoInstall") == Some(&Value::Bool(true)),
+        skill_sources: v.get("skillSources").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
     }
 }
 
@@ -84,6 +87,7 @@ pub fn serialize_settings(s: &MemorySettings) -> String {
         "skillCreatorProjects": s.skill_creator_projects,
         "skillCreatorSessions": s.skill_creator_sessions,
         "skillAutoInstall": s.skill_auto_install,
+        "skillSources": s.skill_sources,
     }))
     .unwrap_or_default()
 }

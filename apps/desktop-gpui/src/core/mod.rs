@@ -26,6 +26,8 @@ pub mod settings;
 pub mod services;
 pub mod update;
 pub mod mem;
+pub mod skill_sources;
+pub mod skills_catalog;
 pub mod model_logo;
 pub mod model_prefs;
 pub mod tool_view;

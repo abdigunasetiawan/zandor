@@ -317,6 +317,16 @@ pub fn skills(paths: &Paths, dir: &str) -> Vec<SkillRef> {
             out.push(SkillRef { name: s.name, scope, description, file: PathBuf::from(s.path) });
         }
     }
+    // Sumber luar (Claude, Codex, Antigravity, Cursor, .agents) yang dinyalakan pengguna; hanya dibaca.
+    let home = crate::core::skill_sources::home_dir();
+    for id in paths.settings().skill_sources {
+        let Some(src) = crate::core::skill_sources::by_id(&id) else { continue };
+        for f in crate::core::skill_sources::scan(src, &home, Some(dir)) {
+            if !out.iter().any(|o| o.name == f.name) {
+                out.push(SkillRef { name: f.name, scope: src.id, description: f.description, file: f.file });
+            }
+        }
+    }
     out
 }
 

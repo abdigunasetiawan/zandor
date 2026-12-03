@@ -13,7 +13,7 @@ use crate::ui::{
 use gpui::{div, prelude::*, AnyElement, App, ClipboardItem, Context, Entity, FontWeight, IntoElement, ScrollHandle, SharedString, Window};
 use serde_json::Value;
 
-const SECTIONS: [(&str, &str, &str); 13] = [
+const SECTIONS: [(&str, &str, &str); 14] = [
     ("profile", "settings.profile", "user"),
     ("general", "settings.general", "settings"),
     ("appearance", "settings.appearance", "eye"),
@@ -25,6 +25,7 @@ const SECTIONS: [(&str, &str, &str); 13] = [
     ("models", "settings.models", "brain"),
     ("engines", "settings.engines", "globe"),
     ("memory", "settings.more.memory", "bookmark"),
+    ("skills", "settings.skills", "sparkles"),
     ("automation", "settings.more.automation", "clock"),
     ("data", "settings.data", "database"),
 ];
@@ -57,6 +58,7 @@ pub struct SettingsPage {
     docs_style: Entity<super::doc_style_section::DocStyleControls>,
     browser_agent: Entity<super::browser_agent_ui::BrowserAgentSection>,
     memory: Entity<super::memory_page::MemoryPage>,
+    skills: Entity<super::skills_section::SkillsSection>,
     automation: Entity<super::automation_page::AutomationPage>,
     show_json: bool,
     /// Slider untuk properti skema angka ber-`x-zandor.control = "slider"` (mis. kekuatan transparansi).
@@ -82,6 +84,7 @@ impl SettingsPage {
                 "/appearance" => Some("appearance"),
                 "/memory" => Some("memory"),
                 "/automation" => Some("automation"),
+                "/skills" => Some("skills"),
                 _ => route.strip_prefix("/settings/"),
             };
             if let Some(sec) = sec {
@@ -126,6 +129,7 @@ impl SettingsPage {
                 a
             }
         });
+        let skills = cx.new(super::skills_section::SkillsSection::new);
         let mut sliders = vec![];
         for k in crate::core::settings::keys().into_iter().filter(|k| properties()[*k]["x-zandor"]["control"] == "slider") {
             let p = &properties()[k];
@@ -150,7 +154,7 @@ impl SettingsPage {
             }
         })
         .detach();
-        let mut me = Self { sliders, memory, automation, app, settings, search, active: "general", ap_tab: "themes", models_tab: "agents", scroll: ScrollHandle::new(), scroll_drag: Default::default(), models: None, show_json: false, on_reset_layout: None, providers, agents, update, models_sec, notif, profile, voice, themes, typography, chat_style, keys, pstyles, editor, remote, docs_style, browser_agent };
+        let mut me = Self { sliders, memory, skills, automation, app, settings, search, active: "general", ap_tab: "themes", models_tab: "agents", scroll: ScrollHandle::new(), scroll_drag: Default::default(), models: None, show_json: false, on_reset_layout: None, providers, agents, update, models_sec, notif, profile, voice, themes, typography, chat_style, keys, pstyles, editor, remote, docs_style, browser_agent };
         me.load_models(cx);
         me
     }
@@ -198,7 +202,7 @@ fn group(t: &Theme, title: String, rows: Vec<AnyElement>) -> AnyElement {
 }
 
 fn subs_id(v: &str) -> &'static str {
-    ["themes", "type", "chat", "projects", "editor", "keys"].into_iter().find(|x| *x == v).unwrap_or("themes")
+    ["themes", "type", "chat", "editor", "keys"].into_iter().find(|x| *x == v).unwrap_or("themes")
 }
 
 fn matches_q(q: &str, parts: &[&str]) -> bool {
@@ -388,11 +392,10 @@ impl Render for SettingsPage {
                 );
             }
             if g == "appearance" {
-                let subs: [(&'static str, &str, &str, &str, &'static str); 6] = [
+                let subs: [(&'static str, &str, &str, &str, &'static str); 5] = [
                     ("themes", "ap.tab.themes", "ap.title", "eye", "themes"),
                     ("type", "ap.tab.type", "ap.type.fonts", "file", "type"),
                     ("chat", "ap.tab.chat", "chatStyle.title", "chat", "chat"),
-                    ("projects", "ap.tab.projects", "ap.projects.logo", "layout", "projects"),
                     ("editor", "ap.tab.editor", "ap.editor2.select", "wrench", "editor"),
                     ("keys", "ap.tab.keys", "ap.keys.change", "settings", "keys"),
                 ];
@@ -433,6 +436,7 @@ impl Render for SettingsPage {
                         "themes" => self.themes.clone().into_any_element(),
                         "type" => self.typography.clone().into_any_element(),
                         "chat" => self.chat_style.clone().into_any_element(),
+                        // tab Proyek disembunyikan sementara (bagian tetap ada)
                         "projects" => self.pstyles.clone().into_any_element(),
                         "editor" => self.editor.clone().into_any_element(),
                         _ => self.keys.clone().into_any_element(),
@@ -509,6 +513,10 @@ impl Render for SettingsPage {
             if show(sec) && matches_q(&q, &[&i.t(key), &i.t(body), &i.t(if sec == "memory" { "mem.title" } else { "auto.title" })]) {
                 content = content.child(group(&t, i.t(key), vec![div().px(t.space(4)).py(t.space(3)).child(el).into_any_element()]));
             }
+        }
+
+        if show("skills") && matches_q(&q, &[&i.t("settings.skills"), &i.t("skills.keywords")]) {
+            content = content.child(group(&t, i.t("settings.skills"), vec![div().px(t.space(4)).py(t.space(3)).child(self.skills.clone()).into_any_element()]));
         }
 
         if show("data") && matches_q(&q, &[&i.t("settings.data"), &i.t("settings.export"), &i.t("settings.import"), &i.t("settings.resetAll")]) {

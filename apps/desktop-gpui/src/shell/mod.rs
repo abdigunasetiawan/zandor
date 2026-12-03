@@ -20,6 +20,7 @@ pub mod widgets;
 pub mod keys_section;
 pub mod layout;
 pub mod memory_page;
+pub mod skills_section;
 pub mod onboarding_page;
 pub mod screens_page;
 pub mod profile_section;
