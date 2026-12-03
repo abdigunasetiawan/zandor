@@ -315,7 +315,7 @@ impl OrchestratorDialog {
                     .flex()
                     .flex_col()
                     .gap(t.space(4))
-                    .pl(t.space(11))
+                    .pl(t.rem(2.75))
                     .pr(t.space(4))
                     .pt(t.space(1))
                     .pb(t.space(4))

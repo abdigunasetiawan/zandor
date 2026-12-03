@@ -353,7 +353,9 @@ impl Theme {
         px(r * 16. * self.scale)
     }
     pub fn space(&self, i: usize) -> Pixels {
-        self.rem(rem::SPACE[i])
+        // Indeks di luar skala dijepit ke langkah terbesar (dulu panic → aplikasi crash).
+        debug_assert!(i < rem::SPACE.len(), "t.space({i}) di luar skala SPACE");
+        self.rem(rem::SPACE[i.min(rem::SPACE.len() - 1)])
     }
     /// Radius anak konsentris di dalam wadah beradius `outer_rem` dengan jarak `pad_rem`.
     pub fn inner_radius(&self, outer_rem: f32, pad_rem: f32) -> Pixels {
