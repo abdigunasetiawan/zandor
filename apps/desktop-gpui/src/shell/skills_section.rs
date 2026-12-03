@@ -243,7 +243,7 @@ impl SkillsSection {
                     .on_click(cx.listener(move |s, _, _, cx| s.delete(&n2, cx)))
                     .into_any_element()
             } else {
-                icon_button(SharedString::from(format!("sk-del-{name}")), "x", i.t("mem.skills.deleteTip"))
+                icon_button(SharedString::from(format!("sk-del-{name}")), "close", i.t("mem.skills.deleteTip"))
                     .size(ControlSize::Sm)
                     .variant(ButtonVariant::Ghost)
                     .on_click(cx.listener(move |s, _, _, cx| {

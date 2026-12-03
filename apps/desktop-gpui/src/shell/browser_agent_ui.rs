@@ -153,7 +153,7 @@ fn item_row(t: &Theme, id: SharedString, text: String, remove_label: String, on_
         .hover(|s| s.bg(t.colors.hover))
         .child(div().flex_1().min_w_0().truncate().font_family(t.font_code.clone()).code(t).child(text))
         // K9: hapus = ikon × yang hanya tampak saat baris di-hover.
-        .child(div().opacity(0.).group_hover("bset-item", |s| s.opacity(1.)).child(icon_button(id, "x", remove_label).size(ControlSize::Sm).variant(ButtonVariant::Ghost).on_click(move |_, _, cx| on_remove(cx))))
+        .child(div().opacity(0.).group_hover("bset-item", |s| s.opacity(1.)).child(icon_button(id, "close", remove_label).size(ControlSize::Sm).variant(ButtonVariant::Ghost).on_click(move |_, _, cx| on_remove(cx))))
 }
 
 impl Render for BrowserAgentSection {

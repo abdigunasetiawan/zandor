@@ -238,6 +238,7 @@ impl Render for SettingsPage {
         let st = self.settings.read(cx);
         let show = |sec: &str| !q.is_empty() || self.active == sec;
 
+        let inner_r = t.rem(crate::theme::rem::RADIUS_XL) - gpui::px(1.);
         // ---- sisi ----
         let mut nav = div().flex().flex_col().gap(t.rem(0.125)).px(t.space(2)).pb(t.space(3));
         for (id, key, ic) in SECTIONS {
@@ -273,6 +274,8 @@ impl Render for SettingsPage {
             .flex_col()
             .gap(t.space(3))
             .w(t.rem(15.))
+            // Aturan radius bersarang: anak berlatar di tepi kartu modal ikut membulat (radius dalam = luar − border 1px).
+            .rounded_l(inner_r)
             .bg(t.colors.surface)
             .border_r_1()
             .border_color(t.colors.border_soft)
@@ -305,7 +308,7 @@ impl Render for SettingsPage {
                     })
                 })))
             })
-            .child(icon_button("set-close", "x", i.t("settings.close")).on_click(cx.listener(|s, _, _, cx| s.app.update(cx, |a, cx| a.push("/", cx)))));
+            .child(icon_button("set-close", "close", i.t("settings.close")).on_click(cx.listener(|s, _, _, cx| s.app.update(cx, |a, cx| a.push("/", cx)))));
 
         // ---- isi ----
         let mut content = div()
@@ -666,6 +669,7 @@ impl Render for SettingsPage {
         div()
             .flex()
             .size_full()
+            .rounded(inner_r)
             .bg(t.colors.bg)
             .child(side)
             .child(
@@ -681,7 +685,7 @@ impl Render for SettingsPage {
                             .relative()
                             .flex_1()
                             .min_h_0()
-                            .child(div().id("set-scroll").size_full().bg(t.colors.bg).overflow_y_scroll().track_scroll(&self.scroll).child(content))
+                            .child(div().id("set-scroll").size_full().rounded_br(inner_r).bg(t.colors.bg).overflow_y_scroll().track_scroll(&self.scroll).child(content))
                             .child(crate::ui::vscrollbar(&self.scroll, &self.scroll_drag)),
                     ),
             )
