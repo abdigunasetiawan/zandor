@@ -2359,7 +2359,7 @@
  "skills.tab.catalog": "Catalog",
  "skills.zandor": "Zandor skills",
  "skills.sources": "Sources outside Zandor",
- "skills.sourcesDesc": "Turn on to let models in Zandor use skills from other tools. Their folders are read only.",
+ "skills.sourcesDesc": "Click a source to see its skills. Turn the switch on to let models in Zandor use them; folders are read only.",
  "skills.count": "{n} skills",
  "skills.copyTip": "Copy to Zandor skills",
  "skills.copied": "Copied to Zandor: {name}",

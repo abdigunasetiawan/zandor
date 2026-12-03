@@ -25,6 +25,8 @@ pub struct SkillsSection {
     busy: Option<String>,
     preview: Option<Result<Package, String>>,
     confirm_delete: Option<String>,
+    /// Sumber luar yang daftarnya sedang dibuka.
+    open_src: Vec<&'static str>,
     scroll: gpui::UniformListScrollHandle,
     drag: crate::ui::ScrollDrag,
 }
@@ -50,7 +52,7 @@ impl SkillsSection {
             ti
         });
         cx.subscribe(&query, |s, _, _: &crate::ui::InputSubmit, cx| s.search(cx)).detach();
-        Self { tab: "installed", provider: "anthropic", query, results: None, searching: false, busy: None, preview: None, confirm_delete: None, scroll: Default::default(), drag: Default::default() }
+        Self { tab: "installed", provider: "anthropic", query, results: None, searching: false, busy: None, preview: None, confirm_delete: None, open_src: vec![], scroll: Default::default(), drag: Default::default() }
     }
 
     fn toast(title: String, tone: ToastTone, cx: &mut Context<Self>) {
@@ -202,6 +204,9 @@ impl Render for SkillsSection {
         let head = div().child(tabs("skills-tabs", items, self.tab).on_change(move |v, _, cx| {
             me.update(cx, |s, cx| {
                 s.tab = if v.as_ref() == "catalog" { "catalog" } else { "installed" };
+                if s.tab == "catalog" && s.results.is_none() && !s.searching {
+                    s.search(cx);
+                }
                 cx.notify();
             })
             .ok();
@@ -257,16 +262,35 @@ impl SkillsSection {
             let found = src::scan(sdef, &home, None);
             let id = sdef.id;
             let tip: Vec<String> = sdef.home.iter().map(|r| format!("~/{r}")).chain(sdef.project.iter().map(|r| format!("<project>/{r}"))).collect();
+            let expanded = self.open_src.contains(&id);
             let mut block = div().flex().flex_col().gap(t.space(1)).p(t.space(2)).rounded(t.rem(rem::RADIUS_LG)).bg(t.colors.raised).child(
                 div()
-                    .id(SharedString::from(format!("sk-src-{id}")))
                     .flex()
                     .items_center()
                     .gap(t.space(2))
-                    .px(t.space(1))
-                    .tooltip(crate::ui::tooltip::text_tooltip(tip.join("\n").into()))
-                    .child(div().flex_1().min_w_0().child(div().truncate().child(sdef.name)))
-                    .child(badge(i.tp("skills.count", &[("n", &found.len().to_string())])).tone(BadgeTone::Outline))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("sk-src-{id}")))
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .items_center()
+                            .gap(t.space(2))
+                            .px(t.space(1))
+                            .cursor_pointer()
+                            .tooltip(crate::ui::tooltip::text_tooltip(tip.join("\n").into()))
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                if let Some(ix) = s.open_src.iter().position(|x| *x == id) {
+                                    s.open_src.remove(ix);
+                                } else {
+                                    s.open_src.push(id);
+                                }
+                                cx.notify();
+                            }))
+                            .child(crate::ui::icon(if expanded { "chevron_down" } else { "chevron_right" }).size(crate::ui::IconSize::Sm).color(t.colors.fg_muted))
+                            .child(div().flex_1().min_w_0().child(div().truncate().child(sdef.name)))
+                            .child(badge(i.tp("skills.count", &[("n", &found.len().to_string())])).tone(BadgeTone::Outline)),
+                    )
                     .child(switch(SharedString::from(format!("sk-sw-{id}")), "", active).on_change({
                         let me = cx.entity().downgrade();
                         move |v, _, cx| {
@@ -274,7 +298,10 @@ impl SkillsSection {
                         }
                     })),
             );
-            if active {
+            if expanded && found.is_empty() {
+                block = block.child(div().px(t.space(2)).small(t).text_color(t.colors.fg_muted).child(i.t("mem.skills.empty")));
+            }
+            if expanded {
                 for f in found {
                     let f2 = f.clone();
                     let act = icon_button(SharedString::from(format!("sk-copy-{id}-{}", f.name)), "copy", i.t("skills.copyTip"))
@@ -305,7 +332,7 @@ impl SkillsSection {
                     s.provider = if v.as_ref() == "skillssh" { "skillssh" } else { "anthropic" };
                     s.results = None;
                     s.preview = None;
-                    cx.notify();
+                    s.search(cx);
                 })
                 .ok();
             }))

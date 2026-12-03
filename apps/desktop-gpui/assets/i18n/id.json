@@ -2359,7 +2359,7 @@
  "skills.tab.catalog": "Katalog",
  "skills.zandor": "Skill Zandor",
  "skills.sources": "Sumber di luar Zandor",
- "skills.sourcesDesc": "Nyalakan agar skill dari alat lain bisa dipakai model di Zandor. Foldernya hanya dibaca.",
+ "skills.sourcesDesc": "Klik nama sumber untuk melihat skill-nya. Nyalakan sakelar agar model di Zandor bisa memakainya; foldernya hanya dibaca.",
  "skills.count": "{n} skill",
  "skills.copyTip": "Salin ke skill Zandor",
  "skills.copied": "Disalin ke Zandor: {name}",

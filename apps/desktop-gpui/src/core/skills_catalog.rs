@@ -123,10 +123,35 @@ pub fn search(provider: &str, query: &str) -> Result<Vec<Item>, String> {
         return Ok(parse_skills_sh(&v).into_iter().filter(|i| i.source == ANTHROPIC_REPO).collect());
     }
     if q.len() < 2 {
-        return Err("ketik minimal 2 huruf".into());
+        return top_skills_sh();
     }
     let v = json(&format!("https://skills.sh/api/search?q={}&limit=50", encode(q)))?;
     Ok(parse_skills_sh(&v))
+}
+
+/// Papan peringkat skills.sh (tidak ada API publiknya): diurai dari data awal yang disisipkan di halaman utama.
+pub fn top_skills_sh() -> Result<Vec<Item>, String> {
+    let html = String::from_utf8_lossy(&get("https://skills.sh/", 6 * 1024 * 1024)?).into_owned();
+    let v = parse_leaderboard(&html);
+    if v.is_empty() {
+        return Err("daftar skills.sh tidak terbaca; gunakan pencarian".into());
+    }
+    Ok(v)
+}
+
+pub fn parse_leaderboard(html: &str) -> Vec<Item> {
+    let re = regex::Regex::new(r#"\\?"source\\?":\\?"([^"\\]+)\\?",\\?"skillId\\?":\\?"([^"\\]+)\\?",\\?"name\\?":\\?"[^"\\]*\\?",\\?"installs\\?":(\d+)"#).expect("regex");
+    let mut out: Vec<Item> = vec![];
+    for c in re.captures_iter(html) {
+        let (source, skill_id) = (c[1].to_string(), c[2].to_string());
+        if valid_source(&source) && !out.iter().any(|o| o.source == source && o.skill_id == skill_id) {
+            out.push(Item { source, skill_id, installs: c[3].parse().ok() });
+        }
+        if out.len() >= 200 {
+            break;
+        }
+    }
+    out
 }
 
 /// Pilih folder skill dari daftar jalur `SKILL.md` di repo: folder bernama `skill_id`, atau satu-satunya SKILL.md.
@@ -241,6 +266,14 @@ mod tests {
     }
 
     #[test]
+    fn papan_peringkat_diurai() {
+        let html = r#"x{\"initialSkills\":[{\"source\":\"vercel-labs/skills\",\"skillId\":\"find-skills\",\"name\":\"find-skills\",\"installs\":46,\"x\":1},{"source":"a/b","skillId":"c","name":"c","installs":2}"#;
+        let v = parse_leaderboard(html);
+        assert_eq!(v.len(), 2);
+        assert_eq!(v[0], Item { source: "vercel-labs/skills".into(), skill_id: "find-skills".into(), installs: Some(46) });
+    }
+
+    #[test]
     fn folder_skill_dipilih() {
         let p = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(pick_dir(&p(&["skills/pdf/SKILL.md", "skills/docx/SKILL.md"]), "pdf").as_deref(), Some("skills/pdf"));
@@ -255,5 +288,6 @@ mod tests {
         let v = search("anthropic", "pdf").unwrap();
         let pkg = resolve(&v[0]).unwrap();
         assert!(pkg.skill_md.contains("name:"));
+        assert!(search("skillssh", "").unwrap().len() > 20);
     }
 }
