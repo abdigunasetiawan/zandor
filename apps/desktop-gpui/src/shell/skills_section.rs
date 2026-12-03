@@ -224,9 +224,10 @@ impl SkillsSection {
 
         // Skill Zandor (global)
         let zandor = crate::memory::list_skills(&global_root(), "global");
-        let mut zl = div().flex().flex_col().gap(t.space(1)).child(div().font_weight(FontWeight::MEDIUM).child(i.t("skills.zandor")));
+        // v2: daftar di dalam SATU kartu bergaris pemisah (judul di luar), ikon per skill, aksi muncul saat hover.
+        let mut zrows: Vec<gpui::AnyElement> = vec![];
         if zandor.is_empty() {
-            zl = zl.child(div().small(t).text_color(t.colors.fg_muted).child(i.t("mem.skills.empty")));
+            zrows.push(div().px(t.space(4)).py(t.space(3)).small(t).text_color(t.colors.fg_muted).child(i.t("mem.skills.empty")).into_any_element());
         }
         for s in zandor {
             let md = std::fs::read_to_string(&s.path).unwrap_or_default();
@@ -242,7 +243,7 @@ impl SkillsSection {
                     .on_click(cx.listener(move |s, _, _, cx| s.delete(&n2, cx)))
                     .into_any_element()
             } else {
-                icon_button(SharedString::from(format!("sk-del-{name}")), "trash", i.t("mem.skills.deleteTip"))
+                icon_button(SharedString::from(format!("sk-del-{name}")), "x", i.t("mem.skills.deleteTip"))
                     .size(ControlSize::Sm)
                     .variant(ButtonVariant::Ghost)
                     .on_click(cx.listener(move |s, _, _, cx| {
@@ -251,22 +252,24 @@ impl SkillsSection {
                     }))
                     .into_any_element()
             };
-            zl = zl.child(skill_row(t, &name, &desc, None, action));
+            zrows.push(skill_row(t, &name, &desc, None, action, confirming).into_any_element());
         }
-        col = col.child(zl);
+        col = col.child(crate::ui::settings_group(t, i.t("skills.zandor"), None, zrows));
 
-        // Sumber luar
-        col = col.child(div().font_weight(FontWeight::MEDIUM).child(i.t("skills.sources"))).child(div().small(t).text_color(t.colors.fg_muted).child(i.t("skills.sourcesDesc")));
+        // Sumber luar: satu kartu, satu baris per sumber.
+        let mut srows: Vec<gpui::AnyElement> = vec![];
         for sdef in SOURCES {
             let active = on.iter().any(|x| x == sdef.id);
             let found = src::scan(sdef, &home, None);
             let id = sdef.id;
             let tip: Vec<String> = sdef.home.iter().map(|r| format!("~/{r}")).chain(sdef.project.iter().map(|r| format!("<project>/{r}"))).collect();
             let expanded = self.open_src.contains(&id);
-            let mut block = div().flex().flex_col().gap(t.space(1)).p(t.space(2)).rounded(t.rem(rem::RADIUS_LG)).bg(t.colors.raised).child(
+            let none = found.is_empty();
+            let mut block = div().flex().flex_col().gap(t.space(1)).px(t.space(3)).py(t.space(2)).child(
                 div()
                     .flex()
                     .items_center()
+                    .min_h(t.rem(rem::CONTROL_LG))
                     .gap(t.space(2))
                     .child(
                         div()
@@ -289,9 +292,10 @@ impl SkillsSection {
                             }))
                             .child(crate::ui::icon(if expanded { "chevron_down" } else { "chevron_right" }).size(crate::ui::IconSize::Sm).color(t.colors.fg_muted))
                             .child(div().flex_1().min_w_0().child(div().truncate().child(sdef.name)))
-                            .child(badge(i.tp("skills.count", &[("n", &found.len().to_string())])).tone(BadgeTone::Outline)),
+                            .child(div().small(t).text_color(t.colors.fg_muted).child(i.tp("skills.count", &[("n", &found.len().to_string())]))),
                     )
-                    .child(switch(SharedString::from(format!("sk-sw-{id}")), "", active).on_change({
+                    // Sumber tanpa skill: tidak ada gunanya dinyalakan (kecuali sudah menyala).
+                    .child(switch(SharedString::from(format!("sk-sw-{id}")), "", active).disabled(none && !active).on_change({
                         let me = cx.entity().downgrade();
                         move |v, _, cx| {
                             me.update(cx, |s, cx| s.set_source(id, v, cx)).ok();
@@ -309,12 +313,12 @@ impl SkillsSection {
                         .variant(ButtonVariant::Ghost)
                         .on_click(cx.listener(move |s, _, _, cx| s.copy_to_zandor(&f2, cx)))
                         .into_any_element();
-                    block = block.child(skill_row(t, &f.name, &f.description, None, act));
+                    block = block.child(skill_row(t, &f.name, &f.description, None, act, false));
                 }
             }
-            col = col.child(block);
+            srows.push(block.into_any_element());
         }
-        col
+        col.child(crate::ui::settings_group(t, i.t("skills.sources"), Some(i.t("skills.sourcesDesc").into()), srows))
     }
 
     fn render_catalog(&mut self, t: &Theme, i: &I18n, cx: &mut Context<Self>) -> impl IntoElement {
@@ -464,16 +468,19 @@ impl SkillsSection {
     }
 }
 
-fn skill_row(t: &Theme, name: &str, desc: &str, extra: Option<gpui::AnyElement>, action: gpui::AnyElement) -> impl IntoElement {
+/// Baris daftar skill (v2 ListRow): ikon, nama, deskripsi satu baris, aksi hanya tampak saat hover (kecuali `pinned`).
+fn skill_row(t: &Theme, name: &str, desc: &str, extra: Option<gpui::AnyElement>, action: gpui::AnyElement, pinned: bool) -> impl IntoElement {
     div()
+        .group("skrow")
         .flex()
         .items_center()
-        .gap(t.space(2))
-        .px(t.space(2))
-        .py(t.space(1))
-        .rounded(t.rem(rem::RADIUS_MD))
+        .gap(t.space(3))
+        .px(t.space(4))
+        .py(t.space(2))
+        .min_h(t.rem(3.25))
         .hover(|d| d.bg(t.colors.hover))
-        .child(div().flex_1().min_w_0().child(div().truncate().child(name.to_string())).when(!desc.is_empty(), |d| d.child(div().truncate().small(t).text_color(t.colors.fg_subtle).child(desc.to_string()))))
+        .child(crate::ui::icon("file_text").size(crate::ui::IconSize::Md).color(t.colors.fg_muted))
+        .child(div().flex_1().min_w_0().child(div().truncate().child(name.to_string())).when(!desc.is_empty(), |d| d.child(div().truncate().small(t).text_color(t.colors.fg_muted).child(desc.to_string()))))
         .children(extra)
-        .child(action)
+        .child(div().when(!pinned, |d| d.opacity(0.).group_hover("skrow", |s| s.opacity(1.))).child(action))
 }

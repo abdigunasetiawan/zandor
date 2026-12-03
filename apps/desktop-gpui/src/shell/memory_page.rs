@@ -453,43 +453,60 @@ impl MemoryPage {
                 .ok();
             })
         };
-        let toggles = crate::ui::surface(t, SurfaceKind::Chrome)
-            .flex()
-            .flex_col()
-            .overflow_hidden()
-            .child(crate::ui::settings_row(t, i.t("mem.settings.default"), Some(i.t("mem.settings.defaultHint").into()), sw("mem-def", s.default_enabled, 0), None))
-            .child(div().border_t_1().border_color(t.colors.border_soft).child(crate::ui::settings_row(t, i.t("mem.settings.skillCreator"), Some(i.t("mem.settings.skillCreatorHint").into()), sw("mem-sc", s.skill_creator, 1), None)))
-            .child(div().border_t_1().border_color(t.colors.border_soft).child(crate::ui::settings_row(t, i.t("mem.settings.autoInstall"), Some(i.t("mem.settings.autoInstallHint").into()), sw("mem-auto", s.skill_auto_install, 2), None)));
+        // v2: grup kartu; "pasang otomatis" = baris anak (menjorok) yang nonaktif saat skill creator mati.
+        let creator_on = s.skill_creator;
+        let toggles = crate::ui::settings_group(
+            t,
+            String::new(),
+            None,
+            vec![
+                crate::ui::settings_row(t, i.t("mem.settings.default"), Some(i.t("mem.settings.defaultHint").into()), sw("mem-def", s.default_enabled, 0), None),
+                crate::ui::settings_row(t, i.t("mem.settings.skillCreator"), Some(i.t("mem.settings.skillCreatorHint").into()), sw("mem-sc", s.skill_creator, 1), None),
+                div()
+                    .pl(t.space(5))
+                    .when(!creator_on, |d| d.opacity(0.5))
+                    .child(crate::ui::settings_row(t, i.t("mem.settings.autoInstall"), Some(i.t("mem.settings.autoInstallHint").into()), sw("mem-auto", s.skill_auto_install, 2).disabled(!creator_on), None))
+                    .into_any_element(),
+            ],
+        );
         let col = div()
             .flex()
             .flex_col()
             .gap(t.space(3))
             .child(muted(t, i.t("mem.settings.intro")))
             .child(toggles);
-        let mut proj = card(t).gap(t.space(3)).child(heading(t, i.t("mem.settings.projects"), Some(i.t("mem.settings.projectsHint"))));
+        // v2: tabel per project = grup kartu (judul di luar), header kolom kecil, baris bergaris pemisah.
+        let mut prows: Vec<AnyElement> = vec![];
         if refs.is_empty() {
-            proj = proj.child(muted(t, i.t("mem.settings.projectsEmpty")));
+            prows.push(div().px(t.space(4)).py(t.space(3)).child(muted(t, i.t("mem.settings.projectsEmpty"))).into_any_element());
         } else {
-            proj = proj.child(
+            prows.push(
                 div()
                     .flex()
                     .items_center()
                     .gap(t.space(2))
-                    .child(div().flex_1())
-                    .child(div().w(t.rem(11.)).child(muted(t, i.t("mem.settings.colMemory"))))
-                    .child(div().w(t.rem(11.)).child(muted(t, i.t("mem.settings.colSkill")))),
+                    .px(t.space(4))
+                    .py(t.space(2))
+                    .text_size(t.rem(t.ty(crate::theme::SMALL).size))
+                    .text_color(t.colors.fg_muted)
+                    .child(div().flex_1().child(i.t("mem.settings.colProject")))
+                    .child(div().w(t.rem(11.)).child(i.t("mem.settings.colMemory")))
+                    .child(div().w(t.rem(11.)).child(i.t("mem.settings.colSkill")))
+                    .into_any_element(),
             );
         }
         for r in refs {
             let mem_items: Vec<(SharedString, SharedString)> = [("follow", "mem.settings.follow"), ("on", "mem.settings.on"), ("off", "mem.settings.off")].iter().map(|(v, k)| ((*v).into(), i.t(k).into())).collect();
             let sk_items: Vec<(SharedString, SharedString)> = [("follow", "mem.settings.skillFollow"), ("on", "mem.settings.skillOn"), ("off", "mem.settings.skillOff")].iter().map(|(v, k)| ((*v).into(), i.t(k).into())).collect();
             let (k1, k2, m1, m2) = (r.key.clone(), r.key.clone(), me.clone(), me.clone());
-            proj = proj.child(
+            prows.push(
                 div()
                     .flex()
                     .items_center()
                     .gap(t.space(2))
-                    .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(r.name.clone()))
+                    .px(t.space(4))
+                    .py(t.space(2))
+                    .child(div().flex_1().min_w_0().truncate().child(r.name.clone()))
                     .child(div().w(t.rem(11.)).child(select(SharedString::from(format!("mem-p-{}", r.id)), mem_items, tri(s.projects.get(&r.key).copied())).on_change(move |v, _, cx| {
                         let (k, on) = (k1.clone(), untri(v.as_ref()));
                         m1.update(cx, |s, cx| {
@@ -523,10 +540,12 @@ impl MemoryPage {
                             )
                         })
                         .ok();
-                    }))),
+                    })))
+                    .into_any_element(),
             );
         }
-        col.child(proj).child(muted(t, i.t("mem.settings.sessionHint"))).into_any_element()
+        let proj = crate::ui::settings_group(t, i.t("mem.settings.projects"), Some(i.t("mem.settings.projectsHint").into()), prows);
+        col.child(proj).child(div().px(t.space(1)).child(muted(t, i.t("mem.settings.sessionHint")))).into_any_element()
     }
 
     fn notes_tab(&mut self, t: &Theme, i: &I18n, refs: &[ProjectRef], cx: &mut Context<Self>) -> AnyElement {
