@@ -38,6 +38,7 @@ pub struct SettingsPage {
     /// Tab halaman Provider dan model: agents | providers | defaults.
     models_tab: &'static str,
     scroll: ScrollHandle,
+    scroll_drag: crate::ui::ScrollDrag,
     models: Option<Result<Vec<ModelOption>, String>>,
     providers: Entity<super::providers_section::ProvidersSection>,
     agents: Entity<super::acp_section::AcpSection>,
@@ -149,7 +150,7 @@ impl SettingsPage {
             }
         })
         .detach();
-        let mut me = Self { sliders, memory, automation, app, settings, search, active: "general", ap_tab: "themes", models_tab: "agents", scroll: ScrollHandle::new(), models: None, show_json: false, on_reset_layout: None, providers, agents, update, models_sec, notif, profile, voice, themes, typography, chat_style, keys, pstyles, editor, remote, docs_style, browser_agent };
+        let mut me = Self { sliders, memory, automation, app, settings, search, active: "general", ap_tab: "themes", models_tab: "agents", scroll: ScrollHandle::new(), scroll_drag: Default::default(), models: None, show_json: false, on_reset_layout: None, providers, agents, update, models_sec, notif, profile, voice, themes, typography, chat_style, keys, pstyles, editor, remote, docs_style, browser_agent };
         me.load_models(cx);
         me
     }
@@ -611,14 +612,12 @@ impl Render for SettingsPage {
             .child(side)
             .child(
                 div()
-                    .id("set-scroll")
+                    .relative()
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .bg(t.colors.bg)
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .child(content),
+                    .child(div().id("set-scroll").size_full().bg(t.colors.bg).overflow_y_scroll().track_scroll(&self.scroll).child(content))
+                    .child(crate::ui::vscrollbar(&self.scroll, &self.scroll_drag)),
             )
     }
 }

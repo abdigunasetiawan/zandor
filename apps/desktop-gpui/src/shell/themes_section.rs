@@ -22,6 +22,10 @@ pub struct ThemesSection {
     editor: Option<Editor>,
     import_errors: Vec<String>,
     confirm_reset: bool,
+    mp_query: Entity<TextInput>,
+    mp_results: Option<Result<Vec<crate::openvsx::OvsxItem>, String>>,
+    mp_searching: bool,
+    mp_busy: Option<String>,
 }
 
 fn slug(s: &str) -> String {
@@ -48,7 +52,78 @@ impl ThemesSection {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let store = AppearanceStore::global(cx);
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
-        Self { store, editor: None, import_errors: vec![], confirm_reset: false }
+        let ph = cx.global::<I18n>().t("ap.market.search");
+        let mp_query = cx.new(|cx| {
+            let mut ti = TextInput::new(cx, ph);
+            ti.size = ControlSize::Sm;
+            ti
+        });
+        cx.subscribe(&mp_query, |s, _, _: &crate::ui::InputSubmit, cx| s.mp_search(cx)).detach();
+        Self { store, editor: None, import_errors: vec![], confirm_reset: false, mp_query, mp_results: None, mp_searching: false, mp_busy: None }
+    }
+
+    fn mp_search(&mut self, cx: &mut Context<Self>) {
+        let q = self.mp_query.read(cx).text().to_string();
+        self.mp_searching = true;
+        cx.notify();
+        let task = cx.background_spawn(async move { crate::openvsx::search_themes(&q) });
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            this.update(cx, |s, cx| {
+                s.mp_searching = false;
+                s.mp_results = Some(r);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Unduh paket .vsix dari Open VSX, konversi setiap tema VS Code di dalamnya menjadi tema aplikasi kustom.
+    fn mp_install(&mut self, item: crate::openvsx::OvsxItem, cx: &mut Context<Self>) {
+        self.mp_busy = Some(item.download.clone());
+        self.import_errors.clear();
+        cx.notify();
+        let url = item.download.clone();
+        let task = cx.background_spawn(async move { crate::openvsx::download_vsix(&url) });
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            this.update(cx, |s, cx| {
+                s.mp_busy = None;
+                let i = cx.global::<I18n>().clone();
+                let bytes = match r {
+                    Ok(b) => b,
+                    Err(e) => {
+                        s.import_errors = vec![e];
+                        cx.notify();
+                        return;
+                    }
+                };
+                let src = format!("openvsx:{}.{}@{}", item.namespace, item.name, item.version);
+                let (themes, mut errs) = crate::core::editor_theme::themes_from_vsix(&bytes, &src);
+                let mut last = None;
+                for et in &themes {
+                    let Some(th) = crate::core::appearance::theme_from_editor(et) else { continue };
+                    let (id, name) = (th.id.clone(), th.name.clone());
+                    match s.store.update(cx, |st, cx| st.save_custom(th, cx)) {
+                        Ok(()) => {
+                            Toasts::show(ToastInput { title: i.tp("ap.market.ok", &[("name", &name)]).into(), description: None, tone: ToastTone::Success, timeout_ms: None, action: None }, cx);
+                            last = Some(id);
+                        }
+                        Err(e) => errs.extend(e),
+                    }
+                }
+                match last {
+                    Some(id) => s.store.update(cx, |st, cx| st.set_preset(&id, cx)),
+                    None if errs.is_empty() => errs.push(i.t("ap.market.none")),
+                    None => {}
+                }
+                s.import_errors = errs;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn open_editor(&mut self, existing: Option<ThemeDef>, cx: &mut Context<Self>) {
@@ -250,7 +325,7 @@ impl Render for ThemesSection {
                 )
         });
 
-        let mut grid = div().flex().flex_wrap().gap(t.space(3));
+        let mut grid = div().grid().grid_cols(2).gap(t.space(3)).w_full();
         let card_pad = rem::SPACE[2];
         let preview_r = t.inner_radius(rem::RADIUS_LG, card_pad);
         let pane_r = t.inner_radius(rem::inner_radius_rem(rem::RADIUS_LG, card_pad), 0.25);
@@ -372,7 +447,8 @@ impl Render for ThemesSection {
                     .flex()
                     .flex_col()
                     .gap(t.space(2))
-                    .w(t.rem(16.))
+                    .w_full()
+                    .min_w_0()
                     .p(t.space(2))
                     .rounded(t.rem(rem::RADIUS_LG))
                     .border_1()
@@ -489,9 +565,77 @@ impl Render for ThemesSection {
             .child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("ap.themes.intro")))
             .child(actions)
             .children(confirm)
+            .child(self.render_market(&t, &i, cx))
             .when(!self.import_errors.is_empty(), |d| d.child(errors(&self.import_errors)))
             .child(grid)
             .children(editor)
+    }
+}
+
+impl ThemesSection {
+    /// Marketplace: cari tema VS Code di Open VSX lalu pasang sebagai tema aplikasi.
+    fn render_market(&self, t: &Theme, i: &I18n, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut col = div()
+            .flex()
+            .flex_col()
+            .gap(t.space(2))
+            .p(t.space(3))
+            .rounded(t.rem(rem::RADIUS_LG))
+            .border_1()
+            .border_color(t.colors.border_soft)
+            .bg(t.colors.raised)
+            .child(div().font_weight(FontWeight::MEDIUM).child(i.t("ap.market.title")))
+            .child(div().small(t).text_color(t.colors.fg_muted).child(format!("{} {}", i.t("ap.market.desc"), i.t("ap.editor2.license"))))
+            .child(
+                div()
+                    .flex()
+                    .gap(t.space(2))
+                    .child(div().flex_1().child(self.mp_query.clone()))
+                    .child(
+                        button("mp-search")
+                            .label(i.t("ap.editor2.searchBtn"))
+                            .size(ControlSize::Sm)
+                            .variant(ButtonVariant::Solid)
+                            .disabled(self.mp_searching)
+                            .on_click(cx.listener(|s, _, _, cx| s.mp_search(cx))),
+                    ),
+            );
+        match &self.mp_results {
+            None => {}
+            Some(Err(e)) => col = col.child(div().small(t).text_color(t.colors.danger).child(e.clone())),
+            Some(Ok(items)) if items.is_empty() => col = col.child(div().small(t).text_color(t.colors.fg_muted).child(i.t("ap.editor2.noResults"))),
+            Some(Ok(items)) => {
+                for it in items.clone() {
+                    let busy = self.mp_busy.as_deref() == Some(it.download.as_str());
+                    let it2 = it.clone();
+                    col = col.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(t.space(2))
+                            .px(t.space(2))
+                            .py(t.space(1))
+                            .rounded(t.rem(rem::RADIUS_MD))
+                            .hover(|d| d.bg(t.colors.hover))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(div().truncate().child(it.display_name.clone()))
+                                    .child(div().truncate().small(t).text_color(t.colors.fg_subtle).child(format!("{}.{} · {}", it.namespace, it.name, i.tp("ap.editor2.downloads", &[("n", &it.downloads.to_string())])))),
+                            )
+                            .child(
+                                button(SharedString::from(format!("mp-{}", it.download)))
+                                    .label(i.t("ap.editor2.install"))
+                                    .size(ControlSize::Sm)
+                                    .disabled(busy || self.mp_busy.is_some())
+                                    .on_click(cx.listener(move |s, _, _, cx| s.mp_install(it2.clone(), cx))),
+                            ),
+                    );
+                }
+            }
+        }
+        col
     }
 }
 

@@ -253,6 +253,94 @@ fn hex_digits(s: &str) -> Option<Vec<u8>> {
     (0..full.len()).step_by(2).map(|i| u8::from_str_radix(&full[i..i + 2], 16).ok()).collect()
 }
 
+// ---------- tema aplikasi dari tema VS Code (marketplace) ----------
+
+/// Heks 6 digit (alpha dibuang) dari warna heks apa pun.
+fn hex6(s: &str) -> Option<String> {
+    let b = hex_digits(s.trim())?;
+    Some(format!("#{:02x}{:02x}{:02x}", b[0], b[1], b[2]))
+}
+
+fn mix_hex(a: &str, b: &str, t: f32) -> String {
+    let (x, y) = (hex_digits(a).unwrap_or(vec![0; 3]), hex_digits(b).unwrap_or(vec![0; 3]));
+    let c = |i: usize| (x[i] as f32 + (y[i] as f32 - x[i] as f32) * t).round().clamp(0., 255.) as u8;
+    format!("#{:02x}{:02x}{:02x}", c(0), c(1), c(2))
+}
+
+/// Turunkan seluruh token dari 6 warna dasar dengan penjaga kontras WCAG (sama dengan generator preset bawaan).
+pub fn derive_palette(bg: &str, fg: &str, accent: &str, red: &str, green: &str, yellow: &str, dark: bool) -> ColorMap {
+    let cr = |a: &str| contrast_ratio(a, bg).unwrap_or(1.);
+    let text = |mut t: f32, need: f32| {
+        while t > 0. && cr(&mix_hex(fg, bg, t)) < need {
+            t -= 0.02;
+        }
+        mix_hex(fg, bg, t.max(0.))
+    };
+    let ensure = |c: &str, need: f32| {
+        let mut c = c.to_string();
+        for _ in 0..20 {
+            if cr(&c) >= need {
+                break;
+            }
+            c = mix_hex(&c, fg, 0.08);
+        }
+        c
+    };
+    let s = if dark { 1. } else { 1.2 };
+    let acc = ensure(accent, 3.);
+    let on = ["#ffffff", "#000000", bg].into_iter().max_by(|a, b| contrast_ratio(a, &acc).unwrap_or(0.).total_cmp(&contrast_ratio(b, &acc).unwrap_or(0.))).unwrap_or("#ffffff").to_string();
+    let m = |t: f32| mix_hex(bg, fg, t * s);
+    [
+        ("bg", bg.to_string()),
+        ("surface", m(0.03)),
+        ("raised", m(0.055)),
+        ("hover", m(0.085)),
+        ("active", m(0.13)),
+        ("border", m(0.14)),
+        ("border-strong", text(0.62, 3.)),
+        ("fg", fg.to_string()),
+        ("fg-muted", text(0.22, 7.)),
+        ("fg-subtle", text(0.38, 4.6)),
+        ("accent", acc.clone()),
+        ("on-accent", on),
+        ("focus", acc),
+        ("danger", ensure(red, 4.5)),
+        ("success", ensure(green, 4.5)),
+        ("warning", ensure(yellow, 4.5)),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect()
+}
+
+/// Ubah tema VS Code (warna workbench) menjadi tema aplikasi. Tema VS Code hanya satu mode, jadi palet yang sama
+/// dipakai untuk gelap dan terang. `None` bila latar/teks tidak bisa ditentukan.
+pub fn theme_from_editor(et: &crate::core::editor_theme::EditorTheme) -> Option<ThemeDef> {
+    let col = |keys: &[&str]| keys.iter().find_map(|k| et.colors.get(*k).and_then(Value::as_str).and_then(hex6));
+    let dark = et.base != "vs";
+    let bg = col(&["editor.background", "sideBar.background"]).unwrap_or_else(|| (if dark { "#1e1e1e" } else { "#ffffff" }).into());
+    let fg = col(&["editor.foreground", "foreground"])
+        .or_else(|| et.token_colors.iter().find(|r| r.get("scope").is_none()).and_then(|r| r.pointer("/settings/foreground")).and_then(Value::as_str).and_then(hex6))?;
+    if contrast_ratio(&bg, &fg).unwrap_or(1.) < 3. {
+        return None;
+    }
+    let accent = col(&["button.background", "focusBorder", "textLink.foreground", "activityBarBadge.background"]).unwrap_or_else(|| fg.clone());
+    let red = col(&["errorForeground", "editorError.foreground", "terminal.ansiRed"]).unwrap_or_else(|| "#e5534b".into());
+    let green = col(&["terminal.ansiGreen", "gitDecoration.addedResourceForeground"]).unwrap_or_else(|| "#57ab5a".into());
+    let yellow = col(&["editorWarning.foreground", "terminal.ansiYellow"]).unwrap_or_else(|| "#c69026".into());
+    let map = derive_palette(&bg, &fg, &accent, &red, &green, &yellow, dark);
+    let mut id = String::from("mp-");
+    for c in et.name.to_lowercase().chars() {
+        if c.is_ascii_alphanumeric() {
+            id.push(c);
+        } else if !id.ends_with('-') {
+            id.push('-');
+        }
+    }
+    let id: String = id.trim_end_matches('-').chars().take(40).collect::<String>().trim_end_matches('-').to_string();
+    Some(ThemeDef { id, name: et.name.chars().take(60).collect(), dark: Some(map.clone()), light: Some(map), builtin: false })
+}
+
 /// Warna CSS yang diizinkan: heks 3/4/6/8 digit, rgb()/rgba()/hsl()/hsla().
 pub fn parse_color(s: &str) -> Option<Hsla> {
     let s = s.trim();
@@ -807,6 +895,26 @@ mod tests {
         assert!(p.len() >= 7);
         assert_eq!(p[0].id, DEFAULT_PRESET);
         assert!(p.iter().all(|t| t.colors(true).iter().all(|(_, v)| is_color(v))));
+    }
+
+    #[test]
+    fn vscode_theme_converts() {
+        let et = crate::core::editor_theme::EditorTheme {
+            id: "x".into(),
+            name: "Uji Laut!".into(),
+            base: "vs-dark".into(),
+            colors: serde_json::from_value(json!({"editor.background": "#101820", "editor.foreground": "#d0e0f0", "button.background": "#3b82f6cc"})).unwrap(),
+            rules: vec![],
+            token_colors: vec![],
+            source: "uji".into(),
+        };
+        let t = theme_from_editor(&et).unwrap();
+        assert_eq!(t.id, "mp-uji-laut");
+        assert_eq!(t.get(true, "bg"), Some("#101820"));
+        assert_eq!(t.get(false, "bg"), Some("#101820"));
+        let fs = t.get(true, "fg-subtle").unwrap();
+        assert!(contrast_ratio(fs, "#101820").unwrap() >= 4.5);
+        assert!(sanitize_theme(&t.to_json()).is_ok());
     }
 
     #[test]
