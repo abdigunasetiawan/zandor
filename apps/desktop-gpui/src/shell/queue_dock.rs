@@ -62,7 +62,7 @@ impl ChatPanel {
             .flex()
             .items_center()
             .gap(t.space(2))
-            .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child(i.tp("queue.title", &[("n", &n)])))
+            .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(i.tp("queue.title", &[("n", &n)])))
             .when(paused, |d| {
                 let s = sid_s.clone();
                 d.child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("queue.paused"))).child(

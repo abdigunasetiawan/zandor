@@ -446,7 +446,7 @@ fn resume_step(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, note: &str, turn
 }
 
 /// Baris "proses terputus" di bawah giliran asisten + tombol Lanjutkan (hanya pada giliran terakhir saat sesi idle).
-fn interrupted_notice(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, ctx: &TurnCtx, turn_id: &str) -> AnyElement {
+fn interrupted_notice(_t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, ctx: &TurnCtx, turn_id: &str) -> AnyElement {
     let mut b = crate::ui::banner(crate::ui::BannerTone::Neutral, i.t("chat.interrupted.title"))
         .icon("octagon_x")
         .description(i.t(if ctx.can_resume { "chat.interrupted.desc" } else { "chat.interrupted.descOld" }));
@@ -455,11 +455,10 @@ fn interrupted_notice(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, ctx: &Tur
         b = b.action(
             crate::ui::button(SharedString::from(format!("resume-{turn_id}")))
                 .size(ControlSize::Sm)
-                .variant(ButtonVariant::Solid)
+                .variant(ButtonVariant::Outline)
                 .leading_icon("play")
                 .label(i.t("chat.resume"))
                 .tooltip_text(i.t("chat.resume.hint"))
-                .radius(t.rem(rem::RADIUS_FULL))
                 .on_click(move |_, _, cx| {
                     let visible = cx.global::<I18n>().t("chat.resume.prompt");
                     let r = me.update(cx, |s, cx| s.chat.update(cx, |c, cx| c.resume(&sid, visible, cx)));

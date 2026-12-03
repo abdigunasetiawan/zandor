@@ -103,7 +103,7 @@ impl ChatPanel {
                             })
                             .ok();
                         })
-                        .child(div().px(t.space(3)).pt(t.space(3)).pb(t.space(2)).font_weight(gpui::FontWeight::SEMIBOLD).child(i.t("chatStyle.title")))
+                        .child(div().px(t.space(3)).pt(t.space(3)).pb(t.space(2)).font_weight(gpui::FontWeight::MEDIUM).child(i.t("chatStyle.title")))
                         .child(div().id("cstyle-pop-body").flex_1().min_h_0().overflow_y_scroll().px(t.space(3)).pb(t.space(3)).child(sec))
                         .child(
                             div().flex().border_t_1().border_color(t.colors.border).p(t.space(2)).child(

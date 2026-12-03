@@ -36,7 +36,7 @@ impl ChatPanel {
                     }),
             );
         if let Some(q) = &ns.ask {
-            card = card.child(div().font_weight(FontWeight::SEMIBOLD).child(q.clone()));
+            card = card.child(div().font_weight(FontWeight::MEDIUM).child(q.clone()));
         }
         // sudah dijawab: tampilkan pilihan sebagai teks biasa di bawah pertanyaan (catatan, bukan tombol)
         if let Some(a) = ns.chosen.and_then(|n| ns.actions.get(n)) {
