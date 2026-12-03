@@ -5,7 +5,7 @@ use crate::core::engine::ModelOption;
 use crate::core::projects::ProjectStore;
 use crate::core::settings::{group_of, keys, properties, SettingsStore, GROUPS};
 use crate::i18n::I18n;
-use crate::theme::{rem, Theme, H4};
+use crate::theme::Theme;
 use crate::ui::{
     button, card, icon, icon_button, list_row, search_box, select, settings_group, settings_row, switch, tabs, ButtonVariant,
     ControlSize, IconSize, InputChanged, Slider, SliderChanged, SurfaceKind, TabItem, TextInput, ToastInput, ToastTone, Toasts, TypeExt,
@@ -13,16 +13,24 @@ use crate::ui::{
 use gpui::{div, prelude::*, AnyElement, App, ClipboardItem, Context, Entity, FontWeight, IntoElement, ScrollHandle, SharedString, Window};
 use serde_json::Value;
 
+/// Navigasi Pengaturan v2 dikelompokkan: (kunci judul grup, id bagian pertama grup).
+const NAV_GROUPS: [(&str, &str); 4] = [
+    ("settings.nav.account", "profile"),
+    ("settings.nav.app", "general"),
+    ("settings.nav.agent", "chat"),
+    ("settings.nav.automation", "automation"),
+];
+
 const SECTIONS: [(&str, &str, &str); 14] = [
     ("profile", "settings.profile", "user"),
     ("general", "settings.general", "settings"),
     ("appearance", "settings.appearance", "eye"),
-    ("chat", "settings.chat", "chat"),
-    ("notifications", "settings.notifications", "bell"),
-    ("tools", "settings.tools", "wrench"),
     ("layout", "settings.layout", "layout"),
+    ("notifications", "settings.notifications", "bell"),
     ("documents", "docStyle.section", "file"),
+    ("chat", "settings.chat", "chat"),
     ("models", "settings.models", "brain"),
+    ("tools", "settings.tools", "wrench"),
     ("engines", "settings.engines", "globe"),
     ("memory", "settings.more.memory", "bookmark"),
     ("skills", "settings.skills", "sparkles"),
@@ -194,7 +202,7 @@ impl SettingsPage {
 }
 
 fn row(t: &Theme, label: String, desc: Option<String>, control: impl IntoElement, extra: Option<AnyElement>) -> gpui::Div {
-    div().child(settings_row(t, label, desc.map(Into::into), control, extra))
+    div().group("srow").child(settings_row(t, label, desc.map(Into::into), control, extra))
 }
 
 fn group(t: &Theme, title: String, rows: Vec<AnyElement>) -> AnyElement {
@@ -221,6 +229,18 @@ impl Render for SettingsPage {
         let mut nav = div().flex().flex_col().gap(t.rem(0.125)).px(t.space(2)).pb(t.space(3));
         for (id, key, ic) in SECTIONS {
             let cur = q.is_empty() && self.active == id;
+            if let Some((gk, _)) = NAV_GROUPS.iter().find(|(_, first)| *first == id) {
+                nav = nav.child(
+                    div()
+                        .px(t.space(2))
+                        .pt(t.space(3))
+                        .pb(t.space(1))
+                        .text_size(t.rem(t.ty(crate::theme::SMALL).size))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(t.colors.fg_muted)
+                        .child(i.t(gk)),
+                );
+            }
             nav = nav.child(
                 list_row(SharedString::from(format!("sn-{id}")))
                     .active(cur)
@@ -239,32 +259,47 @@ impl Render for SettingsPage {
             .flex_none()
             .flex_col()
             .gap(t.space(3))
-            .w(t.rem(rem::SPACE[7] * 6.))
+            .w(t.rem(15.))
             .bg(t.colors.surface)
             .border_r_1()
             .border_color(t.colors.border_soft)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(t.space(2))
-                    .mx(t.space(3))
-                    .mt(t.space(3))
-                    .child(
-                        icon_button("set-back", "arrow_left", i.t("mem.back"))
-                            .on_click(cx.listener(|s, _, _, cx| s.app.update(cx, |a, cx| a.push("/", cx)))),
-                    )
-                    .child(div().typo(&t, H4).child(i.t("settings.title"))),
-            )
-            .child(div().mx(t.space(3)).child(search_box(self.search.clone()).bg(t.colors.bg)))
+            .child(div().mx(t.space(3)).mt(t.space(3)).child(search_box(self.search.clone()).bg(gpui::Hsla { a: 1., ..t.colors.raised })))
             .child(div().id("set-nav").flex_1().overflow_y_scroll().child(nav));
+
+        // ---- header: breadcrumb + Kembalikan bawaan + tutup (v2, modal melayang) ----
+        let sec_title = SECTIONS.iter().find(|(id, ..)| *id == self.active).map(|(_, k, _)| i.t(k)).unwrap_or_default();
+        let group_keys: Vec<&'static str> = if GROUPS.contains(&self.active) { keys().into_iter().filter(|k| group_of(k) == self.active).collect() } else { vec![] };
+        let any_explicit = group_keys.iter().any(|k| st.is_explicit(k));
+        let header = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(t.space(2))
+            .h(t.rem(3.25))
+            .px(t.space(5))
+            .border_b_1()
+            .border_color(t.colors.border_soft)
+            .child(div().text_color(t.colors.fg_muted).child(i.t("settings.title")))
+            .child(div().text_color(t.colors.fg_muted).child("/"))
+            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(if q.is_empty() { sec_title } else { i.t("settings.search") }))
+            .when(q.is_empty() && any_explicit, |d| {
+                d.child(button("set-restore").variant(ButtonVariant::Ghost).leading_icon("undo").label(i.t("settings.restoreDefaults")).on_click(cx.listener(move |s, _, _, cx| {
+                    let ks = group_keys.clone();
+                    s.settings.update(cx, |st, cx| {
+                        for k in ks {
+                            st.reset(k, cx);
+                        }
+                    })
+                })))
+            })
+            .child(icon_button("set-close", "x", i.t("settings.close")).on_click(cx.listener(|s, _, _, cx| s.app.update(cx, |a, cx| a.push("/", cx)))));
 
         // ---- isi ----
         let mut content = div()
             .flex()
             .flex_col()
             .w_full()
-            .max_w(t.rem(44.))
+            .max_w(t.rem(48.))
             .mx_auto()
             .px(t.space(6))
             .py(t.space(5));
@@ -355,10 +390,11 @@ impl Render for SettingsPage {
                 };
                 let explicit = st.is_explicit(k);
                 let ctl = if explicit {
+                    // v2: tombol kembalikan hanya tampak saat baris di-hover (tidak memenuhi setiap baris).
                     let reset = icon_button(SharedString::from(format!("rs-{k}")), "undo", i.t("settings.reset"))
                         .size(ControlSize::Sm)
                         .on_click(cx.listener(move |s, _, _, cx| s.settings.update(cx, |st, cx| st.reset(key, cx))));
-                    div().flex().items_center().gap(t.space(1)).child(reset).child(control).into_any_element()
+                    div().flex().items_center().gap(t.space(1)).child(div().opacity(0.).group_hover("srow", |s| s.opacity(1.)).child(reset)).child(control).into_any_element()
                 } else {
                     control
                 };
@@ -620,12 +656,20 @@ impl Render for SettingsPage {
             .child(side)
             .child(
                 div()
-                    .relative()
+                    .flex()
+                    .flex_col()
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .child(div().id("set-scroll").size_full().bg(t.colors.bg).overflow_y_scroll().track_scroll(&self.scroll).child(content))
-                    .child(crate::ui::vscrollbar(&self.scroll, &self.scroll_drag)),
+                    .child(header)
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_h_0()
+                            .child(div().id("set-scroll").size_full().bg(t.colors.bg).overflow_y_scroll().track_scroll(&self.scroll).child(content))
+                            .child(crate::ui::vscrollbar(&self.scroll, &self.scroll_drag)),
+                    ),
             )
     }
 }

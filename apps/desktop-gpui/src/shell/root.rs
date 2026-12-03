@@ -3,7 +3,7 @@ use super::layout::{PanelContent, ShellLayout};
 use super::state::{AppState, PanelId};
 use super::titlebar::TitleBar;
 use crate::i18n::{I18n, Locale};
-use crate::theme::{step_scale, Theme, ThemeMode};
+use crate::theme::{rem, step_scale, Theme, ThemeMode};
 use crate::ui::Toasts;
 use gpui::{div, prelude::*, App, Context, Entity, IntoElement, Window};
 use std::rc::Rc;
@@ -686,7 +686,8 @@ impl Render for Root {
         let content: gpui::AnyElement = if route == "/" || route.is_empty() {
             self.layout.clone().into_any_element()
         } else if route == "/settings" || route == "/appearance" || route == "/memory" || route == "/automation" || route.starts_with("/settings/") {
-            self.settings_page.clone().into_any_element()
+            // v2: Pengaturan = modal melayang di atas ruang kerja (backdrop pudar, Esc/klik luar menutup).
+            settings_modal(&t, self.layout.clone().into_any_element(), self.settings_page.clone().into_any_element(), self.app.clone())
         } else if route == "/design-system" {
             self.design_page.clone().into_any_element()
         } else if route == "/screens" {
@@ -719,6 +720,13 @@ impl Render for Root {
                 } else if e.keystroke.key == "escape" && super::browser_agent::deny_permission_ask(cx) {
                     // Esc saat dialog izin domain tampil = Tolak (pilihan aman). Enter sengaja tidak mengizinkan.
                     cx.stop_propagation();
+                } else if e.keystroke.key == "escape" && r.palette.is_none() && r.gsearch.is_none() && !crate::ui::modal_open() {
+                    // Esc menutup modal Pengaturan (v2) bila tidak ada overlay lain di atasnya.
+                    let route = r.app.read(cx).current().to_string();
+                    if route == "/settings" || route == "/appearance" || route == "/memory" || route == "/automation" || route.starts_with("/settings/") {
+                        r.app.update(cx, |a, cx| a.push("/", cx));
+                        cx.stop_propagation();
+                    }
                 }
             }))
             // Klik di area GPUI (klik di webview tidak sampai ke sini) → kembalikan fokus keyboard dari webview ke GPUI.
@@ -744,6 +752,50 @@ impl Render for Root {
             .children(crate::ui::rich::rich_menu(&t, cx))
             .child(self.toasts.clone())
     }
+}
+
+/// Bingkai modal Pengaturan: ruang kerja tetap terlihat di belakang backdrop, kartu besar ber-elevasi modal.
+fn settings_modal(t: &Theme, workspace: gpui::AnyElement, page: gpui::AnyElement, app: Entity<AppState>) -> gpui::AnyElement {
+    let (a1, a2) = (app.clone(), app);
+    div()
+        .relative()
+        .size_full()
+        .child(workspace)
+        .child(
+            div()
+                .id("settings-modal")
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p(t.space(6))
+                .bg(t.colors.backdrop)
+                .occlude()
+                .on_click(move |_, _, cx| a1.update(cx, |a, cx| a.push("/", cx)))
+                .on_key_down(move |e: &gpui::KeyDownEvent, _, cx| {
+                    if e.keystroke.key == "escape" {
+                        a2.update(cx, |a, cx| a.push("/", cx));
+                        cx.stop_propagation();
+                    }
+                })
+                .child(
+                    div()
+                        .id("settings-card")
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .size_full()
+                        .max_w(t.rem(72.))
+                        .max_h(t.rem(52.))
+                        .overflow_hidden()
+                        .rounded(t.rem(rem::RADIUS_XL))
+                        .border_1()
+                        .border_color(t.colors.border)
+                        .bg(gpui::Hsla { a: 1., ..t.colors.bg })
+                        .shadow(t.elev_modal())
+                        .child(page),
+                ),
+        )
+        .into_any_element()
 }
 
 /// Menu tautan respons model (port ChatLink): buka di Browser Zandor, buka di browser eksternal, salin.
