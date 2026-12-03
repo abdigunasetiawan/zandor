@@ -15,6 +15,7 @@ pub enum MenuEntry {
         lead: Option<Rc<dyn Fn() -> AnyElement>>,
         shortcut: Option<SharedString>,
         description: Option<SharedString>,
+        tag: Option<SharedString>,
         danger: bool,
         disabled: bool,
         checked: bool,
@@ -30,6 +31,7 @@ pub fn entry(label: impl Into<SharedString>, action: impl Fn(&mut Window, &mut A
         lead: None,
         shortcut: None,
         description: None,
+        tag: None,
         danger: false,
         disabled: false,
         checked: false,
@@ -75,6 +77,12 @@ impl MenuEntry {
         }
         self
     }
+    pub fn tag(mut self, s: impl Into<SharedString>) -> Self {
+        if let MenuEntry::Item { tag, .. } = &mut self {
+            *tag = Some(s.into());
+        }
+        self
+    }
     pub fn shortcut(mut self, s: impl Into<SharedString>) -> Self {
         if let MenuEntry::Item { shortcut, .. } = &mut self {
             *shortcut = Some(s.into());
@@ -113,7 +121,7 @@ pub fn menu_popup(
     for (n, e) in tidy(entries).into_iter().enumerate() {
         match e {
             MenuEntry::Separator => list = list.child(separator(t)),
-            MenuEntry::Item { label, icon, lead, shortcut, description, danger, disabled, checked, action } => {
+            MenuEntry::Item { label, icon, lead, shortcut, description, tag, danger, disabled, checked, action } => {
                 let close = on_close.clone();
                 let mut it = menu_item(SharedString::from(format!("{id}-{n}")), label)
                     .danger(danger)
@@ -131,6 +139,9 @@ pub fn menu_popup(
                 }
                 if let Some(d) = description {
                     it = it.description(d);
+                }
+                if let Some(s) = tag {
+                    it = it.tag(s);
                 }
                 if let Some(s) = shortcut {
                     it = it.shortcut(s);

@@ -1278,6 +1278,10 @@ impl Render for ChatPanel {
                 .lead_color(full_access.then_some(t.colors.warning))
                 .icon_only(self.composer_compact)
                 .up(true)
+                .tags({
+                    let def = SharedString::from(i.t("chat.mode.default"));
+                    move |v| (v == "auto-safe").then(|| def.clone())
+                })
                 .descriptions({
                 let d: std::collections::HashMap<String, String> = crate::core::composer::PERMISSION_MODES.iter().map(|m| (m.to_string(), i.t(&format!("chat.modeDesc.{m}")))).collect();
                 move |v| d.get(v).map(|s| SharedString::from(s.clone()))

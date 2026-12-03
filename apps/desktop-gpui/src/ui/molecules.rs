@@ -42,6 +42,7 @@ pub struct MenuItem {
     disabled: bool,
     highlighted: bool,
     shortcut: Option<SharedString>,
+    tag: Option<SharedString>,
     on_click: Option<Handler>,
 }
 pub fn menu_item(id: impl Into<ElementId>, label: impl Into<SharedString>) -> MenuItem {
@@ -56,10 +57,16 @@ pub fn menu_item(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Me
         disabled: false,
         highlighted: false,
         shortcut: None,
+        tag: None,
         on_click: None,
     }
 }
 impl MenuItem {
+    /// Badge kecil di samping label (mis. "Bawaan").
+    pub fn tag(mut self, s: impl Into<SharedString>) -> Self {
+        self.tag = Some(s.into());
+        self
+    }
     pub fn description(mut self, d: impl Into<SharedString>) -> Self {
         self.description = Some(d.into());
         self
@@ -125,6 +132,7 @@ impl RenderOnce for MenuItem {
         } else if let Some(name) = self.icon {
             el = el.child(icon(name).color(icon_fg));
         }
+        let label_el = div().flex().items_center().gap(t.space(2)).child(self.label).children(self.tag.map(|s| super::feedback::badge(s)));
         el = match self.description {
             Some(desc) => el.child(
                 div()
@@ -132,10 +140,10 @@ impl RenderOnce for MenuItem {
                     .flex_col()
                     .gap(gpui::px(2.))
                     .min_w_0()
-                    .child(div().child(self.label))
+                    .child(label_el)
                     .child(div().max_w(t.rem(rem::SPACE[7] * 6.)).text_size(t.rem(t.ty(crate::theme::SMALL).size)).text_color(c.fg_muted).child(desc)),
             ),
-            None => el.child(self.label),
+            None => el.child(label_el),
         };
         if let Some(s) = self.shortcut {
             el = el.child(div().ml_auto().child(super::feedback::kbd(s)));

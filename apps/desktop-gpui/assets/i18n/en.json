@@ -551,7 +551,7 @@
  "scope.gitLoading": "Checking git…",
  "scope.gitUnavailable": "Git is desktop-only",
  "scope.detached": "Detached HEAD",
- "chat.modeDesc.auto-safe": "Default. Almost everything is approved right away, but the agent still asks before force-deleting files, rewriting git history, pushing or publishing, running scripts from the internet, using admin rights, touching secret files (.env, keys), or opening folders outside the project.",
+ "chat.modeDesc.auto-safe": "Most actions run right away; risky ones (force delete, push, secret files, folders outside the project) still ask.",
  "chat.risk.outside": "Asked because it accesses a folder outside the project.",
  "chat.risk.loop": "Asked because the agent keeps repeating the same action.",
  "chat.risk.secret": "Asked because it touches a secret file (.env, keys, credentials, or .git internals).",
@@ -562,9 +562,9 @@
  "chat.risk.system": "Asked because it uses admin rights or changes the system or processes.",
  "chat.risk.global-install": "Asked because it installs or removes system-wide packages.",
  "chat.risk.unknown": "Asked because Zandor does not recognize this permission type yet.",
- "chat.modeDesc.ask": "The agent stops and asks for your approval whenever it wants to change files, run commands, fetch web pages, or open folders outside the project.",
- "chat.modeDesc.auto-edit": "File edits are approved right away. Terminal commands, web access, and other permissions still wait for your approval.",
- "chat.modeDesc.auto-all": "Every permission request is approved right away, including terminal commands. The agent works without pausing — use it only in folders you trust.",
+ "chat.modeDesc.ask": "The agent asks for approval whenever it changes files, runs commands, or opens the web.",
+ "chat.modeDesc.auto-edit": "File edits run right away; terminal commands and web access still ask.",
+ "chat.modeDesc.auto-all": "Everything is approved right away, including terminal commands. Use only in folders you trust.",
  "chat.variant": "Reasoning",
  "chat.variant.default": "Default",
  "chat.variant.defaultOf": "Default ({value})",
@@ -2394,5 +2394,6 @@
  "skills.cat.ok": "Skill installed: {name}",
  "mem.settings.colProject": "Project",
  "auto.emptyBody": "Run a prompt automatically on a schedule, e.g. summarize commits every morning or check dependencies weekly.",
- "settings.advanced": "Advanced"
+ "settings.advanced": "Advanced",
+ "chat.mode.default": "Default"
 }

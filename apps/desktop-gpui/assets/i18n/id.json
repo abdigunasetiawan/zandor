@@ -551,7 +551,7 @@
  "scope.gitLoading": "Memeriksa git…",
  "scope.gitUnavailable": "Git hanya di aplikasi desktop",
  "scope.detached": "HEAD terlepas",
- "chat.modeDesc.auto-safe": "Bawaan. Hampir semua aksi langsung disetujui, tetapi agent tetap bertanya sebelum menghapus berkas secara paksa, mengubah riwayat git, push/publish, menjalankan skrip dari internet, memakai hak admin, menyentuh berkas rahasia (.env, kunci), atau membuka folder di luar project.",
+ "chat.modeDesc.auto-safe": "Hampir semua aksi langsung jalan; aksi berisiko (hapus paksa, push, berkas rahasia, folder luar project) tetap ditanyakan.",
  "chat.risk.outside": "Ditanyakan karena mengakses folder di luar project.",
  "chat.risk.loop": "Ditanyakan karena agent mengulang aksi yang sama berkali-kali.",
  "chat.risk.secret": "Ditanyakan karena menyentuh berkas rahasia (.env, kunci, kredensial, atau isi .git).",
@@ -562,9 +562,9 @@
  "chat.risk.system": "Ditanyakan karena memakai hak admin atau mengubah sistem/proses.",
  "chat.risk.global-install": "Ditanyakan karena memasang atau menghapus paket di tingkat sistem.",
  "chat.risk.unknown": "Ditanyakan karena jenis izin ini belum dikenali Zandor.",
- "chat.modeDesc.ask": "Agent berhenti dan meminta persetujuan Anda setiap kali ingin mengubah berkas, menjalankan perintah, mengambil halaman web, atau membuka folder di luar project.",
- "chat.modeDesc.auto-edit": "Perubahan berkas langsung disetujui. Perintah terminal, akses web, dan izin lain tetap menunggu persetujuan Anda.",
- "chat.modeDesc.auto-all": "Semua permintaan izin langsung disetujui, termasuk perintah terminal. Agent bekerja tanpa jeda — pakai hanya di folder yang Anda percayai.",
+ "chat.modeDesc.ask": "Agent meminta persetujuan setiap kali mengubah berkas, menjalankan perintah, atau membuka web.",
+ "chat.modeDesc.auto-edit": "Edit berkas langsung jalan; perintah terminal dan akses web tetap ditanyakan.",
+ "chat.modeDesc.auto-all": "Semua langsung disetujui, termasuk perintah terminal. Pakai hanya di folder yang Anda percayai.",
  "chat.variant": "Penalaran",
  "chat.variant.default": "Bawaan",
  "chat.variant.defaultOf": "Bawaan ({value})",
@@ -2394,5 +2394,6 @@
  "skills.cat.ok": "Skill dipasang: {name}",
  "mem.settings.colProject": "Project",
  "auto.emptyBody": "Jalankan prompt otomatis sesuai jadwal, mis. merangkum commit setiap pagi atau mengecek dependensi tiap minggu.",
- "settings.advanced": "Lanjutan"
+ "settings.advanced": "Lanjutan",
+ "chat.mode.default": "Bawaan"
 }

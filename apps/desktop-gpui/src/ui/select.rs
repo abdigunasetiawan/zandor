@@ -23,6 +23,7 @@ pub struct Select {
     lead_color: Option<gpui::Hsla>,
     /// Deskripsi per nilai opsi (item Select React dengan `description`).
     descs: Option<Rc<dyn Fn(&str) -> Option<SharedString>>>,
+    tags: Option<Rc<dyn Fn(&str) -> Option<SharedString>>>,
     /// Popup dibuka ke atas (pemicu di dekat tepi bawah, mis. composer).
     up: bool,
     /// Menyatu dengan elemen di kirinya: sudut kiri atas/bawah lurus (hover tidak membulat di sisi sambungan).
@@ -35,7 +36,7 @@ pub struct Select {
 
 /// `items`: (nilai, label).
 pub fn select(id: impl Into<ElementId>, items: Vec<(SharedString, SharedString)>, value: impl Into<SharedString>) -> Select {
-    Select { id: id.into(), items, value: value.into(), size: ControlSize::Md, disabled: false, on_change: None, icons: None, pill: false, lead: None, lead_color: None, descs: None, up: false, flat_left: false, icon_only: false, match_input: false }
+    Select { id: id.into(), items, value: value.into(), size: ControlSize::Md, disabled: false, on_change: None, icons: None, pill: false, lead: None, lead_color: None, descs: None, tags: None, up: false, flat_left: false, icon_only: false, match_input: false }
 }
 
 impl Select {
@@ -59,6 +60,11 @@ impl Select {
     }
     pub fn pill(mut self, v: bool) -> Self {
         self.pill = v;
+        self
+    }
+    /// Badge kecil di samping label item (mis. "Bawaan").
+    pub fn tags(mut self, f: impl Fn(&str) -> Option<SharedString> + 'static) -> Self {
+        self.tags = Some(Rc::new(f));
         self
     }
     pub fn descriptions(mut self, f: impl Fn(&str) -> Option<SharedString> + 'static) -> Self {
@@ -141,6 +147,10 @@ impl RenderOnce for Select {
                     .checked(*v == self.value);
                     let e = match self.descs.as_ref().and_then(|f| f(v)) {
                         Some(d) => e.description(d),
+                        None => e,
+                    };
+                    let e = match self.tags.as_ref().and_then(|f| f(v)) {
+                        Some(s) => e.tag(s),
                         None => e,
                     };
                     match self.icons.clone() {
