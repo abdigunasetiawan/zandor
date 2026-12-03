@@ -23,11 +23,13 @@ website. Referensi (baca saja, nilai ditulis sendiri, ADR-009): `reference/t3cod
 
 ### Warna
 - Token **peran** saja: `bg`, `card` (kartu/popover/modal/composer), `sidebar`, `muted`, `hover`, `active`, `border`,
-  `input`, `fg`, `fg_muted`, `primary` (**biru**), `primary_soft`, `ring`, `danger/success/warning` (+ `*_soft`).
+  `input`, `fg`, `fg_muted`, `accent` (hitam/putih, tombol utama), `focus` (biru hemat), `ring`, `danger/success/warning` (+ `*_soft`).
 - **Kartu lebih terang dari latar** (terang: latar `#fafafa`, kartu putih). Gelap: latar ±`#0b0b0c`, kartu = latar + 3% putih.
 - `hover`/`active`/`border`/`input` = **alpha dari fg** (5/8/8/12%), bukan abu solid. Dilarang menambah abu solid baru.
 - Teks hanya dua tingkat: `fg` dan `fg_muted`.
-- **Aksen biru** untuk tombol utama, toggle aktif, fokus, item terpilih, tautan. Warna status hanya untuk status.
+- **Tema Zandor tetap dominan hitam-putih (monokrom).** Tombol utama = `accent` hitam (terang) / putih (gelap).
+  **Biru (`focus`) dipakai hemat**: toggle & checkbox aktif, centang terpilih, cincin fokus, badge/callout info. Jangan
+  memberi biru pada tombol, tab, ikon, atau dekorasi lain. Warna status hanya untuk status.
 - Dua tema permukaan: **Solid** dan **Kaca** (acrylic jendela, `dwm_glass` di `shell/root.rs`). Popup blur per elemen
   belum didukung GPUI — jangan dipalsukan.
 
@@ -54,7 +56,7 @@ website. Referensi (baca saja, nilai ditulis sendiri, ADR-009): `reference/t3cod
   halaman (`PageHeader`). Pengaturan = `SettingsGroup` + `SettingsRow` (judul + deskripsi + kontrol kanan), baris anak
   untuk pengaturan bergantung, ±6 baris per grup, detail teknis di **"Lanjutan"** (collapsible).
 - **Pengaturan = modal melayang** dengan navigasi bergrup, breadcrumb, "Kembalikan bawaan", ×.
-- Satu tombol utama (biru) per area; aksi per item `outline`/`ghost`. Tombol selalu punya varian — tidak ada teks
+- Satu tombol utama (`accent` hitam/putih) per area; aksi per item `outline`/`ghost`. Tombol selalu punya varian — tidak ada teks
   telanjang yang berperan sebagai tombol.
 - Popup/menu: satu komponen `Menu`/`Popover`; item = judul + **maksimal satu kalimat**; centang kanan; judul grup kecil.
 - Daftar: `ListRow` di dalam satu kartu bergaris pemisah; aksi muncul saat hover/terpilih; **klik kanan** = menu yang
@@ -280,4 +282,4 @@ bukan lewat `:has(> ...)`.
 | 01-12-2026 | Banner berlatar putih/accent penuh (terlalu mencolok di mode gelap) dan tombol Solid di dalamnya menyatu tanpa latar | **Banner memakai Desain 02**: kartu `surface` + `border_soft`, ikon dibungkus lencana bulat `hover` (warna ikon semantik sesuai nada: `fg`/`success`/`warning`/`danger`), judul `fg` + deskripsi `fg_muted`, dan tombol aksi berbentuk **pil solid** (`ButtonVariant::Solid`, `RADIUS_FULL`) agar latar tombol jelas kontras | `ui/surface.rs` (`Banner`), `shell/chat_parts.rs` (`interrupted_notice`), `shell/design_system_page.rs` |
 | 01-12-2026 | Ikon Minimize, Maximize, dan Close di titlebar meleset dari kolom Rel kanan di bawahnya (Close geser 6 px ke kanan) | **Sejajarkan pusat ikon Close (`×`) tepat dengan pusat Rel kanan** (`rem::SEPARATOR + rem::RAIL_WIDTH / 2` dari tepi kanan): tombol Close selebar `RAIL_WIDTH + SEPARATOR` dengan `pr(SEPARATOR)` agar hit-area tetap menjangkau sudut kanan atas (Fitts's law), sedangkan jarak antar pusat `—` · `❐` · `×` tetap seragam `RAIL_WIDTH` | `shell/titlebar.rs` (`window_controls`, `window_control_metrics_rem`) |
 | 03-12-2026 | Tombol (mis. Cari) di samping kolom input lebih pendek dari input (`ControlSize::Sm` 24px vs input `INPUT_SM` 32px) | **Tombol yang bersanding dengan `TextInput`/kolom cari wajib setinggi input**: pakai `Button::match_input()` (tinggi = `ControlSize::input_height_rem()`); periksa setiap baris `[input][tombol]` sebelum menyerahkan | `ui/button.rs` (`match_input`), `themes_section.rs`, `editor_section.rs` |
-| 03-12-2026 | Shadow kasar; bobot font menu tidak konsisten; kontrol kecil & beda tinggi; tombol tanpa varian/hitam berulang; kartu bersarang; tab di dalam kartu; popup berisi paragraf; istilah teknis; ikon tong sampah berulang; slider berat; warna abu banyak & hierarki terbalik | **Sistem Desain v2** (bagian atas skill ini): aksen biru, token peran alpha, elevasi berlapis, `UI` 14/400, kontrol 32px seragam, satu tingkat kartu, pengaturan modal + SettingsRow + Lanjutan, menu ringkas, ListRow + menu ⋯/klik kanan, copywriting ramah pemula. Rencana: `docs/redesign/rencana.md` | seluruh `src/ui` + `src/shell` (redesign berjalan) |
+| 03-12-2026 | Shadow kasar; bobot font menu tidak konsisten; kontrol kecil & beda tinggi; tombol tanpa varian/hitam berulang; kartu bersarang; tab di dalam kartu; popup berisi paragraf; istilah teknis; ikon tong sampah berulang; slider berat; warna abu banyak & hierarki terbalik | **Sistem Desain v2** (bagian atas skill ini): monokrom + biru hemat (focus), token peran alpha, elevasi berlapis, `UI` 14/400, kontrol 32px seragam, satu tingkat kartu, pengaturan modal + SettingsRow + Lanjutan, menu ringkas, ListRow + menu ⋯/klik kanan, copywriting ramah pemula. Rencana: `docs/redesign/rencana.md` | seluruh `src/ui` + `src/shell` (redesign berjalan) |

@@ -42,7 +42,7 @@ impl RenderOnce for Badge {
         let soft = |x: gpui::Hsla| x.opacity(if t.dark { 0.18 } else { 0.12 });
         let (bg, fg, border) = match self.tone {
             BadgeTone::Neutral => (c.hover, c.fg_muted, gpui::transparent_black()),
-            BadgeTone::Accent => (soft(c.accent), c.accent, gpui::transparent_black()),
+            BadgeTone::Accent => (soft(c.focus), c.focus, gpui::transparent_black()),
             BadgeTone::Outline => (gpui::transparent_black(), c.fg_muted, t.control_border()),
             BadgeTone::Danger => (soft(c.danger), c.danger, gpui::transparent_black()),
             BadgeTone::Success => (soft(c.success), c.success, gpui::transparent_black()),

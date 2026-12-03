@@ -141,7 +141,7 @@ impl RenderOnce for MenuItem {
             el = el.child(div().ml_auto().child(super::feedback::kbd(s)));
         }
         if self.checked {
-            el = el.child(div().ml_auto().child(icon("check").size(IconSize::Sm).color(c.accent)));
+            el = el.child(div().ml_auto().child(icon("check").size(IconSize::Sm).color(c.focus)));
         }
         if self.disabled {
             el.opacity(0.5)

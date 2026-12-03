@@ -89,7 +89,8 @@ pub fn mix(x: Hsla, p: f32, y: Hsla) -> Hsla {
 
 impl Colors {
     /// Sistem Desain v2 (redesign 12-2026): latar #0b0b0c, kartu = latar + ±3% putih (lebih terang dari kanvas),
-    /// hover/active/border = alpha putih (bukan abu solid), teks dua tingkat, aksen biru.
+    /// hover/active/border = alpha putih (bukan abu solid), teks dua tingkat. Tema Zandor tetap MONOKROM: `accent` =
+    /// hitam/putih (tombol utama); biru hanya di `focus` = aksen hemat (toggle/checkbox aktif, centang, fokus, info).
     pub fn dark() -> Self {
         let bg = c(0x0b0b0c);
         let fg = c(0xededed);
@@ -113,8 +114,8 @@ impl Colors {
             fg,
             fg_muted: c(0xa1a1aa),
             fg_subtle: c(0x8b8b94),
-            accent: c(0x4a78f0),
-            on_accent: c(0xffffff),
+            accent: c(0xededed),
+            on_accent: c(0x0b0b0c),
             focus: c(0x4a78f0),
             backdrop: a(0, 0.55),
             danger: c(0xff6b6b),
@@ -160,7 +161,7 @@ impl Colors {
             fg,
             fg_muted: c(0x6b6b74),
             fg_subtle: c(0x71717a),
-            accent: c(0x2f5fe0),
+            accent: c(0x18181b),
             on_accent: c(0xffffff),
             focus: c(0x2f5fe0),
             backdrop: a(0, 0.28),

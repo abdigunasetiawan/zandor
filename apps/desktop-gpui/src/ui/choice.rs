@@ -50,7 +50,7 @@ impl RenderOnce for Switch {
         let thumb = t.rem(h - 2. * gap) - px(2.);
         let off = gpui::Hsla { a: if t.dark { 0.2 } else { 0.16 }, ..c.fg };
         let (bg, border, thumb_bg) = if self.checked {
-            (c.accent, c.accent, gpui::white())
+            (c.focus, c.focus, gpui::white())
         } else {
             (off, gpui::transparent_black(), gpui::white())
         };
@@ -129,13 +129,13 @@ impl RenderOnce for Checkbox {
             .justify_center()
             .size(t.space(4))
             .border_1()
-            .border_color(if on { c.accent } else { t.control_border() })
+            .border_color(if on { c.focus } else { t.control_border() })
             .rounded(t.rem(rem::RADIUS_SM))
-            .bg(if on { c.accent } else { gpui::transparent_black() });
+            .bg(if on { c.focus } else { gpui::transparent_black() });
         if self.indeterminate {
-            b = b.child(div().w(t.space(2)).h(px(2.)).bg(c.on_accent));
+            b = b.child(div().w(t.space(2)).h(px(2.)).bg(gpui::white()));
         } else if self.checked {
-            b = b.child(icon("check").size(IconSize::Sm).color(c.on_accent));
+            b = b.child(icon("check").size(IconSize::Sm).color(gpui::white()));
         }
         if self.disabled {
             b = b.opacity(0.5).cursor_not_allowed();

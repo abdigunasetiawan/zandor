@@ -796,14 +796,14 @@ impl RenderOnce for Banner {
         // v2 Callout: latar lembut sesuai nada, ikon berwarna tanpa lingkaran, tanpa kartu abu.
         let (default_icon, icon_color) = match self.tone {
             BannerTone::Neutral => ("info", c.fg_muted),
-            BannerTone::Info => ("info", c.accent),
+            BannerTone::Info => ("info", c.focus),
             BannerTone::Success => ("badge_check", c.success),
             BannerTone::Warning => ("triangle_alert", c.warning),
             BannerTone::Danger => ("octagon_x", c.danger),
         };
         let (tint, edge) = match self.tone {
             BannerTone::Neutral => (c.hover, c.border_soft),
-            BannerTone::Info => (c.accent.opacity(0.07), c.accent.opacity(0.18)),
+            BannerTone::Info => (c.focus.opacity(0.07), c.focus.opacity(0.18)),
             BannerTone::Success => (c.success.opacity(0.08), c.success.opacity(0.2)),
             BannerTone::Warning => (c.warning.opacity(0.09), c.warning.opacity(0.22)),
             BannerTone::Danger => (c.danger.opacity(0.08), c.danger.opacity(0.2)),
