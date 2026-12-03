@@ -5,3 +5,4 @@ Ditulis otomatis oleh `bun scripts/rilis.ts` setelah rilis terunggah. Commit ber
 | Tanggal | Versi | Profil | Commit | Build cargo | Total | Installer |
 |---|---|---|---|---|---|---|
 | 2026-12-01 16:43 | v0.1.4 | dist | `f3d42ae` | 27m 58s | ±39m 00s | 69.9 MB |
+| 2026-12-03 12:06 | v0.1.5 | dist | `5becc06` | 13m 01s | 19m 55s | 76.6 MB |
