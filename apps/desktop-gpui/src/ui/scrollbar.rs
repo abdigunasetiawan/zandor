@@ -100,7 +100,7 @@ pub fn capped_list<R: IntoElement + 'static>(
     drag: &ScrollDrag,
     render: impl 'static + Fn(std::ops::Range<usize>, &mut gpui::Window, &mut gpui::App) -> Vec<R>,
 ) -> impl IntoElement {
-    use gpui::ParentElement;
+    use gpui::{InteractiveElement, ParentElement};
     let base = handle.0.borrow().base_handle.clone();
     let scroll = count > visible;
     gpui::div()
@@ -108,5 +108,6 @@ pub fn capped_list<R: IntoElement + 'static>(
         .w_full()
         .h(row * count.min(visible) as f32)
         .child(gpui::uniform_list(id, count, render).track_scroll(handle).size_full().when(scroll, |l| l.pr(px(WIDTH + 2.))))
-        .when(scroll, |d| d.child(vscrollbar(&base, drag)))
+        // gulir di dalam daftar tidak ikut menggulir halaman (event roda berhenti di sini)
+        .when(scroll, |d| d.on_scroll_wheel(|_, _, cx| cx.stop_propagation()).child(vscrollbar(&base, drag)))
 }

@@ -262,7 +262,9 @@ impl RenderOnce for Button {
             .when(self.align_start, |d| d.justify_start())
             .when(!self.align_start, |d| d.justify_center())
             .gap(t.space(2))
-            .h(h)
+            // match_input: ikut tinggi baris (stretch) agar selalu sejajar input meski input tumbuh; minimal tinggi input
+            .when(self.match_input, |d| d.min_h(h).h_full())
+            .when(!self.match_input, |d| d.h(h))
             .border_1()
             .border_color(border)
             .when(self.round, |d| d.rounded_full())
