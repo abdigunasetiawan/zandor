@@ -492,7 +492,7 @@ impl AcpSection {
                         s.adding = None;
                         cx.notify();
                     })))
-                    .child(icon_button(SharedString::from(format!("acp-acc-del-{id}-{key}")), "trash", i.tp("acc.removeFor", &[("name", &name)])).size(ControlSize::Sm).disabled(busy).on_click(cx.listener(move |s, _, _, cx| {
+                    .child(icon_button(SharedString::from(format!("acp-acc-del-{id}-{key}")), "close", i.tp("acc.removeFor", &[("name", &name)])).size(ControlSize::Sm).disabled(busy).on_click(cx.listener(move |s, _, _, cx| {
                         s.confirm = Some((id, a2.clone(), n1.clone()));
                         cx.notify();
                     })));

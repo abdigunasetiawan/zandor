@@ -192,7 +192,7 @@ impl Render for JobsPanel {
             actions = if live {
                 actions.child(icon_button(SharedString::from(format!("job-stop-{id}")), "stop", i.t("jobs.stop")).size(ControlSize::Sm).on_click(cx.listener(move |s, _, _, cx| s.act(id2.clone(), "stop", cx))))
             } else {
-                actions.child(icon_button(SharedString::from(format!("job-rm-{id}")), "trash", i.t("jobs.remove")).size(ControlSize::Sm).on_click(cx.listener(move |s, _, _, cx| s.act(id2.clone(), "remove", cx))))
+                actions.child(icon_button(SharedString::from(format!("job-rm-{id}")), "close", i.t("jobs.remove")).size(ControlSize::Sm).on_click(cx.listener(move |s, _, _, cx| s.act(id2.clone(), "remove", cx))))
             };
             if status != "lost" {
                 actions = actions.child(icon_button(SharedString::from(format!("job-re-{id}")), "refresh", i.t("jobs.restart")).size(ControlSize::Sm).on_click(cx.listener(move |s, _, _, cx| s.act(id3.clone(), "restart", cx))));

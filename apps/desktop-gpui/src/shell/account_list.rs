@@ -135,7 +135,7 @@ impl Render for AccountList {
                         s.renaming = Some(a2.clone());
                         cx.notify();
                     })))
-                    .child(icon_button(SharedString::from(format!("acc-del-{aid}")), "trash", i.tp("acc.removeFor", &[("name", &display)])).size(ControlSize::Sm).on_click(cx.listener(move |s, _, _, cx| {
+                    .child(icon_button(SharedString::from(format!("acc-del-{aid}")), "close", i.tp("acc.removeFor", &[("name", &display)])).size(ControlSize::Sm).on_click(cx.listener(move |s, _, _, cx| {
                         s.confirm = Some((a3.clone(), d2.clone()));
                         cx.notify();
                     })));

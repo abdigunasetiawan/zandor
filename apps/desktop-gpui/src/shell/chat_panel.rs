@@ -1211,7 +1211,7 @@ impl Render for ChatPanel {
             }
             let total = self.assist.files.len().to_string();
             div().flex().items_start().gap(t.space(1)).child(row).child(
-                icon_button("chip-clear", "trash",i.tp("chat.removeAllAttachments", &[("n", &total)]))
+                icon_button("chip-clear", "close",i.tp("chat.removeAllAttachments", &[("n", &total)]))
                     .size(ControlSize::Sm)
                     .variant(ButtonVariant::Ghost)
                     .on_click(cx.listener(|s, _, _, cx| {

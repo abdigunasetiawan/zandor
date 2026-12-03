@@ -748,7 +748,7 @@ impl ModelsSection {
                         .flex()
                         .gap(t.space(2))
                         .child(button("logo-up").child(icon("upload").size(IconSize::Sm)).label(i.t("logo.upload")).on_click(cx.listener(|s, _, _, cx| s.pick_logo(cx))))
-                        .child(button("logo-auto").variant(ButtonVariant::Ghost).disabled(l.draft.is_none()).child(icon("trash").size(IconSize::Sm)).label(i.t("logo.useAuto")).on_click(cx.listener(|s, _, _, cx| {
+                        .child(button("logo-auto").variant(ButtonVariant::Ghost).disabled(l.draft.is_none()).child(icon("undo").size(IconSize::Sm)).label(i.t("logo.useAuto")).on_click(cx.listener(|s, _, _, cx| {
                             if let Some(l) = s.logo.as_mut() {
                                 l.draft = None;
                             }

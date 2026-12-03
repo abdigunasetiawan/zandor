@@ -415,8 +415,7 @@ impl Render for ThemesSection {
                     d.child(
                         button(SharedString::from(format!("ap-use-{}", th.id)))
                             .label(i.t("ap.use"))
-                            .size(ControlSize::Sm)
-                            .variant(ButtonVariant::Solid)
+                            .variant(ButtonVariant::Outline)
                             .on_click(cx.listener(move |s, _, _, cx| s.store.update(cx, |st, cx| st.set_preset(&id1, cx)))),
                     )
                 })
@@ -439,8 +438,7 @@ impl Render for ThemesSection {
                     .child(
                         button(SharedString::from(format!("ap-del-{}", th.id)))
                             .label(i.t("ap.delete"))
-                            .size(ControlSize::Sm)
-                            .variant(ButtonVariant::Danger)
+                            .variant(ButtonVariant::Ghost)
                             .on_click(cx.listener(move |s, _, _, cx| s.store.update(cx, |st, cx| st.remove_custom(&id4, cx)))),
                     );
             }
@@ -454,8 +452,9 @@ impl Render for ThemesSection {
                     .p(t.space(2))
                     .rounded(t.rem(rem::RADIUS_LG))
                     .border_1()
-                    .border_color(t.colors.border_soft)
-                    .bg(if on { t.colors.hover } else { t.colors.raised })
+                    // v2: kartu tema selalu raised; yang aktif ditandai border kuat + badge, bukan latar abu.
+                    .border_color(if on { t.colors.fg_muted } else { t.colors.border })
+                    .bg(t.colors.raised)
                     .child(preview)
                     .child(
                         div()
@@ -464,7 +463,7 @@ impl Render for ThemesSection {
                             .gap(t.space(1))
                             .px(t.space(1))
                             .child(div().flex_1().truncate().font_weight(FontWeight::MEDIUM).child(th.name.clone()))
-                            .when(on, |d| d.child(badge(i.t("ap.active")).tone(BadgeTone::Success)))
+                            .when(on, |d| d.child(badge(i.t("ap.active")).tone(BadgeTone::Neutral)))
                             .when(!th.builtin, |d| d.child(badge(i.t("ap.custom")).tone(BadgeTone::Outline))),
                     )
                     .child(div().px(t.space(1)).child(btns)),
@@ -590,7 +589,7 @@ impl ThemesSection {
             .border_1()
             .border_color(t.colors.border_soft)
             .bg(t.colors.raised)
-            .child(div().font_weight(FontWeight::MEDIUM).child(i.t("ap.market.title")))
+            .child(div().text_size(t.rem(crate::theme::H3.size)).font_weight(FontWeight::SEMIBOLD).child(i.t("ap.market.title")))
             .child(div().small(t).text_color(t.colors.fg_muted).child(format!("{} {}", i.t("ap.market.desc"), i.t("ap.editor2.license"))))
             .child(
                 div()
