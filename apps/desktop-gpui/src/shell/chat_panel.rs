@@ -1420,6 +1420,8 @@ impl Render for ChatPanel {
                 .flex()
                 .flex_col()
                 .size_full()
+                .relative()
+                .child(self.backdrop.clone())
                 .child(tabs_bar)
                 .child(
                     div()
