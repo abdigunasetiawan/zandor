@@ -108,10 +108,10 @@ function main() {
   cpSync(join(TEMPLATE, "Assets"), join(stage, "Assets"), { recursive: true });
 
   const manifest = readFileSync(join(TEMPLATE, "AppxManifest.xml"), "utf8")
-    .replace("{{IDENTITY}}", xml(cfg.identity))
-    .replace("{{PUBLISHER}}", xml(cfg.publisher))
-    .replace("{{PUBLISHER_NAME}}", xml(cfg.publisherName))
-    .replace("{{VERSION}}", `${version}.0`);
+    .replaceAll("{{IDENTITY}}", xml(cfg.identity))
+    .replaceAll("{{PUBLISHER}}", xml(cfg.publisher))
+    .replaceAll("{{PUBLISHER_NAME}}", xml(cfg.publisherName))
+    .replaceAll("{{VERSION}}", `${version}.0`);
   writeFileSync(join(stage, "AppxManifest.xml"), manifest);
 
   const msix = join(OUT, `Zandor-${version}.0.msix`);
