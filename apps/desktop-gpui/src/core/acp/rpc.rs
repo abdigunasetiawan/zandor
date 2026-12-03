@@ -166,7 +166,7 @@ impl Conn {
                                 let r = match msg.get("error") {
                                     Some(e) if !e.is_null() => Err(RpcError {
                                         code: e.get("code").and_then(Value::as_i64).unwrap_or(-32603),
-                                        message: e.get("message").and_then(Value::as_str).unwrap_or("galat agent").to_string(),
+                                        message: e.get("message").and_then(Value::as_str).unwrap_or("error agent").to_string(),
                                         data: e.get("data").cloned(),
                                     }),
                                     _ => Ok(msg.get("result").cloned().unwrap_or(Value::Null)),
