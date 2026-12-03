@@ -279,7 +279,28 @@ impl Render for AutomationPage {
                             .opacity(0.)
                             .group_hover(gid, |s| s.opacity(1.))
                             .child(icon_button(SharedString::from(format!("edit-{}", task.id)), "edit", i.t("auto.edit")).variant(ButtonVariant::Ghost).on_click(cx.listener(move |s, _, _, cx| s.open_form(Some(id4.clone()), cx))))
-                            .child(icon_button(SharedString::from(format!("del-{}", task.id)), "close", i.t("auto.delete")).variant(ButtonVariant::Ghost).on_click(cx.listener(move |s, _, _, cx| s.store.update(cx, |st, cx| st.remove(&id3, cx))))),
+                            .child(icon_button(SharedString::from(format!("del-{}", task.id)), "close", i.t("auto.delete")).variant(ButtonVariant::Ghost).on_click(cx.listener(move |s, _, _, cx| {
+                                let removed = s.store.update(cx, |st, cx| st.remove(&id3, cx));
+                                if let Some((pos, task)) = removed {
+                                    let i = cx.global::<I18n>().clone();
+                                    let store = s.store.clone();
+                                    let task = std::cell::RefCell::new(Some(task));
+                                    crate::ui::Toasts::show(
+                                        crate::ui::ToastInput {
+                                            action: Some(crate::ui::ToastAction {
+                                                label: i.t("ui.undo").into(),
+                                                on_click: std::rc::Rc::new(move |_, cx| {
+                                                    if let Some(t) = task.borrow_mut().take() {
+                                                        store.update(cx, |st, cx| st.restore(pos, t, cx));
+                                                    }
+                                                }),
+                                            }),
+                                            ..crate::ui::ToastInput::new(i.t("auto.deleted"))
+                                        },
+                                        cx,
+                                    );
+                                }
+                            }))),
                     )
                     .child(button(SharedString::from(format!("run-{}", task.id))).label(i.t("auto.runNow")).leading_icon("play").disabled(running).on_click(cx.listener(move |_, _, _, cx| run_task(id2.clone(), cx))))
                     .child(switch(SharedString::from(format!("en-{}", task.id)), "", task.enabled).on_change({

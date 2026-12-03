@@ -226,8 +226,19 @@ impl AutomationStore {
         self.save();
         cx.notify();
     }
-    pub fn remove(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.tasks.retain(|t| t.id != id);
+    /// Hapus tugas; kembalikan (posisi, tugas) agar bisa di-urungkan lewat [`Self::restore`].
+    pub fn remove(&mut self, id: &str, cx: &mut Context<Self>) -> Option<(usize, Task)> {
+        let pos = self.tasks.iter().position(|t| t.id == id)?;
+        let task = self.tasks.remove(pos);
+        self.save();
+        cx.notify();
+        Some((pos, task))
+    }
+    pub fn restore(&mut self, pos: usize, task: Task, cx: &mut Context<Self>) {
+        if self.tasks.iter().any(|t| t.id == task.id) {
+            return;
+        }
+        self.tasks.insert(pos.min(self.tasks.len()), task);
         self.save();
         cx.notify();
     }
