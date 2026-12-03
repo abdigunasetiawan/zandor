@@ -581,7 +581,7 @@ impl Render for AcpSection {
                     .flex()
                     .items_center()
                     .gap(t.space(2))
-                    .child(div().flex_1().min_w_0().flex().flex_col().child(div().font_weight(FontWeight::SEMIBOLD).child(i.t("acp.title"))).child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("acp.body"))))
+                    .child(div().flex_1().min_w_0().flex().flex_col().child(div().text_size(t.rem(crate::theme::H3.size)).font_weight(FontWeight::SEMIBOLD).child(i.t("acp.title"))).child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("acp.body"))))
                     .child(
                         icon_button("acp-recheck", "refresh", i.t("acp.recheck"))
                             .size(ControlSize::Sm)

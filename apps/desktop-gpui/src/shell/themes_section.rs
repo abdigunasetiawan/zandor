@@ -587,7 +587,7 @@ impl ThemesSection {
             .p(t.space(3))
             .rounded(t.rem(rem::RADIUS_LG))
             .border_1()
-            .border_color(t.colors.border_soft)
+            .border_color(t.colors.border)
             .bg(t.colors.raised)
             .child(div().text_size(t.rem(crate::theme::H3.size)).font_weight(FontWeight::SEMIBOLD).child(i.t("ap.market.title")))
             .child(div().small(t).text_color(t.colors.fg_muted).child(format!("{} {}", i.t("ap.market.desc"), i.t("ap.editor2.license"))))

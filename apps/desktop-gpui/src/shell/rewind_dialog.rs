@@ -115,7 +115,7 @@ impl ChatPanel {
             .w_full()
             .rounded(t.rem(rem::RADIUS_MD))
             .border_1()
-            .border_color(t.colors.border_soft)
+            .border_color(t.colors.border)
             .bg(t.colors.raised)
             .text_color(t.colors.fg)
             .py(t.space(2))

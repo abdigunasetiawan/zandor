@@ -72,7 +72,7 @@ impl Render for ProfileSection {
             .p(t.space(3))
             .rounded(t.rem(rem::RADIUS_LG))
             .border_1()
-            .border_color(t.colors.border_soft)
+            .border_color(t.colors.border)
             .bg(t.colors.raised)
             .child(profile_avatar(cx).size(ControlSize::Lg))
             .child(
@@ -205,7 +205,7 @@ impl Render for ProfileSection {
             .flex()
             .flex_col()
             .gap(t.space(2))
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(i.t("profile.avatar")))
+            .child(div().text_size(t.rem(crate::theme::H3.size)).font_weight(FontWeight::SEMIBOLD).child(i.t("profile.avatar")))
             .child(div().flex().items_start().child(tabs("prof-tabs", tab_items, self.tab.clone()).on_change(move |v, _, cx| {
                 me.update(cx, |s, cx| {
                     s.tab = v.clone();

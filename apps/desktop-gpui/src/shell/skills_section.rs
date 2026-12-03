@@ -423,7 +423,7 @@ impl SkillsSection {
             .p(t.space(3))
             .rounded(t.rem(rem::RADIUS_LG))
             .border_1()
-            .border_color(t.colors.border_soft)
+            .border_color(t.colors.border)
             .bg(t.colors.raised)
             .child(
                 div()
