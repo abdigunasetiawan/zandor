@@ -565,7 +565,7 @@ impl Root {
                     "34-settings-appearance-chat" => ("appearance", Some("chat"), None),
                     "35-settings-appearance-projects" => ("appearance", Some("projects"), None),
                     "36-settings-appearance-editor" => ("appearance", Some("editor"), None),
-                    "37-settings-appearance-keys" => ("appearance", Some("keys"), None),
+                    "37-settings-appearance-keys" => ("keys", None, None),
                     "38-settings-chat" => ("chat", None, None),
                     "39-settings-notifications" => ("notifications", None, None),
                     "40-settings-tools" => ("tools", None, None),
