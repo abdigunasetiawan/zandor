@@ -1,110 +1,137 @@
 ---
 
 name: zandor-ui
-description: WAJIB dipakai otomatis setiap kali membangun, mengubah, atau memperbaiki UI Zandor (komponen React, halaman, panel, CSS, token, ikon, teks UI/i18n, tema). Memaksa pengecekan desain sistem lebih dulu — apakah elemen sudah ada, apakah token dan kelas sesuai, aksesibilitas, i18n, dan tes — sebelum menulis kode. Gunakan juga saat mereview atau menambal bug tampilan.
+description: WAJIB dipakai otomatis setiap kali membangun, mengubah, atau memperbaiki UI Zandor (GPUI Rust — komponen `src/ui`, halaman/panel `src/shell`, token `theme.rs`, tema/appearance, ikon, teks UI/i18n). Memaksa pengecekan Sistem Desain v2 lebih dulu — apakah komponen sudah ada, token/ukuran/elevasi/tipografi sesuai, pola halaman, copywriting ramah pemula, aksesibilitas, i18n, dan tes — sebelum menulis kode. Gunakan juga saat mereview atau menambal bug tampilan.
 ---
 
-# zandor-ui — membangun dan memperbaiki UI Zandor
+# zandor-ui — membangun dan memperbaiki UI Zandor (GPUI)
 
-Aturan proyek: **tidak ada warna/ukuran hard-coded, tidak ada UI palsu, tidak ada dialog bawaan OS, semuanya komponen,
-semua teks ID + EN**. Skill ini adalah urutan kerja yang menjaga itu. Jangan menulis JSX/CSS sebelum **Langkah 1–3** selesai.
+Fokus pengembangan: **Rust GPUI** di `apps/desktop-gpui` (ADR-078). Aturan proyek: **tidak ada warna/ukuran/shadow/bobot
+font mentah di `src/shell`, tidak ada UI palsu, tidak ada dialog bawaan OS, semuanya komponen `crate::ui::*`, semua teks
+ID + EN**. Jangan menulis kode UI sebelum **Langkah 1–3** selesai.
+
+> **Redesign Desember 2026 sedang berjalan** (branch `zandor/ui-redesign`). Rencana, daftar tugas, dan keputusan:
+> `docs/redesign/rencana.md` (lokal). Bagian **Sistem Desain v2** di bawah **mengalahkan** baris lama di tabel
+> "Preferensi pemilik" yang bertentangan (terutama: monokrom tanpa aksen, token `segment`/`raised`/`composer`,
+> tombol default berlatar `raised`, `shadow_1/2/3`, tab di dalam kartu).
+
+## Sistem Desain v2 (wajib)
+
+**Arah:** sederhana, terorganisir, bersih, ramah pemula — setara T3 Code / OpenBot — tetapi **aplikasi desktop**, bukan
+website. Referensi (baca saja, nilai ditulis sendiri, ADR-009): `reference/t3code/apps/web/src/index.css`,
+`reference/openbot/packages/ui/src/styles/primitives.css`.
+
+### Warna
+- Token **peran** saja: `bg`, `card` (kartu/popover/modal/composer), `sidebar`, `muted`, `hover`, `active`, `border`,
+  `input`, `fg`, `fg_muted`, `primary` (**biru**), `primary_soft`, `ring`, `danger/success/warning` (+ `*_soft`).
+- **Kartu lebih terang dari latar** (terang: latar `#fafafa`, kartu putih). Gelap: latar ±`#0b0b0c`, kartu = latar + 3% putih.
+- `hover`/`active`/`border`/`input` = **alpha dari fg** (5/8/8/12%), bukan abu solid. Dilarang menambah abu solid baru.
+- Teks hanya dua tingkat: `fg` dan `fg_muted`.
+- **Aksen biru** untuk tombol utama, toggle aktif, fokus, item terpilih, tautan. Warna status hanya untuk status.
+- Dua tema permukaan: **Solid** dan **Kaca** (acrylic jendela, `dwm_glass` di `shell/root.rs`). Popup blur per elemen
+  belum didukung GPUI — jangan dipalsukan.
+
+### Elevasi
+- `elev_card` / `elev_popover` / `elev_modal`: border hairline + shadow **berlapis, lebar, opasitas kecil**.
+  Gelap: kartu tanpa drop shadow (kilap inset tipis), shadow hanya untuk elemen melayang.
+- Dilarang shadow satu lapis pekat (`.shadow(...)` mentah di `src/shell`).
+
+### Tipografi
+- `UI` 14/**400** untuk teks antarmuka (menu, daftar, chip, sidebar, nilai kontrol); `UI_STRONG` 14/500 untuk judul baris
+  pengaturan, tab aktif; `BUTTON` 14/500; `SMALL` 12.5/400 `fg_muted` untuk deskripsi; `LABEL` 12/500 `fg_muted` untuk
+  judul grup menu/kolom; `H3` 15/600 judul seksi; `H2` 18/600 judul halaman/modal.
+- **Tidak ada bobot 600 di dalam menu.** Angka tabular untuk nilai. Ikon stroke 1.5–1.75, 16px.
+- Semua token tipografi bisa dioverride pengguna (font, ukuran, bobot, line-height).
+
+### Ukuran
+- Tinggi kontrol: 24 (hanya tombol ikon di baris padat), **32 bawaan**, 36, 40. **Input = select = tombol = segmented
+  dalam satu baris selalu sama tinggi.** Kolom kontrol di `SettingsRow` lebar seragam, rata kanan.
+- Radius: kontrol 8, kartu 12, popover 12, modal 16. Radius bersarang lewat `rem::inner_radius_rem`.
+- Toggle 36×20 biru; slider track 4px samar + thumb 16px tanpa border + header label/nilai.
+
+### Pola
+- **Maksimal satu tingkat kartu.** Judul seksi dan tab halaman **di luar** kartu; aksi utama halaman di **header**
+  halaman (`PageHeader`). Pengaturan = `SettingsGroup` + `SettingsRow` (judul + deskripsi + kontrol kanan), baris anak
+  untuk pengaturan bergantung, ±6 baris per grup, detail teknis di **"Lanjutan"** (collapsible).
+- **Pengaturan = modal melayang** dengan navigasi bergrup, breadcrumb, "Kembalikan bawaan", ×.
+- Satu tombol utama (biru) per area; aksi per item `outline`/`ghost`. Tombol selalu punya varian — tidak ada teks
+  telanjang yang berperan sebagai tombol.
+- Popup/menu: satu komponen `Menu`/`Popover`; item = judul + **maksimal satu kalimat**; centang kanan; judul grup kecil.
+- Daftar: `ListRow` di dalam satu kartu bergaris pemisah; aksi muncul saat hover/terpilih; **klik kanan** = menu yang
+  sama; Delete/Enter/F2. Aksi destruktif tidak pernah satu ikon telanjang: menu ⋯ → "Hapus…" + konfirmasi/toast Urungkan.
+- Empty state: ikon tanpa bingkai + judul + satu kalimat + tombol utama (+ contoh siap pakai).
+- Callout (info/sukses/peringatan/bahaya, latar lembut) — bila menyuruh ke tempat lain wajib ada tombol aksi.
+- Editor teks pribadi: area tulis paling terang, tanpa bingkai ganda, simpan otomatis.
+- Data: `Meter` (track + fill, ambang warna, fill min 2px), `DataTable` (header kolom, angka rata kanan tabular).
+
+### Copywriting
+- Ramah pemula: judul baris kata benda singkat, **setiap baris punya deskripsi** satu kalimat manfaat.
+- Tanpa istilah teknis bocor (path, PID, nama API, format `{{x}}`, "opt-in", "tool call") — pindahkan ke tooltip/Lanjutan.
+- Tidak campur bahasa kecuali istilah di glosarium (`docs/redesign/rencana.md` §3.6). "Otomasi", bukan "Automasi".
+- Format angka/tanggal mengikuti bahasa UI (koma desimal di ID). Elipsis "…" hanya untuk aksi yang membuka dialog.
 
 ## Langkah 1 — Inventaris: apakah sudah ada?
 
-Jalankan dari akar repo dengan kata kunci tentang yang akan dibuat (boleh beberapa, dalam bahasa Indonesia atau Inggris):
-
 ```bash
-bun .claude/skills/zandor-ui/scripts/inventory.ts tabel chip dialog
+bun .claude/skills/zandor-ui/scripts/inventory.ts tombol select menu   # kata kunci bebas (ID/EN)
 ```
 
-Keluarannya mendaftar yang **sudah ada** dan cocok: token `--z-*`, atom/molekul (`catalog.ts`), hook/util `@zandor/ui`, ikon,
-**kelas CSS**, komponen aplikasi di `apps/desktop/src/shell`, dan kunci i18n. Tanpa kata kunci → ringkasan semuanya.
+Keluarannya: token & konstanta `theme.rs`, komponen publik `src/ui/*.rs`, berkas `src/shell`, ikon `assets/icons`, dan kunci
+i18n `assets/i18n/*.json` yang cocok. Lihat juga halaman hidup **Design System** (`src/shell/design_system_page.rs`).
 
-Keputusan setelah inventaris (urutan prioritas):
+Urutan keputusan:
+1. **Pakai komponen yang ada** di `crate::ui::*`. Jangan merakit `div()` bergaya tombol/select/kartu/menu sendiri.
+2. **Perluas komponen** (varian/builder baru) bila hampir cocok — ubah di `src/ui`, bukan menyalin ke `src/shell`.
+3. **Buat komponen baru hanya bila belum ada**, di `src/ui`, **wajib** diberi demo di Design System (semua varian, ukuran,
+   keadaan; terang + gelap + Kaca) dan tes bila ada logika.
 
-1. **Pakai komponen yang ada** (`Button`, `IconButton`, `Field`, `Dialog`, `ConfirmDialog` via `useConfirm`, `Tabs`, `Select`,
-   `Switch`, `Badge`, `Toast` via `useToast`, `Menu`/`ContextMenu`, `Palette`, …). Jangan membuat `<button>`/`<select>`/modal
-   sendiri bila ada padanannya. Cek juga komponen shell yang mirip (mis. kartu izin, `QuestionCard`, `ComposerInfo`) dan
-   halaman referensi `#/design-system`.
-2. **Perluas komponen yang ada** (varian/prop baru) bila hampir cocok — ubah di `packages/ui`, bukan menyalin.
-3. **Buat komponen baru hanya bila benar-benar belum ada.** Komponen reusable baru di `packages/ui`:
-   daftarkan di `packages/ui/src/catalog.ts` (ATOMS/MOLECULES), beri demo di `apps/desktop/src/design-system/demos.tsx`,
-   tes di `*.test.tsx` (`coverage.test.tsx` menjaga katalog ↔ demo ↔ ekspor). Komponen khusus satu fitur boleh di
-   `apps/desktop/src/shell/`, tetap memakai atom/molekul yang ada.
-
-Baca juga tabel **Preferensi pemilik** di bawah (gaya yang sudah ditolak/diminta pemilik).
-
-Bila ragu, sebutkan temuan inventaris di jawaban (apa yang dipakai ulang, apa yang baru, dan alasannya).
+Baca juga tabel **Preferensi pemilik** di bawah (dengan catatan Sistem Desain v2 menang bila bertentangan).
 
 ## Langkah 2 — Token: apakah nilainya sesuai?
 
-Sumber kebenaran **satu-satunya** untuk nilai mentah: `packages/ui/src/styles/tokens.css`.
+Sumber kebenaran: `apps/desktop-gpui/src/theme.rs` (warna `Colors`, `TypeStyle`, `rem::*`, elevasi) dan
+`src/core/appearance.rs` (turunan tema preset/kustom, override pengguna).
+- Warna lewat `t.colors.*` token peran; ukuran lewat `t.rem(rem::*)`/`t.space(n)`; tipografi lewat `t.ty(TOKEN)` atau komponen
+  teks; elevasi lewat token elevasi. **Dilarang** `rgb(0x..)`, `px(..)` lepas, `.shadow(..)`, `.font_weight(..)`,
+  `.text_size(..)` mentah di `src/shell`.
+- Token baru: tambahkan untuk **terang dan gelap**, turunan di `appearance.rs`, kontras teks ≥ 4.5:1 dan kontrol ≥ 3:1, dan
+  bila relevan bisa dikustomisasi pengguna.
+- Uji zoom `uiScale` 75–150% tanpa luapan/pemotongan.
 
-- Warna: `var(--z-color-*)` (bg, surface, raised, hover, active, border, border-strong, fg, fg-muted, fg-subtle, accent,
-  on-accent, focus, danger, success, warning). Sintaks kode: `--z-code-*`. Panel chat: `--z-chat-*`.
-- Ukuran: **`rem`** lewat token `--z-space-*`, `--z-radius-*`, `--z-icon-*`, `--z-control-*`, `--z-type-*-size`; boleh
-  `calc(var(--z-space-N) * k)`. Garis `1px` hanya lewat `--z-border-width`. Dilarang `px`, `#hex`, `rgb()/hsl()` di luar `tokens.css`
-  (juga di atribut `placeholder`/teks JSX — gunakan teks i18n).
-- Tipografi: kelas `z-h1..z-h4`, `z-p`, `z-small`, `z-label`, atau token `--z-type-*`; font lewat `--z-font-*`.
-- Gerak: `--z-duration-*`/`--z-ease` (hormati `prefers-reduced-motion` yang sudah diatur di token).
-- Perlu token baru? Tambahkan di `tokens.css` untuk **gelap, terang, dan blok `prefers-color-scheme: light`**, periksa kontras
-  (WCAG AA: teks ≥ 4.5:1), dan bila relevan masukkan ke `COLOR_KEYS` agar bisa dikustomisasi (`packages/core/src/theme`).
-- Tema dan zoom harus tetap benar: uji gelap + terang; zoom 75–150% tidak boleh membuat luapan/pemotongan.
+## Langkah 3 — Komponen & tata letak
 
-Verifikasi otomatis (wajib lulus): `bun run design-tokens`.
-
-## Langkah 3 — CSS dan markup
-
-- Kelas baru: cek **tabrakan nama** di keluaran inventaris (pelajaran: `.chip` dipakai lampiran; chip saran harus punya kelas
-  sendiri). Gaya khusus fitur di `apps/desktop/src/styles.css` (BEM `blok__elemen`), gaya komponen reusable di
-  `packages/ui/src/styles/*.css`.
-- Biome menegakkan urutan spesifisitas (`noDescendingSpecificity`): letakkan aturan spesifik **setelah** yang umum.
-- Gunakan elemen semantik (`button`, `fieldset/legend`, `section`, `dl`, `ul/ol`) dan label pada setiap kontrol.
-  Biome a11y: tanpa `role`/`aria-label` pada elemen yang tidak mendukungnya, tanpa `tabIndex` pada elemen non-interaktif
-  (kecuali area gulir yang diberi `biome-ignore` beralasan), `<label>` harus terhubung ke kontrol.
-- Ikon: tambah di `packages/ui/src/icons.tsx` (lucide) lalu impor dari `@zandor/ui`; ukuran lewat prop `size`, bukan px.
-- Teks dari model/berkas/jaringan **tidak dipercaya**: render sebagai teks/elemen React; HTML mentah hanya dari library yang
-  menyanitasi (Mermaid strict). Dilarang `dangerouslySetInnerHTML` tanpa alasan tertulis (`biome-ignore` + komentar).
-- Objek `components`/handler yang diteruskan ke pustaka render (mis. `react-markdown`) harus **stabil** (di luar render), jika
-  tidak anak-anaknya di-remount dan state hilang.
+- Ikuti pola Sistem Desain v2. Semantik interaksi desktop: fokus terlihat (ring biru), keyboard, klik kanan, tooltip pada
+  tombol ikon.
+- Overlay (dialog/menu/popover) memakai komponen overlay yang ada agar webview Browser disembunyikan (airspace WebView2).
+- Teks dari model/berkas/jaringan tidak dipercaya: render sebagai teks.
 
 ## Langkah 4 — Perilaku wajib
 
-- **Tidak ada UI palsu** (ADR-018): fitur yang belum jadi disembunyikan atau diberi label jujur; tanpa data dummy di build
-  biasa. Di luar Tauri tampilkan penjelasan/pratinjau berlabel, bukan data buatan.
-- **Tidak ada `alert/confirm/prompt`**: pakai `useConfirm`/`Dialog`/`useToast`.
-- **i18n**: setiap string UI baru ada di `packages/i18n/src/locales/id.ts` **dan** `en.ts` (tipe `MessageKey` menjaga
-  paritas). Tidak ada teks hard-coded di JSX, termasuk `aria-label`, `placeholder`, `title`.
-- **Keyboard-first**: aksi penting punya shortcut lewat `useShortcut`/perintah palet (`CommandCenter`); fokus terlihat; dialog
-  menjebak fokus (komponen `Dialog` sudah melakukannya).
-- **Overlay vs browser bawaan**: dialog/menu yang menimpa Panel 4 harus menyembunyikan child webview (ADR-025) — gunakan
-  komponen overlay yang ada agar otomatis.
-- **Status jujur**: loading, kosong, galat (dengan pesan penyebab), dan tak-tersedia masing-masing punya tampilan; galat
-  menampilkan sebab nyata dan jalan keluar (coba lagi/buka pengaturan).
-- Performa: daftar panjang divirtualisasi (`@tanstack/react-virtual`); modul berat dimuat malas (`lazy`).
-- Pengaturan baru → `packages/core/src/settings.ts` (JSON Schema) + `docs/manual/`; kustomisasi tampilan → `AppearanceStore`.
+- **Tidak ada UI palsu** (ADR-018): fitur belum jadi disembunyikan/diberi label jujur; tanpa data dummy.
+- **Tidak ada dialog bawaan OS**: pakai `dialog`/konfirmasi/toast Zandor.
+- **i18n**: setiap string UI ada di `assets/i18n/id.json` **dan** `en.json`, termasuk tooltip/placeholder.
+- **Keyboard-first**: aksi penting punya pintasan/perintah di Command Center.
+- **Status jujur**: loading, kosong, galat (sebab + jalan keluar), tak tersedia.
+- Pengaturan baru → `src/core/settings.rs` + muncul di modal Pengaturan sesuai grup.
 
-## Langkah 5 — Verifikasi (jangan menyatakan selesai tanpa bukti)
+## Langkah 5 — Verifikasi (ikuti AGENTS.md)
 
 ```bash
-bun run design-tokens                     # token/dialog
-bun x biome check --write .               # lint + a11y + format
-bun run typecheck
-bun x vitest run <berkas-terkait>         # tes komponen/unit (jsdom, Testing Library)
-cd apps/desktop && bun x playwright test e2e/<spec-terkait>.spec.ts   # alur utama di Edge
-bun run check                             # semuanya sebelum menyerahkan
+cd apps/desktop-gpui
+cargo check --offline --tests          # iterasi
+cargo test --offline <modul_terkait>   # verifikasi fitur (bukan suite penuh tiap edit)
 ```
-
-- Tambah tes untuk perilaku nyata: komponen (`*.test.tsx`) dan e2e (`apps/desktop/e2e`, mock engine di `mock-engine.ts`).
-  Pakai query aksesibel (`getByRole`, label), bukan kelas CSS; `data-testid` hanya bila tak ada peran yang jelas.
-- Untuk perubahan visual, lihat hasilnya sungguhan: `bun run dev` (aplikasi), atau `bun run --filter @zandor/desktop dev`
-  lalu buka `http://localhost:1420` di Browser pane; cek gelap/terang, zoom, lebar sempit, dan keyboard. Bila mengubah
-  perilaku native (Tauri), jalankan smoke native (`apps/desktop/e2e-native/smoke.ts`).
-- Perubahan di halaman design system / komponen baru: pastikan `coverage.test.tsx` lulus.
-- Perbarui dokumen fitur `docs/features/<fitur>.md` (spek, status, cara test) dan `docs/manual/` bila perilaku pengguna berubah;
-  keputusan desain baru → ADR + satu baris di `docs/decisions.md`; lalu `docs/context/current.md`.
+- Satu sesi verifikator per checkout; cargo di foreground; jangan menambah RUSTFLAGS/linker ad-hoc.
+- Lihat hasil sungguhan di **Zandor Dev** (`dev.cmd`, `target\run\zandor-gpui.exe`): terang/gelap/Kaca, zoom, lebar
+  sempit, keyboard. Jangan menyentuh Zandor produksi.
+- Selesai: `bun scripts/bump-dev-build.ts`, laporkan `Versi Dev`, centang tugas di `docs/redesign/rencana.md`, commit berkas
+  sesi sendiri.
 
 ## Preferensi pemilik (daftar "tidak suka → maunya") — baca sebelum mendesain
+
+> Baris bertanggal 14-11-2026 berasal dari era React/Tauri (nama berkas/kelas CSS di kolom "Diterapkan" sudah tidak ada);
+> ambil **maksud**-nya saja. Bila bertentangan dengan **Sistem Desain v2** (mis. "tetap monokrom", tombol default
+> `raised`, token `segment`, kartu izin tanpa aksen, tab tanpa border via shadow), **v2 yang berlaku**.
 
 Setiap kali pemilik menyebut hal yang tidak disukai beserta perbaikan yang diinginkan, **tambahkan satu baris di sini**
 (tanggal, tidak suka, preferensi, di mana diterapkan). Jangan mengulang kesalahan yang sudah tercatat; periksa daftar ini
@@ -203,16 +230,23 @@ bukan lewat `:has(> ...)`.
 
 ## Daftar periksa cepat (centang sebelum menyerahkan)
 
-- [ ] Sudah menjalankan inventaris dan memakai ulang yang ada (atau menjelaskan mengapa membuat baru)?
-- [ ] Nol warna/ukuran mentah di luar `tokens.css`; `bun run design-tokens` hijau?
-- [ ] Gelap + terang + zoom 75–150% diperiksa; kontras teks ≥ 4.5:1?
-- [ ] Label/peran/keyboard benar; fokus terlihat; tanpa dialog bawaan OS?
-- [ ] Teks UI ada di id.ts dan en.ts?
+- [ ] Sudah menjalankan inventaris dan memakai ulang komponen `crate::ui::*` (atau menjelaskan mengapa membuat baru)?
+- [ ] Nol warna/ukuran/shadow/bobot/ukuran font mentah di `src/shell`; semua lewat token v2 / komponen?
+- [ ] Kontrol dalam satu baris sama tinggi (32 bawaan); tidak ada kartu di dalam kartu; tab & aksi utama di header?
+- [ ] Copywriting ramah pemula, setiap baris pengaturan berdeskripsi, detail teknis di "Lanjutan"/tooltip?
+- [ ] Terang + gelap + Kaca + zoom 75–150% diperiksa; kontras teks ≥ 4.5:1, kontrol ≥ 3:1?
+- [ ] Keyboard, fokus terlihat (ring biru), klik kanan pada daftar, tooltip tombol ikon; tanpa dialog OS?
+- [ ] Teks UI ada di `id.json` dan `en.json`; format angka sesuai bahasa?
 - [ ] Status loading/kosong/galat/tak-tersedia jujur, tanpa data dummy?
-- [ ] Tidak melanggar satu pun baris di tabel "Preferensi pemilik"? (Bila pemilik menyebut hal baru yang tidak disukai, catat barisnya.)
-- [ ] Komponen baru terdaftar di katalog + demo design system + tes?
-- [ ] Tes komponen/e2e baru lulus; `bun run check` hijau; dokumen fitur diperbarui?
-| 20-11-2026 | Form pertanyaan agent terpotong; radio bulat; tombol Kirim/Berikutnya (Solid) berborder hitam saat nonaktif; kolom jawaban sendiri berupa kartu di dalam kartu | Kartu = **header tetap · body menggulir · footer tetap** (`max_h`, `min_h_0`). Terpilih = **latar `active` + centang di kanan kartu opsi**, tanpa radio/checkbox. Tombol Solid tanpa border; nonaktif = latar `active` + teks `fg_subtle` (bukan opacity). Jawaban sendiri = `TextInput.bare` dalam **satu** permukaan `hover`, tanpa border | `prompt_dock.rs` (`question_card`), `ui/button.rs` |
+- [ ] Tidak melanggar Sistem Desain v2 maupun tabel "Preferensi pemilik" yang masih berlaku? (Hal baru yang tidak disukai
+      pemilik → catat barisnya.)
+- [ ] Komponen baru/berubah punya demo di Design System + tes bila ada logika?
+- [ ] `cargo check --offline --tests` dan tes modul terkait lulus; `Versi Dev` dilaporkan; tugas dicentang di rencana?
+
+### Preferensi pemilik (lanjutan)
+
+| Tanggal    | Tidak suka                                                                                                                                                                                                                                                                    | Preferensi                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | Diterapkan                                                                                                           |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | 20-11-2026 | Dok rencana: animasi grid kotak di dalam penanda bulat tidak cocok; warna gelap tampak di sudut membulat kepala/bawah kartu | Penanda bulat memakai **`Working variant="ripple"`** (titik berdenyut), bukan grid. GPUI memotong `overflow_hidden` secara persegi, jadi **latar anak (hover kepala, bilah progres) harus ikut membulat**: kepala `rounded_t` (+`rounded_b` saat terlipat), bilah progres inset + `rounded_full`, tanpa latar persegi menempel di tepi kartu | `todo_list` di `prompt_dock.rs` |
 | 20-11-2026 | Pengaturan > Tampilan: semua bagian ditumpuk panjang ke bawah; isi dibatasi lebar tengah | Bagian Tampilan dipisah **tab segmented** (Tema, Tipografi, Chat, Project, Editor, Pintasan; saat mencari semua tampil); konten Tampilan **selebar penuh**, bukan kolom tetap di tengah | `settings_page.rs` (`ap_tab`) |
 | 20-11-2026 | Baris Jobs: latar hover abu-abu pekat dan tidak membungkus ikon aksi (hapus/muat ulang) | Latar hover dipasang pada **seluruh baris** (termasuk ikon aksi), radius md, lembut (`hover` alpha 0.55), bukan hanya sisi kiri | `jobs_panel.rs` |
@@ -236,3 +270,4 @@ bukan lewat `:has(> ...)`.
 | 01-12-2026 | Banner berlatar putih/accent penuh (terlalu mencolok di mode gelap) dan tombol Solid di dalamnya menyatu tanpa latar | **Banner memakai Desain 02**: kartu `surface` + `border_soft`, ikon dibungkus lencana bulat `hover` (warna ikon semantik sesuai nada: `fg`/`success`/`warning`/`danger`), judul `fg` + deskripsi `fg_muted`, dan tombol aksi berbentuk **pil solid** (`ButtonVariant::Solid`, `RADIUS_FULL`) agar latar tombol jelas kontras | `ui/surface.rs` (`Banner`), `shell/chat_parts.rs` (`interrupted_notice`), `shell/design_system_page.rs` |
 | 01-12-2026 | Ikon Minimize, Maximize, dan Close di titlebar meleset dari kolom Rel kanan di bawahnya (Close geser 6 px ke kanan) | **Sejajarkan pusat ikon Close (`×`) tepat dengan pusat Rel kanan** (`rem::SEPARATOR + rem::RAIL_WIDTH / 2` dari tepi kanan): tombol Close selebar `RAIL_WIDTH + SEPARATOR` dengan `pr(SEPARATOR)` agar hit-area tetap menjangkau sudut kanan atas (Fitts's law), sedangkan jarak antar pusat `—` · `❐` · `×` tetap seragam `RAIL_WIDTH` | `shell/titlebar.rs` (`window_controls`, `window_control_metrics_rem`) |
 | 03-12-2026 | Tombol (mis. Cari) di samping kolom input lebih pendek dari input (`ControlSize::Sm` 24px vs input `INPUT_SM` 32px) | **Tombol yang bersanding dengan `TextInput`/kolom cari wajib setinggi input**: pakai `Button::match_input()` (tinggi = `ControlSize::input_height_rem()`); periksa setiap baris `[input][tombol]` sebelum menyerahkan | `ui/button.rs` (`match_input`), `themes_section.rs`, `editor_section.rs` |
+| 03-12-2026 | Shadow kasar; bobot font menu tidak konsisten; kontrol kecil & beda tinggi; tombol tanpa varian/hitam berulang; kartu bersarang; tab di dalam kartu; popup berisi paragraf; istilah teknis; ikon tong sampah berulang; slider berat; warna abu banyak & hierarki terbalik | **Sistem Desain v2** (bagian atas skill ini): aksen biru, token peran alpha, elevasi berlapis, `UI` 14/400, kontrol 32px seragam, satu tingkat kartu, pengaturan modal + SettingsRow + Lanjutan, menu ringkas, ListRow + menu ⋯/klik kanan, copywriting ramah pemula. Rencana: `docs/redesign/rencana.md` | seluruh `src/ui` + `src/shell` (redesign berjalan) |
