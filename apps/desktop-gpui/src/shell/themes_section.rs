@@ -26,6 +26,8 @@ pub struct ThemesSection {
     mp_results: Option<Result<Vec<crate::openvsx::OvsxItem>, String>>,
     mp_searching: bool,
     mp_busy: Option<String>,
+    mp_scroll: gpui::ScrollHandle,
+    mp_drag: crate::ui::ScrollDrag,
 }
 
 fn slug(s: &str) -> String {
@@ -59,7 +61,7 @@ impl ThemesSection {
             ti
         });
         cx.subscribe(&mp_query, |s, _, _: &crate::ui::InputSubmit, cx| s.mp_search(cx)).detach();
-        Self { store, editor: None, import_errors: vec![], confirm_reset: false, mp_query, mp_results: None, mp_searching: false, mp_busy: None }
+        Self { store, editor: None, import_errors: vec![], confirm_reset: false, mp_query, mp_results: None, mp_searching: false, mp_busy: None, mp_scroll: gpui::ScrollHandle::new(), mp_drag: Default::default() }
     }
 
     fn mp_search(&mut self, cx: &mut Context<Self>) {
@@ -572,6 +574,10 @@ impl Render for ThemesSection {
     }
 }
 
+/// Tinggi satu baris hasil marketplace (rem) dan jumlah baris yang terlihat sebelum menggulir.
+const MP_ROW: f32 = 3.0;
+const MP_VISIBLE: f32 = 5.;
+
 impl ThemesSection {
     /// Marketplace: cari tema VS Code di Open VSX lalu pasang sebagai tema aplikasi.
     fn render_market(&self, t: &Theme, i: &I18n, cx: &mut Context<Self>) -> impl IntoElement {
@@ -606,16 +612,18 @@ impl ThemesSection {
             Some(Err(e)) => col = col.child(div().small(t).text_color(t.colors.danger).child(e.clone())),
             Some(Ok(items)) if items.is_empty() => col = col.child(div().small(t).text_color(t.colors.fg_muted).child(i.t("ap.editor2.noResults"))),
             Some(Ok(items)) => {
+                let mut list = div().flex().flex_col().gap(t.space(1)).pr(t.space(3));
                 for it in items.clone() {
                     let busy = self.mp_busy.as_deref() == Some(it.download.as_str());
                     let it2 = it.clone();
-                    col = col.child(
+                    list = list.child(
                         div()
                             .flex()
+                            .flex_none()
                             .items_center()
                             .gap(t.space(2))
+                            .h(t.rem(MP_ROW))
                             .px(t.space(2))
-                            .py(t.space(1))
                             .rounded(t.rem(rem::RADIUS_MD))
                             .hover(|d| d.bg(t.colors.hover))
                             .child(
@@ -634,6 +642,15 @@ impl ThemesSection {
                             ),
                     );
                 }
+                // maks 5 hasil terlihat; sisanya digulir (scrollbar tipis bawaan)
+                let max_h = t.rem(MP_ROW * MP_VISIBLE + rem::SPACE[1] * (MP_VISIBLE - 1.));
+                col = col.child(
+                    div()
+                        .relative()
+                        .max_h(max_h)
+                        .child(div().id("mp-results").max_h(max_h).overflow_y_scroll().track_scroll(&self.mp_scroll).child(list))
+                        .child(crate::ui::vscrollbar(&self.mp_scroll, &self.mp_drag)),
+                );
             }
         }
         col
