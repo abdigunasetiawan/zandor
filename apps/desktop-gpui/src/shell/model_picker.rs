@@ -160,6 +160,11 @@ impl ChatPanel {
         let sid = self.current(cx).map(|c| c.1).filter(|s| !s.is_empty());
         self.chat.update(cx, |c, cx| {
             c.switch_model(sid.as_deref(), r, cx);
+            // Varian penalaran bersifat global: yang tidak dikenal model baru ditolak engine ("Variant unavailable"),
+            // jadi kembalikan ke bawaan provider.
+            if c.variant.as_ref().is_some_and(|v| !m.variants.contains(v)) {
+                c.set_variant(None, cx);
+            }
         });
         cx.notify();
     }
