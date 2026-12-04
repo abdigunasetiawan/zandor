@@ -288,6 +288,8 @@ enum Msg {
     Restart,
     Crashed(ExitInfo),
     Shutdown,
+    /// Hemat RAM: hentikan proses engine yang menganggur; `wake()` menyalakannya lagi.
+    Sleep,
 }
 
 type OnChange = Box<dyn Fn(EngineSnapshot) + Send + Sync>;
@@ -355,6 +357,20 @@ impl EngineManager {
         self.send(Msg::Shutdown);
     }
 
+    /// Tidurkan engine (proses dihentikan, status "sleeping"). Abaikan bila engine tidak sedang siap.
+    pub fn sleep(&self) {
+        if self.snapshot().status == "ready" {
+            self.send(Msg::Sleep);
+        }
+    }
+
+    /// Bangunkan engine yang tertidur. Tanpa efek pada status lain.
+    pub fn wake(&self) {
+        if self.snapshot().status == "sleeping" {
+            self.send(Msg::Start);
+        }
+    }
+
     /// Mulai thread supervisor dan jalankan engine.
     pub fn start(self: &Arc<Self>, paths: EnginePaths) {
         let manager = self.clone();
@@ -385,6 +401,13 @@ impl EngineManager {
                         engine.take();
                         manager.set(EngineSnapshot::new("stopped"));
                         break;
+                    }
+                    Msg::Sleep => {
+                        if engine.take().is_some() {
+                            let mut s = EngineSnapshot::new("sleeping");
+                            s.restarts = total_restarts;
+                            manager.set(s);
+                        }
                     }
                     Msg::Crashed(exit) => {
                         engine.take();

@@ -312,6 +312,11 @@ impl ChatStore {
     }
 
     /// Apakah sesi masih butuh event engine (berjalan, menunggu izin/jawaban, atau punya antrean).
+    /// Ada sesi yang masih bekerja/menunggu (dipakai penidur engine).
+    pub fn any_hot(&self) -> bool {
+        self.sessions.keys().any(|s| self.session_hot(s)) || self.queues.values().any(|q| !q.is_empty())
+    }
+
     fn session_hot(&self, sid: &str) -> bool {
         self.sessions.get(sid).is_some_and(|s| s.busy() || !s.permissions.is_empty() || !s.questions.is_empty())
             || self.queues.get(sid).is_some_and(|q| !q.is_empty())
@@ -327,10 +332,19 @@ impl ChatStore {
             .map(|p| super::projects::path_key(&p.to_string_lossy()))
             .collect();
         let now = Instant::now();
-        let cand = idle_chat_dirs(self.subs.keys(), &roots, |d| {
-            self.seen.get(d).is_some_and(|t| now.duration_since(*t) < IDLE_DIR)
+        // Toleransi mengikuti pengaturan "Tidurkan engine" (bawaan 10 menit; "Jangan pernah" tetap 10 menit).
+        let idle = super::services::sleep_after(super::settings::SettingsStore::global(cx).read(cx)).map_or(IDLE_DIR, |d| d.min(IDLE_DIR));
+        // Folder project ikut dilepas (bukan hanya folder chat); akar folder Chat (instance pancingan engine) tidak.
+        let projects: Vec<String> = super::projects::ProjectStore::try_global(cx)
+            .map(|p| p.read(cx).projects.iter().map(|p| super::projects::path_key(&p.path)).collect())
+            .unwrap_or_default();
+        let mut cand = idle_chat_dirs(self.subs.keys(), &roots, |d| {
+            self.seen.get(d).is_some_and(|t| now.duration_since(*t) < idle)
                 || self.dirs.iter().any(|(sid, sd)| sd == d && self.session_hot(sid))
         });
+        cand.extend(self.subs.keys().filter(|d| projects.contains(&super::projects::path_key(d))).filter(|d| {
+            !(self.seen.get(*d).is_some_and(|t| now.duration_since(*t) < idle) || self.dirs.iter().any(|(sid, sd)| sd == *d && self.session_hot(sid)))
+        }).cloned());
         if cand.is_empty() {
             return;
         }
@@ -348,7 +362,7 @@ impl ChatStore {
                 let now = Instant::now();
                 for d in safe {
                     // Periksa ulang: sesi bisa saja dipakai lagi selama pemeriksaan latar.
-                    let fresh = s.seen.get(&d).is_some_and(|t| now.duration_since(*t) < IDLE_DIR);
+                    let fresh = s.seen.get(&d).is_some_and(|t| now.duration_since(*t) < idle);
                     if fresh || s.dirs.iter().any(|(sid, sd)| *sd == d && s.session_hot(sid)) {
                         continue;
                     }

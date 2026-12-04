@@ -1340,6 +1340,48 @@
         "titleKey": "settings.terminalFontSize",
         "group": "tools"
       }
+    },
+    "engineSleep": {
+      "type": "string",
+      "title": "Tidurkan engine saat menganggur",
+      "description": "Hentikan engine AI setelah Zandor tidak dipakai selama waktu ini agar RAM lega. Engine menyala lagi otomatis saat Anda kembali (±2–5 detik).",
+      "enum": [
+        "off",
+        "instant",
+        "10",
+        "custom"
+      ],
+      "default": "10",
+      "x-zandor": {
+        "titleKey": "settings.engineSleep",
+        "descriptionKey": "settings.engineSleepBody",
+        "group": "general",
+        "enumLabelKeys": {
+          "off": "settings.engineSleep.off",
+          "instant": "settings.engineSleep.instant",
+          "10": "settings.engineSleep.10",
+          "custom": "settings.engineSleep.custom"
+        }
+      }
+    },
+    "engineSleepMinutes": {
+      "type": "number",
+      "title": "Toleransi menganggur (menit)",
+      "description": "Berapa menit Zandor boleh menganggur sebelum engine ditidurkan.",
+      "minimum": 1,
+      "maximum": 1440,
+      "default": 30,
+      "x-zandor": {
+        "titleKey": "settings.engineSleepMinutes",
+        "descriptionKey": "settings.engineSleepMinutesBody",
+        "group": "general",
+        "control": "number",
+        "unitKey": "settings.unit.minutes",
+        "showWhen": {
+          "key": "engineSleep",
+          "eq": "custom"
+        }
+      }
     }
   }
 }

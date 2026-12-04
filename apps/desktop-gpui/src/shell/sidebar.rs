@@ -771,7 +771,8 @@ fn note(t: &Theme, text: String) -> AnyElement {
 
 fn sessions_list(cx: &Ctx, key: &str, st: Option<&SessionsState>, engine_ready: bool) -> Vec<AnyElement> {
     let t = cx.t;
-    if !engine_ready {
+    // Engine tidur/memulai: daftar terakhir tetap ditampilkan (bukan "menunggu engine") bila sudah pernah dimuat.
+    if !engine_ready && st.is_none_or(|s| s.items.is_empty()) {
         return vec![note(t, cx.i.t("sb.engineWait"))];
     }
     let Some(st) = st else { return vec![note(t, cx.i.t("sb.loading"))] };
@@ -1236,6 +1237,7 @@ impl Render for Sidebar {
         let est_kind = match est.status.as_str() {
             "ready" => StatusKind::Success,
             "error" | "stopped" => StatusKind::Danger,
+            "sleeping" => StatusKind::Idle,
             _ => StatusKind::Warning,
         };
         let failed = matches!(est.status.as_str(), "error" | "stopped");

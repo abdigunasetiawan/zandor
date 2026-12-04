@@ -233,6 +233,7 @@ pub fn init(cx: &mut App) {
     .detach();
 
     manager.start(EnginePaths::new(&data, sidecar_path(), plugin_path()));
+    start_sleeper(cx);
 }
 
 /// Hentikan engine saat aplikasi keluar (tanpa proses yatim).
@@ -241,6 +242,62 @@ pub fn shutdown(cx: &mut App) {
     if let Some(h) = cx.try_global::<EngineHandle>() {
         h.0.read(cx).manager.shutdown();
     }
+}
+
+/// Waktu aktivitas terakhir pengguna/engine (lihat `touch` dan penidur engine di `init`).
+struct LastActivity(std::time::Instant);
+impl Global for LastActivity {}
+
+/// Toleransi menganggur sebelum engine ditidurkan (`engineSleep`). None = tidak pernah.
+pub fn sleep_after(st: &super::settings::SettingsStore) -> Option<std::time::Duration> {
+    let secs = match st.str("engineSleep").as_str() {
+        "off" => return None,
+        "instant" => 30.,
+        "custom" => st.num("engineSleepMinutes").max(1.) * 60.,
+        _ => 600.,
+    };
+    Some(std::time::Duration::from_secs_f64(secs))
+}
+
+/// Catat aktivitas pengguna (klik, ketikan, jendela aktif). Engine yang tertidur langsung dibangunkan.
+pub fn touch(cx: &mut App) {
+    cx.set_global(LastActivity(std::time::Instant::now()));
+    if let Some(h) = cx.try_global::<EngineHandle>() {
+        h.0.read(cx).manager.wake();
+    }
+}
+
+/// Engine masih dibutuhkan: sesi berjalan/antre, job agent hidup, terminal terbuka, atau otomasi sedang berjalan.
+fn engine_busy(cx: &App) -> bool {
+    super::chat_store::ChatStore::global(cx).read(cx).any_hot()
+        || cx.try_global::<crate::shell::layout::RailCounts>().is_some_and(|r| r.terminal > 0)
+        || !super::automation::AutomationStore::global(cx).read(cx).running.is_empty()
+        || !super::acp::host::live_job_dirs(&app_data_dir().join("jobs")).is_empty()
+}
+
+/// Penidur engine: tiap 15 dtk, bila engine siap, tidak sibuk, dan pengguna menganggur ≥ toleransi → tidurkan
+/// (proses opencode dihentikan, ±250–300 MB RAM kembali). Dibangunkan oleh `touch`.
+fn start_sleeper(cx: &mut App) {
+    cx.set_global(LastActivity(std::time::Instant::now()));
+    cx.spawn(async move |cx| loop {
+        cx.background_executor().timer(std::time::Duration::from_secs(15)).await;
+        cx.update(|cx| {
+            let Some(h) = cx.try_global::<EngineHandle>().map(|h| h.0.clone()) else { return };
+            if h.read(cx).state.status != "ready" {
+                return;
+            }
+            if engine_busy(cx) {
+                cx.set_global(LastActivity(std::time::Instant::now()));
+                return;
+            }
+            let Some(tol) = sleep_after(super::settings::SettingsStore::global(cx).read(cx)) else { return };
+            if cx.global::<LastActivity>().0.elapsed() >= tol {
+                eprintln!("[zandor] engine ditidurkan (menganggur ≥ {} dtk)", tol.as_secs());
+                h.read(cx).manager.sleep();
+            }
+        });
+    })
+    .detach();
 }
 
 #[allow(dead_code)]

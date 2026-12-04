@@ -77,6 +77,8 @@ pub struct SettingsPage {
     show_json: bool,
     /// Slider untuk properti skema angka ber-`x-zandor.control = "slider"` (mis. kekuatan transparansi).
     sliders: Vec<(&'static str, Entity<Slider>)>,
+    /// Isian angka untuk properti ber-`x-zandor.control = "number"` (mis. menit tidur engine kustom).
+    num_inputs: Vec<(&'static str, Entity<TextInput>)>,
     pub on_reset_layout:Option<std::rc::Rc<dyn Fn(&mut Window, &mut App)>>,
 }
 
@@ -155,6 +157,28 @@ impl SettingsPage {
             cx.subscribe(&s, move |me, _, e: &SliderChanged, cx| me.set(key, Value::from(e.0 as f64), cx)).detach();
             sliders.push((key, s));
         }
+        let mut num_inputs = vec![];
+        for k in crate::core::settings::keys().into_iter().filter(|k| properties()[*k]["x-zandor"]["control"] == "number") {
+            let p = &properties()[k];
+            let (lo, hi) = (p["minimum"].as_f64().unwrap_or(f64::MIN), p["maximum"].as_f64().unwrap_or(f64::MAX));
+            let cur = settings.read(cx).num(k);
+            let ti = cx.new(|cx| {
+                let mut ti = TextInput::new(cx, "");
+                ti.set_text(format!("{cur}"), cx);
+                ti
+            });
+            let key: &'static str = k;
+            cx.subscribe(&ti, move |me, _, e: &InputChanged, cx| {
+                // hanya angka valid dalam rentang yang disimpan; isian kosong/salah dibiarkan sampai diperbaiki
+                if let Ok(v) = e.0.trim().parse::<f64>() {
+                    if (lo..=hi).contains(&v) {
+                        me.set(key, Value::from(v), cx);
+                    }
+                }
+            })
+            .detach();
+            num_inputs.push((key, ti));
+        }
         // Nilai berubah dari luar (reset, impor, agent): samakan posisi slider.
         cx.observe(&settings, |me, st, cx| {
             for (k, s) in me.sliders.clone() {
@@ -168,7 +192,7 @@ impl SettingsPage {
             }
         })
         .detach();
-        let mut me = Self { adv_open: false, sliders, memory, skills, automation, app, settings, search, active: "general", ap_tab: "themes", models_tab: "agents", scroll: ScrollHandle::new(), scroll_drag: Default::default(), models: None, show_json: false, on_reset_layout: None, providers, agents, update, models_sec, notif, profile, voice, themes, typography, chat_style, keys, pstyles, editor, remote, docs_style, browser_agent };
+        let mut me = Self { adv_open: false, sliders, num_inputs, memory, skills, automation, app, settings, search, active: "general", ap_tab: "themes", models_tab: "agents", scroll: ScrollHandle::new(), scroll_drag: Default::default(), models: None, show_json: false, on_reset_layout: None, providers, agents, update, models_sec, notif, profile, voice, themes, typography, chat_style, keys, pstyles, editor, remote, docs_style, browser_agent };
         me.load_models(cx);
         me
     }
@@ -350,10 +374,26 @@ impl Render for SettingsPage {
                 if k == "surfaceTransparency" && (!cfg!(windows) || st.str("surface") == "solid") {
                     continue;
                 }
+                // Baris bersyarat (`showWhen`: {key, eq}) hanya tampil bila pengaturan induknya cocok.
+                if let Some(w) = meta["showWhen"].as_object() {
+                    if st.str(w["key"].as_str().unwrap_or("")) != w["eq"].as_str().unwrap_or("") {
+                        continue;
+                    }
+                }
                 let value = st.get(k);
                 let key: &'static str = k;
+                let num_input = self.num_inputs.iter().find(|(nk, _)| *nk == k).map(|(_, n)| n.clone());
                 let slider = self.sliders.iter().find(|(sk, _)| *sk == k).map(|(_, s)| s.clone());
-                let control: AnyElement = if let Some(s) = slider {
+                let control: AnyElement = if let Some(n) = num_input {
+                    let unit = meta["unitKey"].as_str().map(|u| i.t(u)).unwrap_or_default();
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(t.space(2))
+                        .child(div().w(t.rem(5.)).child(n))
+                        .child(div().text_size(t.rem(crate::theme::SMALL.size)).text_color(t.colors.fg_muted).child(unit))
+                        .into_any_element()
+                } else if let Some(s) = slider {
                     div()
                         .flex()
                         .items_center()

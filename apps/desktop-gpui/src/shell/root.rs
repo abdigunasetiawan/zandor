@@ -57,6 +57,7 @@ impl Root {
         });
         cx.observe(&app, |_, _, cx| cx.notify()).detach();
         cx.observe_keystrokes(move |r, ev, w, cx| {
+            crate::core::services::touch(cx);
             let combo = super::command_center::combo(&ev.keystroke);
             if cx.try_global::<super::keys_section::KeyCapture>().is_some_and(|k| k.0) {
                 return; // sedang merekam pintasan baru di Tampilan → Shortcut
@@ -71,6 +72,9 @@ impl Root {
         cx.observe(&attention, |_, _, cx| cx.notify()).detach();
         cx.observe_window_activation(window, move |_, w, cx| {
             let f = w.is_window_active();
+            if f {
+                crate::core::services::touch(cx);
+            }
             attention.update(cx, |a, cx| a.set_focused(f, cx));
         })
         .detach();
@@ -739,6 +743,9 @@ impl Render for Root {
             .flex_col()
             .size_full()
             .overflow_hidden()
+            // aktivitas pengguna: catat & bangunkan engine yang tertidur (lihat services::touch)
+            .capture_any_mouse_down(|_, _, cx| crate::core::services::touch(cx))
+            .on_scroll_wheel(|_, _, cx| crate::core::services::touch(cx))
             // Esc saat konfirmasi aksi browser agent tampil = tolak (pilihan aman).
             .capture_key_down(cx.listener(|r, e: &gpui::KeyDownEvent, _, cx| {
                 if e.keystroke.key == "escape" && r.devtools.is_some() {

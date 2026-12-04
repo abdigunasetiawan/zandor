@@ -295,10 +295,16 @@ pub fn start_scheduler(cx: &mut App) {
         loop {
             cx.background_executor().timer(std::time::Duration::from_secs(30)).await;
             cx.update(|cx| {
+                let now = super::projects::now_ms();
                 if super::projects::ProjectStore::global(cx).read(cx).api().is_none() {
+                    // engine tertidur: bangunkan bila ada tugas jatuh tempo; dijalankan pada putaran berikutnya
+                    if AutomationStore::global(cx).read(cx).tasks.iter().any(|t| t.enabled && is_due(t, now)) {
+                        if let Some(e) = super::services::EngineStatus::try_global(cx) {
+                            e.read(cx).manager.wake();
+                        }
+                    }
                     return;
                 }
-                let now = super::projects::now_ms();
                 let due: Vec<String> = AutomationStore::global(cx).read(cx).tasks.iter().filter(|t| t.enabled && is_due(t, now)).map(|t| t.id.clone()).collect();
                 for id in due {
                     run_task(id, cx);

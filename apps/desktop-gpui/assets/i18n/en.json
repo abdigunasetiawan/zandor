@@ -3146,5 +3146,15 @@
   "mascot.highland_cow": "Highland Cow",
   "cmd.mascot.highland_cow": "Mascot: Highland Cow",
   "mascot.starfish": "Starfish",
-  "cmd.mascot.starfish": "Mascot: Starfish"
+  "cmd.mascot.starfish": "Mascot: Starfish",
+  "settings.engineSleep": "Put the engine to sleep when idle",
+  "settings.engineSleepBody": "Stop the AI engine after Zandor has been unused for this long to free up RAM. It wakes automatically when you come back (about 2–5 seconds). Running sessions, terminals, and automations are never interrupted.",
+  "settings.engineSleep.off": "Never",
+  "settings.engineSleep.instant": "Instant (about 30 seconds)",
+  "settings.engineSleep.10": "10 minutes",
+  "settings.engineSleep.custom": "Custom",
+  "settings.engineSleepMinutes": "Idle tolerance",
+  "settings.engineSleepMinutesBody": "How many minutes Zandor may stay idle before the engine sleeps (1–1440).",
+  "settings.unit.minutes": "minutes",
+  "engine.sleeping": "Engine asleep (saving RAM)"
 }
