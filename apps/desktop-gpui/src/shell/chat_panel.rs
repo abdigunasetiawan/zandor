@@ -668,7 +668,11 @@ impl ChatPanel {
         self.pending_new = true;
         // draf dibuat di project terpilih (atau Chat), seperti DraftChat versi React
         let key = self.store.read(cx).selection.key.clone().unwrap_or_else(|| CHAT_KEY.to_string());
-        let task = self.store.update(cx, |s, cx| s.create_session(&key, None, true, cx));
+        let task = self.store.update(cx, |s, cx| {
+            // folder sesi Chat dinamai dari pesan pertama (judul akhir dibuat engine belakangan)
+            s.next_folder_title = Some(text.chars().take(60).collect());
+            s.create_session(&key, None, true, cx)
+        });
         cx.spawn(async move |this, cx| {
             let r = task.await;
             this.update(cx, |me, cx| {

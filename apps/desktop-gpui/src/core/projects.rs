@@ -100,6 +100,36 @@ pub fn chat_folder_name(now_ms: f64, suffix: &str) -> String {
     format!("chat-{y:04}{mo:02}{d:02}-{h:02}{mi:02}{s:02}-{}", if suf.is_empty() { "x".into() } else { suf })
 }
 
+/// Nama folder sesi Chat dari judul/pesan pertama + id unik, mis. `cara-membuat-api-rust-ab12cd`.
+/// Aman untuk Windows (ASCII huruf kecil, angka, `-`), maks. 40 karakter judul. Judul kosong → format tanggal.
+pub fn chat_folder_name_titled(title: &str, now_ms: f64, suffix: &str) -> String {
+    let mut slug = String::new();
+    for c in title.chars().flat_map(|c| c.to_lowercase()) {
+        let c = match c {
+            'à'..='å' => 'a',
+            'è'..='ë' => 'e',
+            'ì'..='ï' => 'i',
+            'ò'..='ö' => 'o',
+            'ù'..='ü' => 'u',
+            c => c,
+        };
+        if c.is_ascii_alphanumeric() {
+            if slug.len() >= 40 {
+                break;
+            }
+            slug.push(c);
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    let slug = slug.trim_end_matches('-');
+    if slug.is_empty() {
+        return chat_folder_name(now_ms, suffix);
+    }
+    let suf: String = suffix.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_lowercase()).take(6).collect();
+    format!("{slug}-{}", if suf.is_empty() { "x".into() } else { suf })
+}
+
 /// Detik epoch → tanggal lokal (zona waktu OS via offset UTC proses).
 fn civil_local(secs: i64) -> (i64, u32, u32, u32, u32, u32) {
     let secs = secs + local_offset_secs();
@@ -245,6 +275,8 @@ pub struct ProjectStore {
     auto_titles: HashMap<String, String>,
     /// Sesi yang pernah diganti namanya pengguna — tidak pernah diubah otomatis.
     user_titled: std::collections::HashSet<String>,
+    /// Judul untuk nama folder sesi Chat berikutnya (diisi pengirim pesan pertama dari draf).
+    pub next_folder_title: Option<String>,
     /// Sesi yang judulnya sudah dinilai cukup (model menjawab TETAP atau judul baru sudah dipasang).
     title_settled: std::collections::HashSet<String>,
     /// Penilaian judul yang sedang berjalan (satu per sesi).
@@ -335,6 +367,7 @@ impl ProjectStore {
             request_seq: HashMap::new(),
             auto_titles: HashMap::new(),
             user_titled: Default::default(),
+            next_folder_title: None,
             title_settled: Default::default(),
             retitling: Default::default(),
             last_error: err,
@@ -936,12 +969,14 @@ impl ProjectStore {
 
     /// Buat sesi baru (async). `select=false` tidak memindahkan fokus.
     pub fn create_session(&mut self, key: &str, title: Option<String>, select: bool, cx: &mut Context<Self>) -> Task<Result<SessionInfo, String>> {
+        let hint = self.next_folder_title.take();
         let Some(api) = self.api.clone() else { return Task::ready(Err("engine belum siap".into())) };
         let Some(mut dir) = self.directory_of(key) else {
             return Task::ready(Err(if key == CHAT_KEY { "direktori Chat belum tersedia" } else { "project tidak ditemukan" }.into()));
         };
         if key == CHAT_KEY {
-            match crate::files::chat_folder_create(&self.host.chats, &chat_folder_name(now_ms(), &new_id())) {
+            let hint = hint.or_else(|| title.clone()).unwrap_or_default();
+            match crate::files::chat_folder_create(&self.host.chats, &chat_folder_name_titled(&hint, now_ms(), &new_id())) {
                 Ok(p) => dir = p.to_string_lossy().into_owned(),
                 Err(e) => return Task::ready(Err(e)),
             }
@@ -1134,5 +1169,14 @@ mod tests {
         assert!(n.starts_with("chat-19") || n.starts_with("chat-197"));
         assert!(n.ends_with("-abcd12"));
         assert!(crate::files::valid_chat_folder_name(&n));
+    }
+    #[test]
+    fn nama_folder_chat_berjudul() {
+        let n = chat_folder_name_titled("Cara membuat API di Rust? (café)", 0., "AB-cd!12345");
+        assert_eq!(n, "cara-membuat-api-di-rust-cafe-abcd12");
+        assert!(crate::files::valid_chat_folder_name(&n));
+        let panjang = chat_folder_name_titled(&"kata ".repeat(40), 0., "zz");
+        assert!(panjang.len() <= 64 && crate::files::valid_chat_folder_name(&panjang));
+        assert!(chat_folder_name_titled("???", 0., "ab").starts_with("chat-"));
     }
 }
