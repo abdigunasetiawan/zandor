@@ -660,6 +660,12 @@ impl Mascot {
     }
 }
 
+/// Undi maskot dari `seed`, selain `prev` (agar maskot benar-benar berganti).
+pub fn pick_other(seed: u32, prev: Option<Mascot>) -> Mascot {
+    let pool: Vec<Mascot> = Mascot::ALL.into_iter().filter(|m| Some(*m) != prev).collect();
+    pool[(super::backdrop::rnd(seed, 1307) * pool.len() as f32) as usize % pool.len()]
+}
+
 /// Kedipan: mata tertutup ±0,15 dtk tiap ~4 dtk (fase berbeda per maskot).
 pub(super) fn eye_open(secs: f32, phase: f32) -> f32 {
     let t = (secs + phase) % 4.2;
@@ -1088,5 +1094,12 @@ mod tests {
     fn kedip_singkat() {
         assert!(eye_open(1.0, 0.) == 1.);
         assert!(eye_open(4.2 + 0.075, 0.) < 0.2);
+    }
+    #[test]
+    fn undian_maskot_selalu_berganti() {
+        for seed in 0..200 {
+            let prev = Mascot::ALL[(seed as usize) % Mascot::ALL.len()];
+            assert_ne!(pick_other(seed, Some(prev)), prev);
+        }
     }
 }

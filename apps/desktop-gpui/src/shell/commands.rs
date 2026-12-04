@@ -42,6 +42,9 @@ pub const COMMANDS: &[CommandDef] = &[
     c("view.toggleTheme", "cmd.toggleTheme", Group::View, Some("Ctrl+Alt+T")),
     c("view.langId", "cmd.langId", Group::View, None),
     c("view.langEn", "cmd.langEn", Group::View, None),
+    CommandDef { id: "mood.random", title_key: "cmd.mood.random", group: Group::View, shortcut: None, keywords: &["acak", "suasana", "random", "shuffle", "mood", "latar", "background", "backdrop", "maskot", "mascot", "ganti", "undi"] },
+    CommandDef { id: "backdrop.random", title_key: "cmd.backdrop.random", group: Group::View, shortcut: None, keywords: &["acak", "random", "shuffle", "latar", "background", "dekorasi", "backdrop", "suasana", "ganti", "undi"] },
+    CommandDef { id: "mascot.random", title_key: "cmd.mascot.random", group: Group::View, shortcut: None, keywords: &["acak", "random", "shuffle", "maskot", "mascot", "suasana", "ganti", "undi"] },
     CommandDef { id: "backdrop.auto", title_key: "cmd.backdrop.auto", group: Group::View, shortcut: None, keywords: &["latar", "background", "dekorasi", "backdrop"] },
     CommandDef { id: "backdrop.off", title_key: "cmd.backdrop.off", group: Group::View, shortcut: None, keywords: &["latar", "background", "dekorasi", "backdrop"] },
     CommandDef { id: "backdrop.fuji", title_key: "cmd.backdrop.fuji", group: Group::View, shortcut: None, keywords: &["latar", "background", "dekorasi", "backdrop"] },
@@ -424,7 +427,7 @@ pub fn relevant_for(panel: super::state::PanelId) -> &'static [&'static str] {
     use super::state::PanelId::*;
     match panel {
         Sidebar => &["chat.new", "app.searchSessions", "app.automation", "app.memory", "view.toggleSidebar"],
-        Chat => &["chat.new", "app.searchSessions", "image.generate", "app.providers", "app.memory", "view.toggleChat"],
+        Chat => &["chat.new", "app.searchSessions", "image.generate", "mood.random", "app.providers", "app.memory", "view.toggleChat"],
         Docs => &["view.toggleDocs", "image.generate", "view.smartResize", "view.zoomIn", "view.zoomOut", "view.zoomReset"],
         Tools | Rail => &["view.toggleTools", "view.toggleRail", "view.smartResize", "view.resetLayout"],
     }
@@ -448,6 +451,28 @@ mod tests {
             for id in super::relevant_for(p) {
                 assert!(super::find(id).is_some(), "perintah relevan tak terdaftar: {id}");
                 assert_ne!(*id, "app.palette");
+            }
+        }
+    }
+
+    #[test]
+    fn perintah_acak_suasana_dan_label_toast_lengkap() {
+        for loc in [crate::i18n::Locale::Id, crate::i18n::Locale::En] {
+            let tr = crate::i18n::I18n::new(loc);
+            for id in ["mood.random", "backdrop.random", "mascot.random"] {
+                let def = super::find(id).unwrap_or_else(|| panic!("perintah hilang: {id}"));
+                assert_ne!(tr.t(def.title_key), def.title_key);
+            }
+            for k in ["toast.mood.randomized", "toast.backdrop.randomized", "toast.mascot.randomized"] {
+                assert_ne!(tr.t(k), k, "kunci toast hilang: {k}");
+            }
+            for sc in crate::ui::backdrop::Scene::ALL {
+                let k = format!("backdrop.{}", sc.id());
+                assert_ne!(tr.t(&k), k, "label latar hilang: {k}");
+            }
+            for m in crate::ui::mascot::Mascot::ALL {
+                let k = format!("mascot.{}", m.id());
+                assert_ne!(tr.t(&k), k, "label maskot hilang: {k}");
             }
         }
     }

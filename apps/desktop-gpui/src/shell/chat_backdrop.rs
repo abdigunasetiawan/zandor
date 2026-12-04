@@ -54,6 +54,71 @@ struct Shuffle {
 }
 impl gpui::Global for Shuffle {}
 
+/// Hasilkan seed segar untuk pengacakan (gabungan waktu + penghitung monotonik agar klik cepat tetap berbeda).
+fn fresh_seed() -> u32 {
+    static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let t = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| (d.as_secs() as u32).wrapping_mul(1_000_003) ^ d.subsec_nanos())
+        .unwrap_or(7);
+    t ^ n.wrapping_mul(0x9E37_79B9)
+}
+
+/// Sinkronkan `Shuffle` (bila opsi acak tiap sesi aktif) ke `scene` dan segarkan lapisan dekorasi.
+pub fn sync_scene(scene: Scene, cx: &mut gpui::App) {
+    if let Some(sh) = cx.try_global::<Shuffle>() {
+        let key = sh.key.clone();
+        cx.set_global(Shuffle { key, scene });
+    }
+    if let Some(d) = cx.try_global::<Decor>() {
+        let (a, b) = (d.scene.clone(), d.mascot.clone());
+        cx.defer(move |cx| {
+            a.update(cx, |_, cx| cx.notify());
+            b.update(cx, |_, cx| cx.notify());
+        });
+    }
+}
+
+/// Acak suasana sekaligus (latar dan maskot keduanya berganti dari yang sedang tampil).
+pub fn randomize_mood(cx: &mut gpui::App) -> (Scene, Mascot) {
+    let (cur_scene, cur_mascot, _) = ChatBackdrop::resolve(cx);
+    let next_scene = backdrop::pick_other(fresh_seed(), cur_scene);
+    let next_mascot = mascot::pick_other(fresh_seed(), cur_mascot);
+    SettingsStore::global(cx).update(cx, |s, cx| {
+        let _ = s.set("chatBackdrop", serde_json::json!(next_scene.id()), cx);
+        let _ = s.set("chatMascot", serde_json::json!(next_mascot.id()), cx);
+    });
+    sync_scene(next_scene, cx);
+    (next_scene, next_mascot)
+}
+
+/// Acak latar chat saja tanpa mengubah maskot yang sedang tampil (bila `chatMascot` = "auto", kunci ke maskot kini).
+pub fn randomize_backdrop(cx: &mut gpui::App) -> Scene {
+    let (cur_scene, cur_mascot, _) = ChatBackdrop::resolve(cx);
+    let mascot_is_auto = SettingsStore::global(cx).read(cx).str("chatMascot") == "auto";
+    let next_scene = backdrop::pick_other(fresh_seed(), cur_scene);
+    SettingsStore::global(cx).update(cx, |s, cx| {
+        if mascot_is_auto {
+            let keep = cur_mascot.map(|m| m.id()).unwrap_or("off");
+            let _ = s.set("chatMascot", serde_json::json!(keep), cx);
+        }
+        let _ = s.set("chatBackdrop", serde_json::json!(next_scene.id()), cx);
+    });
+    sync_scene(next_scene, cx);
+    next_scene
+}
+
+/// Acak maskot saja tanpa mengubah latar chat.
+pub fn randomize_mascot(cx: &mut gpui::App) -> Mascot {
+    let (_, cur_mascot, _) = ChatBackdrop::resolve(cx);
+    let next_mascot = mascot::pick_other(fresh_seed(), cur_mascot);
+    SettingsStore::global(cx).update(cx, |s, cx| {
+        let _ = s.set("chatMascot", serde_json::json!(next_mascot.id()), cx);
+    });
+    next_mascot
+}
+
 /// Dipanggil panel chat tiap render: bila sesi aktif berganti (sesi baru dibuat/dibuka), undi latar baru yang
 /// berbeda dari sebelumnya. Tanpa efek bila opsi "Ganti suasana tiap sesi" mati.
 pub fn on_session(key: Option<String>, cx: &mut gpui::App) {
@@ -64,8 +129,7 @@ pub fn on_session(key: Option<String>, cx: &mut gpui::App) {
     if prev.as_ref().is_some_and(|(k, _)| *k == key) {
         return;
     }
-    let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(7);
-    cx.set_global(Shuffle { key, scene: backdrop::pick_other(seed, prev.map(|p| p.1)) });
+    cx.set_global(Shuffle { key, scene: backdrop::pick_other(fresh_seed(), prev.map(|p| p.1)) });
     // lapisan dirender sebelum view chat dalam frame yang sama → segarkan setelahnya
     let (a, b) = { let d = decor(cx); (d.scene.clone(), d.mascot.clone()) };
     cx.defer(move |cx| {

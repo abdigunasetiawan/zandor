@@ -400,8 +400,35 @@ impl Root {
                 set_setting("theme", serde_json::json!(if dark { "light" } else { "dark" }), cx);
             }
             "view.langId" | "view.langEn" => set_setting("language", serde_json::json!(if id == "view.langEn" { "en" } else { "id" }), cx),
+            "mood.random" => {
+                let (sc, mc) = super::chat_panel::chat_backdrop::randomize_mood(cx);
+                let i = cx.global::<I18n>();
+                let msg = i.tp(
+                    "toast.mood.randomized",
+                    &[("backdrop", &i.t(&format!("backdrop.{}", sc.id()))), ("mascot", &i.t(&format!("mascot.{}", mc.id())))],
+                );
+                Toasts::show(crate::ui::ToastInput { timeout_ms: Some(2600), ..crate::ui::ToastInput::new(msg) }, cx);
+            }
+            "backdrop.random" => {
+                let sc = super::chat_panel::chat_backdrop::randomize_backdrop(cx);
+                let i = cx.global::<I18n>();
+                let msg = i.tp("toast.backdrop.randomized", &[("backdrop", &i.t(&format!("backdrop.{}", sc.id())))]);
+                Toasts::show(crate::ui::ToastInput { timeout_ms: Some(2600), ..crate::ui::ToastInput::new(msg) }, cx);
+            }
+            "mascot.random" => {
+                let mc = super::chat_panel::chat_backdrop::randomize_mascot(cx);
+                let i = cx.global::<I18n>();
+                let msg = i.tp("toast.mascot.randomized", &[("mascot", &i.t(&format!("mascot.{}", mc.id())))]);
+                Toasts::show(crate::ui::ToastInput { timeout_ms: Some(2600), ..crate::ui::ToastInput::new(msg) }, cx);
+            }
             m if m.starts_with("mascot.") => set_setting("chatMascot", serde_json::json!(&m["mascot.".len()..]), cx),
-            b if b.starts_with("backdrop.") => set_setting("chatBackdrop", serde_json::json!(&b["backdrop.".len()..]), cx),
+            b if b.starts_with("backdrop.") => {
+                let val = &b["backdrop.".len()..];
+                set_setting("chatBackdrop", serde_json::json!(val), cx);
+                if let Some(sc) = crate::ui::backdrop::Scene::from_id(val) {
+                    super::chat_panel::chat_backdrop::sync_scene(sc, cx);
+                }
+            }
             "window.close" => window.remove_window(),
             // Layar penuh sungguhan (menutupi taskbar); tekan F11 lagi untuk keluar.
             "view.fullscreen" => window.toggle_fullscreen(),
