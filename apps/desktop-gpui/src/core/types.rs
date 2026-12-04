@@ -199,6 +199,8 @@ pub enum EngineEvent {
     QuestionAsked(QuestionRequest),
     QuestionClosed { session_id: String, request_id: String, answered: bool },
     TodoUpdated { session_id: String, todos: Vec<Todo> },
+    /// Riwayat sesi berubah di engine tanpa event per pesan (engine v2: compaction selesai); muat ulang.
+    SessionReload { session_id: String },
 }
 
 impl EngineEvent {
@@ -220,6 +222,7 @@ impl EngineEvent {
             QuestionAsked(_) => "QuestionAsked",
             QuestionClosed { .. } => "QuestionClosed",
             TodoUpdated { .. } => "TodoUpdated",
+            SessionReload { .. } => "SessionReload",
         }
     }
 
@@ -236,7 +239,8 @@ impl EngineEvent {
             | SessionUpdated { session_id, .. }
             | PermissionReplied { session_id, .. }
             | QuestionClosed { session_id, .. }
-            | TodoUpdated { session_id, .. } => session_id,
+            | TodoUpdated { session_id, .. }
+            | SessionReload { session_id } => session_id,
             PartUpdated(p) => &p.session_id,
             PermissionAsked(r) => &r.session_id,
             QuestionAsked(q) => &q.session_id,
@@ -485,10 +489,15 @@ pub fn to_todos(raw: Option<&Value>) -> Vec<Todo> {
 /// Event SSE mentah → EngineEvent. Tidak relevan/tidak dikenal → None.
 /// Kunci urut id pesan. Id biasa urut sebagai teks, tetapi salinan fork engine v2 memberi akhiran urutan tanpa
 /// nol di depan (`msg_…FZ_5`, `…_21`, `…_100`), jadi akhiran `_<angka>` dibandingkan sebagai angka.
-fn id_key(id: &str) -> (&str, u64) {
-    match id.rsplit_once('_') {
-        Some((p, s)) if p.len() > 4 && !s.is_empty() && s.len() <= 18 && s.bytes().all(|b| b.is_ascii_digit()) => (p, s.parse().unwrap_or(0)),
-        _ => (id, 0),
+/// Jawaban ringkasan buatan adapter v2 (`<id compaction>_ringkasan`) diurutkan tepat sesudah pesan compaction-nya.
+fn id_key(id: &str) -> (&str, u64, bool) {
+    let (base, summary) = match id.strip_suffix("_ringkasan") {
+        Some(b) => (b, true),
+        None => (id, false),
+    };
+    match base.rsplit_once('_') {
+        Some((p, s)) if p.len() > 4 && !s.is_empty() && s.len() <= 18 && s.bytes().all(|b| b.is_ascii_digit()) => (p, s.parse().unwrap_or(0), summary),
+        _ => (base, 0, summary),
     }
 }
 
@@ -551,6 +560,7 @@ pub fn to_engine_event(raw: &Value) -> Option<EngineEvent> {
             request_id: ne(p, "requestID")?,
             answered: ty == "question.replied",
         },
+        "zandor.session.reload" => SessionReload { session_id: ne(p, "sessionID")? },
         "todo.updated" => TodoUpdated { session_id: ne(p, "sessionID")?, todos: to_todos(p.get("todos")) },
         _ => return None,
     })

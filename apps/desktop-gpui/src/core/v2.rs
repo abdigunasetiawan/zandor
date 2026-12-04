@@ -252,8 +252,8 @@ fn step_finish(session: &str, m: &Value) -> Option<Value> {
 pub fn info_v1(session: &str, m: &Value, parent: Option<&str>) -> Option<Value> {
     let ty = sv(m, "type");
     let role = match ty {
-        "user" => "user",
-        "assistant" | "compaction" => "assistant",
+        "user" | "compaction" => "user",
+        "assistant" => "assistant",
         _ => return None,
     };
     let t = m.get("time").cloned().unwrap_or(Value::Null);
@@ -327,12 +327,9 @@ pub fn message_v1(session: &str, m: &Value, parent: Option<&str>) -> Option<Valu
                 parts.push(json!({ "id": part_id(id, i + 1), "messageID": id, "sessionID": session, "type": "file", "mime": mime, "url": uri, "filename": name }));
             }
         }
-        "compaction" => {
-            let text = m.get("text").or_else(|| m.get("summary")).and_then(Value::as_str).unwrap_or("");
-            if !text.is_empty() {
-                parts.push(json!({ "id": part_id(id, 0), "messageID": id, "sessionID": session, "type": "text", "text": text }));
-            }
-        }
+        // Penanda ringkasan (v1: pesan pengguna berisi part `compaction`) — membuka giliran baru; ringkasannya
+        // tampil sebagai jawaban terpisah lewat `compaction_summary`.
+        "compaction" => parts.push(json!({ "id": part_id(id, 0), "messageID": id, "sessionID": session, "type": "compaction", "auto": sv(m, "reason") == "auto" })),
         _ => {
             for (i, c) in m.get("content").and_then(Value::as_array).into_iter().flatten().enumerate() {
                 if let Some(p) = part_v1(session, id, i, c) {
@@ -344,6 +341,29 @@ pub fn message_v1(session: &str, m: &Value, parent: Option<&str>) -> Option<Valu
             }
         }
     }
+    Some(json!({ "info": info, "parts": parts }))
+}
+
+/// Akhiran id jawaban ringkasan buatan Zandor (bukan pesan engine; lihat `engine_id`).
+pub const SUMMARY_SUFFIX: &str = "_ringkasan";
+
+/// Id pesan engine dari id UI (jawaban ringkasan → pesan compaction-nya).
+pub fn engine_id(id: &str) -> &str {
+    id.strip_suffix(SUMMARY_SUFFIX).unwrap_or(id)
+}
+
+/// Jawaban ringkasan (v1: pesan asisten `summary: true`) dari pesan compaction v2 yang sudah selesai.
+fn compaction_summary(session: &str, m: &Value) -> Option<Value> {
+    let text = m.get("summary").or_else(|| m.get("text")).and_then(Value::as_str).filter(|t| !t.is_empty())?;
+    let cid = sv(m, "id");
+    let id = format!("{cid}{SUMMARY_SUFFIX}");
+    let created = m.pointer("/time/created").cloned().unwrap_or(json!(0));
+    let mut info = json!({ "id": id, "sessionID": session, "role": "assistant", "parentID": cid, "time": { "created": created, "completed": created } });
+    if let Some(model) = m.get("model") {
+        info["providerID"] = json!(sv(model, "providerID"));
+        info["modelID"] = json!(sv(model, "id"));
+    }
+    let parts = vec![json!({ "id": part_id(&id, 0), "messageID": id, "sessionID": session, "type": "text", "text": text })];
     Some(json!({ "info": info, "parts": parts }))
 }
 
@@ -362,6 +382,12 @@ pub fn messages_v1(session: &str, list: &[Value]) -> Vec<ChatMessage> {
             && let Some(cm) = to_message(&v)
         {
             out.push(cm);
+        }
+        if sv(m, "type") == "compaction" {
+            last_user = Some(sv(m, "id").to_string());
+            if let Some(cm) = compaction_summary(session, m).as_ref().and_then(to_message) {
+                out.push(cm);
+            }
         }
     }
     out
@@ -769,6 +795,8 @@ impl EventConv {
                 let m = d.pointer("/revert/messageID").cloned().unwrap_or(Value::Null);
                 out.push(ev("session.updated", json!({ "sessionID": sid, "info": { "id": sid, "revert": { "messageID": m } } })));
             }
+            // Ringkasan tersimpan sebagai pesan `compaction` tanpa event per pesan; UI memuat ulang riwayat.
+            "session.compaction.ended" => out.push(ev("zandor.session.reload", json!({ "sessionID": sid }))),
             "session.revert.cleared" => out.push(ev("session.updated", json!({ "sessionID": sid, "info": { "id": sid } }))),
             "session.revert.committed" => {
                 // Pesan yang di-rewind dibuang permanen (v1: `message.removed` per pesan). Buang dulu, baru tanda revert.
@@ -875,6 +903,24 @@ mod tests {
         let batal = json!({"id":"msg_8","time":{"created":1},"type":"assistant","content":[],"error":{"type":"aborted","message":"Step interrupted"}});
         let v = to_message(&message_v1("s", &batal, None).unwrap()).unwrap();
         assert_eq!(v.info.error.as_ref().unwrap().name, "MessageAbortedError", "pembatalan v2 tampil sebagai Dibatalkan");
+    }
+
+    #[test]
+    fn compaction_jadi_batas_giliran_dan_ringkasan() {
+        let list = vec![
+            json!({"id":"msg_X_91","type":"user","time":{"created":1},"text":"halo"}),
+            json!({"id":"msg_X_92","type":"assistant","time":{"created":2,"completed":3},"content":[{"type":"text","text":"hai"}],"finish":"stop"}),
+            json!({"id":"msg_X_122","type":"compaction","time":{"created":4},"status":"completed","reason":"manual","summary":"## Ringkasan"}),
+            json!({"id":"msg_X_126","type":"assistant","time":{"created":5,"completed":6},"content":[{"type":"text","text":"siap"}],"finish":"stop"}),
+        ];
+        let v = messages_v1("s", &list);
+        let ids: Vec<&str> = v.iter().map(|m| m.info.id.as_str()).collect();
+        assert_eq!(ids, vec!["msg_X_91", "msg_X_92", "msg_X_122", "msg_X_122_ringkasan", "msg_X_126"]);
+        assert_eq!(v[2].info.role, Role::User, "compaction membuka giliran baru");
+        assert_eq!(v[3].info.role, Role::Assistant);
+        assert_eq!(crate::core::chat::message_text(&v[3]), "## Ringkasan");
+        assert_eq!(v[4].info.parent_id.as_deref(), Some("msg_X_122"));
+        assert_eq!(engine_id("msg_X_122_ringkasan"), "msg_X_122");
     }
 
     #[test]

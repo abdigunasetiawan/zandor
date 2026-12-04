@@ -285,6 +285,9 @@ impl ChatStore {
                                 s.maybe_next_steps(&sid, cx);
                                 s.maybe_auto_compact(&sid, cx);
                             }
+                            if matches!(ev, EngineEvent::SessionReload { .. }) && s.sessions.get(&sid).is_some_and(|st| st.loaded) {
+                                s.load(&sid, cx);
+                            }
                         }
                         Msg::Reconnected(dir) => {
                             if s.released.remove(&dir) {

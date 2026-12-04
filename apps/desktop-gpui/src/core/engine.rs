@@ -140,6 +140,10 @@ fn diff_range(users: &[String], message_id: Option<&str>) -> Option<Vec<(&'stati
     Some(v)
 }
 
+/// Judul sesi sementara untuk panggilan sekali jalan (judul otomatis, saran langkah). Disembunyikan dari daftar sesi;
+/// sisa yang tertinggal (aplikasi tertutup di tengah panggilan) dihapus saat daftar dimuat.
+pub const HELPER_SESSION_TITLE: &str = "Zandor · tugas singkat";
+
 /// Batas `before` fork untuk jawaban agent `m`: pesan pengguna pertama sesudah `m` (None = salin seluruh riwayat).
 fn fork_boundary(list: &[Value], m: &str) -> Option<String> {
     list.iter()
@@ -372,11 +376,27 @@ impl EngineApi {
         Ok(out)
     }
     pub fn list_sessions(&self, dir: &str) -> Result<Vec<SessionInfo>> {
-        Ok(with_acp_activity(self.sessions(Some(dir), true)?))
+        Ok(self.without_helpers(with_acp_activity(self.sessions(Some(dir), true)?)))
     }
     /// Semua sesi engine lokal dari semua folder dalam satu permintaan.
     pub fn list_all_sessions(&self) -> Result<Vec<SessionInfo>> {
-        Ok(with_acp_activity(self.sessions(None, false)?))
+        Ok(self.without_helpers(with_acp_activity(self.sessions(None, false)?)))
+    }
+    /// Sembunyikan sesi sementara `HELPER_SESSION_TITLE`; yang sudah basi (>10 menit, sisa aplikasi tertutup di
+    /// tengah panggilan) dihapus di latar. Yang masih baru dibiarkan: mungkin sedang dipakai.
+    fn without_helpers(&self, list: Vec<SessionInfo>) -> Vec<SessionInfo> {
+        let (helpers, rest): (Vec<_>, Vec<_>) = list.into_iter().partition(|s| s.title == HELPER_SESSION_TITLE);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0);
+        let stale: Vec<_> = helpers.into_iter().filter(|s| now - s.updated > 600_000.0).map(|s| (s.directory, s.id)).collect();
+        if !stale.is_empty() {
+            let me = self.clone();
+            std::thread::spawn(move || {
+                for (dir, id) in stale {
+                    let _ = me.delete_session(&dir, &id);
+                }
+            });
+        }
+        rest
     }
     /// Apakah direktori ini diarahkan ke engine remote (bukan engine lokal).
     pub fn is_remote_dir(&self, dir: &str) -> bool {
@@ -781,6 +801,7 @@ impl EngineApi {
     }
     /// Diff satu giliran (`message_id` = pesan pengguna pembuka giliran); None = seluruh sesi.
     pub fn session_diff_for(&self, dir: &str, id: &str, message_id: Option<&str>) -> Result<Vec<SessionFileDiff>> {
+        let message_id = message_id.map(super::v2::engine_id);
         let acp = super::acp::host();
         // Giliran agent ACP: engine tidak mengenal pesannya; diff disusun dari tool edit/write di transkrip ACP.
         if let Some(m) = message_id.filter(|m| acp.owns_message(id, m)) {
@@ -833,6 +854,7 @@ impl EngineApi {
         self.post_at(&format!("/api/session/{id}/revert/stage"), Some(dir), json!({ "messageID": message_id, "files": true })).map(|_| ())
     }
     pub fn revert(&self, dir: &str, id: &str, message_id: &str) -> Result<()> {
+        let message_id = super::v2::engine_id(message_id);
         let acp = super::acp::host();
         if acp.owns_message(id, message_id) {
             // Pesan agent ACP: potong transkrip lokal (disimpan untuk unrevert) dan bagian engine sesudahnya.
@@ -857,6 +879,7 @@ impl EngineApi {
     /// Hapus pesan beserta semua pesan sesudahnya. Engine v2 tidak punya hapus satu pesan; rewind Zandor menghapus
     /// dari pesan terakhir ke awal, jadi revert + commit dari pesan ini memberi hasil yang sama.
     pub fn delete_message(&self, dir: &str, id: &str, message_id: &str) -> Result<()> {
+        let message_id = super::v2::engine_id(message_id);
         let acp = super::acp::host();
         if acp.owns_message(id, message_id) {
             acp.truncate(id, Some(message_id), None);
@@ -875,6 +898,7 @@ impl EngineApi {
         }
     }
     pub fn fork(&self, dir: &str, id: &str, message_id: Option<&str>) -> Result<SessionInfo> {
+        let message_id = message_id.map(super::v2::engine_id);
         let acp = super::acp::host();
         // Batas cabang: waktu pesan itu. Pesan ACP bukan milik engine, jadi engine diberi pesan engine pertama sesudahnya.
         let cutoff = message_id.and_then(|m| self.list_messages(dir, id).ok()?.into_iter().find(|x| x.info.id == m).map(|x| x.info.created));
@@ -959,33 +983,15 @@ impl EngineApi {
             Err(_) => self.complete_in_session(dir, prompt, model),
         }
     }
-    /// Sesi sementara berjudul eksplisit → prompt → tunggu selesai → teks balasan terakhir; sesi selalu dihapus.
+    /// Sesi sementara (judul `HELPER_SESSION_TITLE`) → `POST /session/:id/generate` → teks; sesi selalu dihapus.
+    /// `generate` tidak menjalankan agent/tool dan tidak menulis riwayat — dulu prompt biasa di sesi ini membuat model
+    /// menjalankan tool (perintah shell) dan sesi yang terputus tertinggal di sidebar.
     fn complete_in_session(&self, dir: &str, prompt: &str, model: Option<&ModelRef>) -> Result<String> {
-        let s = self.create_session(dir, Some("Zandor · tugas singkat"))?;
+        let s = self.create_session(dir, Some(HELPER_SESSION_TITLE))?;
         let run = || -> Result<String> {
             self.set_model(dir, &s.id, model, None)?;
-            self.post_at(&format!("/api/session/{}/prompt", s.id), Some(dir), json!({ "text": prompt }))?;
-            let t0 = std::time::Instant::now();
-            while t0.elapsed() < Duration::from_secs(120) {
-                std::thread::sleep(Duration::from_millis(400));
-                let list = self.engine_messages(dir, &s.id)?;
-                let done = list.iter().any(|m| sv(m, "type") == "idle");
-                if done {
-                    if let Some(e) = list.iter().rev().find_map(|m| m.pointer("/error/message").and_then(Value::as_str)) {
-                        return Err(EngineError(e.to_string()));
-                    }
-                    let msgs = super::v2::messages_v1(&s.id, &list);
-                    let text = msgs
-                        .iter()
-                        .rev()
-                        .find(|m| m.info.role == Role::Assistant)
-                        .map(|m| m.parts.iter().filter_map(|p| if let PartKind::Text { text, .. } = &p.kind { Some(text.as_str()) } else { None }).collect::<Vec<_>>().join("
-"))
-                        .unwrap_or_default();
-                    return Ok(text);
-                }
-            }
-            Err(EngineError("waktu habis menunggu balasan model".into()))
+            let r = self.post_at(&format!("/api/session/{}/generate", s.id), Some(dir), json!({ "prompt": prompt }))?;
+            Ok(sv(&super::v2::data(r), "text"))
         };
         let out = run();
         let _ = self.delete_session(dir, &s.id);

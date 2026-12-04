@@ -238,6 +238,8 @@ impl ChatState {
                 }
                 self.questions.retain(|q| q.id != *request_id);
             }
+            // Dimuat ulang oleh ChatStore; status lokal tidak berubah di sini.
+            EngineEvent::SessionReload { .. } => return false,
             EngineEvent::TodoUpdated { session_id, todos } => {
                 if *session_id != sid {
                     return false;
