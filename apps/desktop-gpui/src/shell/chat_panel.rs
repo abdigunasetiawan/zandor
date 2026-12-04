@@ -98,6 +98,8 @@ pub struct ChatPanel {
     pending_new: bool,
     /// Sesi terakhir yang composernya sudah difokuskan.
     focused_sid: Option<String>,
+    /// Pesan yang menunggu engine bangun dari tidur (hemat RAM) sebelum dikirim.
+    waking_send: bool,
     /// Lebar komposer terukur (px) untuk mode ringkas tombol.
     composer_w: f32,
     composer_compact: bool,
@@ -320,6 +322,7 @@ impl ChatPanel {
             msg_list_sid: None,
             pending_new: false,
             focused_sid: None,
+            waking_send: false,
             composer_w: 0.,
             composer_compact: false,
             sent_from_draft: HashSet::new(),
@@ -627,6 +630,33 @@ impl ChatPanel {
     fn submit(&mut self, text: String, cx: &mut Context<Self>) {
         let mut text = text.trim().to_string();
         if text.is_empty() {
+            return;
+        }
+        // Engine tidur (hemat RAM): bangunkan, tunggu siap (maks 60 dtk), lalu kirim. Teks tetap di composer selama menunggu.
+        if self.engine.read(cx).state.status == "sleeping" || self.waking_send {
+            if !self.waking_send {
+                self.waking_send = true;
+                crate::core::services::wake(cx);
+                cx.spawn(async move |this, cx| {
+                    for _ in 0..240 {
+                        cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
+                        let ready = this.update(cx, |s, cx| s.engine.read(cx).state.info.is_some()).unwrap_or(true);
+                        if ready {
+                            break;
+                        }
+                    }
+                    this.update(cx, |s, cx| {
+                        s.waking_send = false;
+                        if s.engine.read(cx).state.info.is_some() {
+                            s.submit(text, cx);
+                        }
+                        cx.notify();
+                    })
+                    .ok();
+                })
+                .detach();
+                cx.notify();
+            }
             return;
         }
         if let Some(ps) = crate::core::composer::parse_slash(&text) {
@@ -1019,6 +1049,7 @@ impl Render for ChatPanel {
             self.focused_sid = cur_id;
         }
         let engine_ready = self.engine.read(cx).state.info.is_some();
+        let engine_sleeping = self.engine.read(cx).state.status == "sleeping";
         // Salinan ringan (tanpa riwayat pesan) + giliran yang sudah digabung: satu kali clone pesan per frame, bukan dua.
         // Giliran tergabung di-cache per (sesi, rev, revert): ketikan di composer dan notify lain tidak lagi meng-clone riwayat.
         let (state, turns): (Option<ChatState>, std::rc::Rc<Vec<crate::core::chat::Turn>>) = {
@@ -1136,7 +1167,8 @@ impl Render for ChatPanel {
             icon_button("chat-send", "arrow_up", i.t("chat.send"))
                 .variant(ButtonVariant::Solid)
                 .round(true)
-                .disabled(!engine_ready)
+                // Engine tidur tetap boleh dikirim: `submit` membangunkannya lalu mengirim setelah siap.
+                .disabled((!engine_ready && !engine_sleeping) || self.waking_send)
                 .on_click(cx.listener(|s, _, _, cx| {
                     let text = s.input.read(cx).text().to_string();
                     s.submit(text, cx);
@@ -1455,7 +1487,7 @@ impl Render for ChatPanel {
                         .justify_center()
                         .gap(t.space(4))
                         .p(t.space(4))
-                        .child(greeting(&t, i, engine_ready, cx))
+                        .child(greeting(&t, i, engine_ready || engine_sleeping, cx))
                         .child(scope)
                         .child(div().relative().w_full().max_w(t.rem(cw * ratio)).child(chat_backdrop::anchor_probe(cx)).child(composer))
                         .children(chips),
