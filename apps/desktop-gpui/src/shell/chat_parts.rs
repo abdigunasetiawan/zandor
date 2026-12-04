@@ -219,27 +219,6 @@ fn single_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Mode tampilan proses agent (pengaturan `chatProcess`): Detail, Ringkas (bawaan), Sembunyi.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ProcMode {
-    Detail,
-    Compact,
-    Hidden,
-}
-
-impl ProcMode {
-    pub(crate) fn parse(s: &str) -> Self {
-        match s {
-            "detail" => Self::Detail,
-            "hidden" => Self::Hidden,
-            _ => Self::Compact,
-        }
-    }
-    pub(crate) fn current(cx: &App) -> Self {
-        Self::parse(&crate::core::settings::SettingsStore::global(cx).read(cx).str("chatProcess"))
-    }
-}
-
 /// Status buka/tutup yang bertahan walau bawaannya berubah (mis. giliran selesai): `+kunci` dipaksa buka, `-kunci` dipaksa
 /// tutup, selain itu mengikuti bawaan.
 fn is_open(expanded: &HashSet<String>, key: &str, default: bool) -> bool {
@@ -401,10 +380,10 @@ fn tool_row(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, p: &MessagePart, to
     div().flex().flex_col().min_w_0().child(row).when(open, |d| d.child(step_detail(t, body(t, i, &p.id, tool, st, &v)))).into_any_element()
 }
 
-/// Langkah "Berpikir": baris; isi lengkap tampil saat dibuka (mode Detail: terbuka sejak awal).
-fn think_row(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, p: &MessagePart, text: &str, expanded: &HashSet<String>, mode: ProcMode) -> AnyElement {
+/// Langkah "Berpikir": baris dengan pratinjau satu baris; isi lengkap tampil saat dibuka.
+fn think_row(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, p: &MessagePart, text: &str, expanded: &HashSet<String>) -> AnyElement {
     let key = format!("think:{}", p.id);
-    let open = is_open(expanded, &key, mode == ProcMode::Detail);
+    let open = is_open(expanded, &key, false);
     let preview = single_line(text.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or(""));
     let row = step_line(t, format!("rs-{}", p.id), "brain", false)
         .on_click(toggle_open(me, key, open))
@@ -420,9 +399,9 @@ fn think_row(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, p: &MessagePart, t
 }
 
 /// Satu langkah proses (berpikir atau tool) sebagai baris.
-fn step_el(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, p: &MessagePart, expanded: &HashSet<String>, dir: &str, live: bool, mode: ProcMode) -> Option<AnyElement> {
+fn step_el(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, p: &MessagePart, expanded: &HashSet<String>, dir: &str, live: bool) -> Option<AnyElement> {
     match &p.kind {
-        PartKind::Reasoning { text } if !text.is_empty() => Some(think_row(t, i, me, p, text, expanded, mode)),
+        PartKind::Reasoning { text } if !text.is_empty() => Some(think_row(t, i, me, p, text, expanded)),
         PartKind::Tool { tool, state, .. } => Some(tool_row(t, i, me, p, tool, state, expanded, dir, live)),
         _ => None,
     }
@@ -431,8 +410,8 @@ fn step_el(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, p: &MessagePart, exp
 /// Kelompok langkah berurutan. Lebih dari satu langkah → kepala ringkasan "n langkah · tally · n gagal" yang bisa
 /// dilipat; satu langkah cukup barisnya sendiri.
 #[allow(clippy::too_many_arguments)]
-fn work_group(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, parts: &[&MessagePart], default_open: bool, expanded: &HashSet<String>, dir: &str, live: bool, mode: ProcMode) -> AnyElement {
-    let rows: Vec<AnyElement> = parts.iter().filter_map(|p| step_el(t, i, me, p, expanded, dir, live, mode)).collect();
+fn work_group(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, parts: &[&MessagePart], default_open: bool, expanded: &HashSet<String>, dir: &str, live: bool) -> AnyElement {
+    let rows: Vec<AnyElement> = parts.iter().filter_map(|p| step_el(t, i, me, p, expanded, dir, live)).collect();
     let steps = tv::count_steps(parts);
     if steps <= 1 {
         return div().flex().flex_col().children(rows).into_any_element();
@@ -572,32 +551,65 @@ fn interrupted_notice(_t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, ctx: &Tu
     b.into_any_element()
 }
 
-/// Linimasa proses giliran (gaya t3code): narasi agent tetap terlihat di antara kelompok langkah, sesuai urutan.
-/// Ringkas: kelompok yang sudah lewat terlipat, kelompok yang sedang berjalan terbuka. Detail: semua terbuka.
-/// Sembunyi: tidak ada (hanya baris "Bekerja…" dan jawaban).
+/// Proses giliran (gaya t3code). Selagi bekerja: linimasa narasi + kelompok langkah sesuai urutan (kelompok yang
+/// sudah lewat terlipat, yang berjalan terbuka). Setelah selesai: semuanya terlipat jadi satu baris
+/// "Selesai · n langkah · waktu · n gagal · tally" yang bisa dibuka.
 #[allow(clippy::too_many_arguments)]
-fn process_timeline(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, process: &[&MessagePart], working_now: bool, turn_id: &str, expanded: &HashSet<String>, dir: &str, ctx: &TurnCtx, mode: ProcMode) -> Option<AnyElement> {
-    if mode == ProcMode::Hidden || (process.is_empty() && ctx.resume_note.is_none()) {
+fn process_timeline(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, process: &[&MessagePart], working_now: bool, info: &MessageInfo, turn_id: &str, expanded: &HashSet<String>, dir: &str, ctx: &TurnCtx) -> Option<AnyElement> {
+    if process.is_empty() && ctx.resume_note.is_none() {
         return None;
     }
     let segs = tv::segments(process);
     let last = segs.len().saturating_sub(1);
     let live = working_now && !ctx.interrupted;
     let mut col = div().flex().flex_col().gap(t.space(1)).w_full().min_w_0();
+    if !working_now {
+        let key = format!("proc:{turn_id}");
+        let open = is_open(expanded, &key, false);
+        // Giliran terputus tak pernah punya `completed`: hentikan durasi di aktivitas terakhir, bukan "sekarang".
+        let end = info.completed.unwrap_or_else(|| crate::core::resume::last_activity(process).unwrap_or(info.created).max(info.created));
+        let secs = tv::elapsed_seconds(end - info.created);
+        let steps = tv::count_steps(process);
+        let failed = tv::count_failed(process);
+        col = col.child(
+            div()
+                .id(SharedString::from(format!("wsum-{turn_id}")))
+                .flex()
+                .w_full()
+                .min_w_0()
+                .items_center()
+                .gap(t.space(2))
+                .h(t.rem(rem::CONTROL_SM))
+                .px(t.space(1))
+                .rounded(t.rem(rem::RADIUS_SM))
+                .text_color(t.colors.fg_muted)
+                .cursor_pointer()
+                .hover(|s| s.bg(t.colors.hover).text_color(t.colors.fg))
+                .on_click(toggle_open(me, key, open))
+                .child(div().flex_none().child(icon(if open { "chevron_down" } else { "chevron_right" }).size(IconSize::Sm).color(t.colors.fg_muted)))
+                .child(div().flex_none().child(i.tp("work.done", &[("n", &steps.to_string()), ("time", &fmt_secs(i, secs))])))
+                .when(failed > 0, |d| d.child(div().flex_none().small(t).text_color(t.colors.danger).child(i.tp("work.failed", &[("n", &failed.to_string())]))))
+                .children(tally(t, i, process)),
+        );
+        if !open {
+            return Some(col.into_any_element());
+        }
+    }
+    let mut body = div().flex().flex_col().gap(t.space(1)).w_full().min_w_0().when(!working_now, |d| d.pl(t.space(3)).mb(t.space(2)));
     if let Some(note) = &ctx.resume_note {
-        col = col.child(resume_step(t, i, me, note, turn_id, expanded));
+        body = body.child(resume_step(t, i, me, note, turn_id, expanded));
     }
     for (n, seg) in segs.iter().enumerate() {
         let el = match seg {
             tv::Segment::Text(p) => part_el(t, i, p, true),
-            tv::Segment::Work(parts) => Some(work_group(t, i, me, parts, mode == ProcMode::Detail || (live && n == last), expanded, dir, live, mode)),
+            tv::Segment::Work(parts) => Some(work_group(t, i, me, parts, live && n == last, expanded, dir, live)),
         };
-        col = col.children(el);
+        body = body.children(el);
     }
-    Some(col.into_any_element())
+    Some(col.child(body).into_any_element())
 }
 
-/// Baris "Bekerja selama {t}" di ujung giliran yang sedang berjalan (semua mode).
+/// Baris "Bekerja selama {t}" di ujung giliran yang sedang berjalan.
 fn working_row(t: &Theme, i: &I18n, info: &MessageInfo, turn_id: &str) -> AnyElement {
     let secs = tv::elapsed_seconds(now_ms() - info.created);
     div()
@@ -664,8 +676,7 @@ pub(super) fn assistant_msg(t: &Theme, i: &I18n, cx: &App, me: &WeakEntity<ChatP
     let (process, answer) = tv::split_turn(&parts);
     let done = info.completed.is_some() && !streaming;
     let mut col = div().flex().flex_col().gap(t.space(2)).w_full().min_w_0();
-    let mode = ProcMode::current(cx);
-    if let Some(el) = process_timeline(t, i, me, &process, streaming, &turn_id, expanded, dir, ctx, mode) {
+    if let Some(el) = process_timeline(t, i, me, &process, streaming, info, &turn_id, expanded, dir, ctx) {
         col = col.child(el);
     }
     let mut ans = div().flex().flex_col().gap(t.space(2));
