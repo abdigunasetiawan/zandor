@@ -336,7 +336,9 @@ impl Root {
             }
             "chat.new" => {
                 let store = crate::core::projects::ProjectStore::global(cx);
-                store.update(cx, |s, cx| s.create_session(crate::core::projects::CHAT_KEY, None, true, cx)).detach();
+                // Draf saja: sesi engine (dan folder Chat-nya) baru dibuat saat pesan pertama dikirim, agar spam Ctrl+N
+                // tidak membuat instance opencode baru per folder.
+                store.update(cx, |s, cx| s.select(Some(crate::core::projects::CHAT_KEY.to_string()), None, cx));
                 app.update(cx, |a, cx| a.push("/", cx));
             }
             "app.openSettings" => app.update(cx, |a, cx| a.push("/settings", cx)),

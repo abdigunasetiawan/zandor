@@ -1312,7 +1312,8 @@ impl Render for ChatPanel {
         let mem_toggles = self.memory_toggles(&t, i, cx);
         let welcome_layout = match (&state, &cur) {
             (None, _) => true,
-            (Some(st), Some(c)) => st.loaded && st.n_messages == 0 && st.error.is_none() && !self.sent_from_draft.contains(&c.1),
+            // Sesi kosong yang riwayatnya belum termuat langsung memakai tata letak sesi baru agar composer tak melompat.
+            (Some(st), Some(c)) => (st.loaded || self.store.read(cx).is_empty_session(&c.0, &c.1)) && st.n_messages == 0 && st.error.is_none() && !self.sent_from_draft.contains(&c.1),
             _ => false,
         };
         let qdock = cur.as_ref().and_then(|c| self.render_queue(&c.1.clone(), cx));
@@ -1404,7 +1405,8 @@ impl Render for ChatPanel {
 
         let welcome = match (&state, &cur) {
             (None, _) => true,
-            (Some(st), Some(c)) => st.loaded && st.n_messages == 0 && st.error.is_none() && !self.sent_from_draft.contains(&c.1),
+            // Sesi kosong yang riwayatnya belum termuat langsung memakai tata letak sesi baru agar composer tak melompat.
+            (Some(st), Some(c)) => (st.loaded || self.store.read(cx).is_empty_session(&c.0, &c.1)) && st.n_messages == 0 && st.error.is_none() && !self.sent_from_draft.contains(&c.1),
             _ => false,
         };
         // Popup pratinjau lampiran (dipakai di halaman sesi baru maupun sesi berjalan)

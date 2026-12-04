@@ -174,18 +174,8 @@ impl Sidebar {
     }
 
     fn new_session(&mut self, key: String, cx: &mut Context<Self>) {
-        let task = self.store.update(cx, |s, cx| s.create_session(&key, None, true, cx));
-        cx.spawn(async move |_, cx| {
-            if let Err(e) = task.await {
-                cx.update(|cx| {
-                    Toasts::show(
-                        ToastInput { title: e.into(), description: None, tone: ToastTone::Danger, timeout_ms: None, action: None },
-                        cx,
-                    );
-                });
-            }
-        })
-        .detach();
+        // Draf di project ini: sesi engine dibuat saat pesan pertama dikirim (lihat ChatPanel::send).
+        self.store.update(cx, |s, cx| s.select(Some(key), None, cx));
         self.app.update(cx, |a, cx| a.push("/", cx));
     }
 

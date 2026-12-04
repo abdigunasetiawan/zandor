@@ -805,7 +805,7 @@ impl ProjectStore {
     }
 
     /// Sesi kosong = judul bawaan engine dan belum pernah ada aktivitas (updated ≈ created).
-    fn is_empty_session(&self, key: &str, session_id: &str) -> bool {
+    pub fn is_empty_session(&self, key: &str, session_id: &str) -> bool {
         self.sessions
             .get(key)
             .and_then(|g| g.items.iter().find(|s| s.id == session_id))
