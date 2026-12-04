@@ -161,8 +161,11 @@ fn e2e_engine_v2() {
     let all = api.session_diff(&dir, &s.id).unwrap();
     let turn = api.session_diff_for(&dir, &s.id, Some(&user.info.id)).unwrap();
     eprintln!("diff sesi: {:?}\ndiff giliran: {:?}", all.iter().map(|d| (&d.file, d.additions, d.deletions, &d.status)).collect::<Vec<_>>(), turn.iter().map(|d| (&d.file, d.additions)).collect::<Vec<_>>());
-    assert!(turn.iter().any(|d| d.file.ends_with("catatan.txt")), "diff giliran memuat berkas yang ditulis");
-    assert!(all.iter().any(|d| d.file.ends_with("catatan.txt")), "diff seluruh sesi memuat berkas yang ditulis");
+    // Diff berasal dari snapshot git engine: hanya ada di folder git (sama seperti v1).
+    if std::env::var("ZANDOR_E2E_GIT").is_ok() {
+        assert!(turn.iter().any(|d| d.file.ends_with("catatan.txt")), "diff giliran memuat berkas yang ditulis");
+        assert!(all.iter().any(|d| d.file.ends_with("catatan.txt")), "diff seluruh sesi memuat berkas yang ditulis");
+    }
     std::fs::write(work.join("contoh.txt"), "x").unwrap();
     assert!(api.list_files(&dir, "").unwrap().iter().any(|f| f.name == "contoh.txt"));
     assert!(api.find_files(&dir, "contoh", 10).unwrap().iter().any(|f| f.ends_with("contoh.txt")));
@@ -180,6 +183,40 @@ fn e2e_engine_v2() {
     // Panggilan sekali jalan (judul otomatis dsb).
     let txt = api.complete_once(&dir, "Beri judul", Some(&model)).unwrap();
     assert!(!txt.is_empty());
+    // Sesi sementaranya tidak tertinggal/tampil.
+    assert!(!api.list_sessions(&dir).unwrap().iter().any(|x| x.title == super::engine::HELPER_SESSION_TITLE));
+
+    // Lampiran berkas sampai ke model (isi berkas teks ikut dalam permintaan).
+    let lamp = root.join("lampiran-uji.txt");
+    std::fs::write(&lamp, "ISI-LAMPIRAN-7731").unwrap();
+    let s2 = api.create_session(&dir, Some("uji lampiran")).unwrap();
+    let att = super::attachments::FileAttachment {
+        mime: "text/plain".into(),
+        url: super::attachments::file_url_from_path(&lamp.to_string_lossy()),
+        filename: Some("lampiran-uji.txt".into()),
+    };
+    api.send_prompt_with(&dir, &s2.id, "Beri judul untuk lampiran ini", Some(&model), None, &[att], &[]).unwrap();
+    let t1 = Instant::now();
+    while t1.elapsed() < Duration::from_secs(60) {
+        std::thread::sleep(Duration::from_millis(500));
+        let done = api.list_messages(&dir, &s2.id).unwrap().iter().any(|m| m.info.role == Role::Assistant && m.info.finish.as_deref() == Some("stop"));
+        if done && api.session_status(&dir, &s2.id).unwrap() == SessionRunStatus::Idle {
+            break;
+        }
+    }
+    // Isi permintaan yang diterima model tiruan (lihat scripts/e2e/mockllm.py: `<log>.bodyN.json`).
+    if let Ok(log) = std::env::var("ZANDOR_E2E_MOCKLOG") {
+        let log = std::path::PathBuf::from(log);
+        let base = log.file_name().unwrap().to_string_lossy().into_owned() + ".body";
+        let bodies: String = std::fs::read_dir(log.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(&base))
+            .map(|e| std::fs::read_to_string(e.path()).unwrap_or_default())
+            .collect();
+        assert!(bodies.contains("catatan sintetis uji"), "teks sintetis (memori/skill) tidak sampai ke model");
+        assert!(bodies.contains("ISI-LAMPIRAN-7731"), "isi lampiran tidak sampai ke model");
+    }
 
     // Terminal PTY tanpa rahasia engine.
     let pty = api.pty_create(&dir, "cmd.exe", &[], Some("uji")).unwrap();
