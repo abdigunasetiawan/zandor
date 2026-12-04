@@ -80,14 +80,14 @@ pub fn sync_scene(scene: Scene, cx: &mut gpui::App) {
     }
 }
 
-/// Acak suasana sekaligus (latar dan maskot keduanya berganti dari yang sedang tampil).
+/// Acak suasana (latar acak beserta maskot pasangannya yang sepaket dengan latar tersebut).
 pub fn randomize_mood(cx: &mut gpui::App) -> (Scene, Mascot) {
-    let (cur_scene, cur_mascot, _) = ChatBackdrop::resolve(cx);
+    let (cur_scene, _, _) = ChatBackdrop::resolve(cx);
     let next_scene = backdrop::pick_other(fresh_seed(), cur_scene);
-    let next_mascot = mascot::pick_other(fresh_seed(), cur_mascot);
+    let next_mascot = Mascot::for_scene(next_scene);
     SettingsStore::global(cx).update(cx, |s, cx| {
         let _ = s.set("chatBackdrop", serde_json::json!(next_scene.id()), cx);
-        let _ = s.set("chatMascot", serde_json::json!(next_mascot.id()), cx);
+        let _ = s.set("chatMascot", serde_json::json!("auto"), cx);
     });
     sync_scene(next_scene, cx);
     (next_scene, next_mascot)
