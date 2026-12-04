@@ -16,6 +16,11 @@ const APP_ACTIONS: [&str; 13] = ["status", "list_commands", "run_command", "pane
 const BROWSER_ACTIONS: [&str; 19] = ["navigate", "open", "close_tab", "select_tab", "tabs", "snapshot", "screenshot", "back", "forward", "reload", "click", "type", "fill_form", "select_option", "press_key", "hover", "scroll", "wait", "stop"];
 const PROTOCOLS: [&str; 3] = ["2024-11-05", "2025-03-26", "2025-06-18"];
 
+thread_local! {
+    /// Sesi milik panggilan `tools/call` yang sedang berjalan di thread ini (dari `_meta` opencode v2).
+    static CALL_SESSION: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
 /// Argumen baris perintah server.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Args {
@@ -27,7 +32,10 @@ pub struct Args {
 impl Args {
     pub fn parse(args: &[String]) -> Option<Self> {
         let get = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
-        Some(Self { data: PathBuf::from(get("--data")?), session: get("--session").unwrap_or_default(), dir: get("--dir")? })
+        // `--dir .` (opencode v2: satu server per lokasi, dijalankan dengan cwd = folder lokasi) → folder kerja proses.
+        let dir = get("--dir")?;
+        let dir = if dir == "." { std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or(dir) } else { dir };
+        Some(Self { data: PathBuf::from(get("--data")?), session: get("--session").unwrap_or_default(), dir })
     }
     pub fn to_vec(&self) -> Vec<String> {
         vec![zandor::MCP_FLAG.into(), "--data".into(), self.data.to_string_lossy().into(), "--session".into(), self.session.clone(), "--dir".into(), self.dir.clone()]
@@ -114,7 +122,14 @@ impl Server {
                 }))
             }
             "ping" => Ok(json!({})),
-            "tools/list" => Ok(json!({ "tools": tools() })),
+            "tools/list" => {
+                // Engine opencode v2 (tanpa `--session`) tidak punya tool todo bawaan → sediakan `todowrite`.
+                let mut list = tools();
+                if self.args.session.is_empty() {
+                    list.push(todowrite_tool());
+                }
+                Ok(json!({ "tools": list }))
+            }
             "resources/list" => Ok(json!({ "resources": [] })),
             "prompts/list" => Ok(json!({ "prompts": [] })),
             _ => Err((-32601, format!("metode tidak didukung: {method}"))),
@@ -124,6 +139,9 @@ impl Server {
     fn call(&self, params: &Value) -> Value {
         let name = params.get("name").and_then(Value::as_str).unwrap_or("");
         let a = params.get("arguments").and_then(Value::as_object).cloned().unwrap_or_default();
+        // opencode v2 memakai satu server MCP untuk semua sesi di satu lokasi dan menyebut sesinya per panggilan.
+        let session = params.pointer("/_meta/ai.opencode~1sessionID").and_then(Value::as_str).filter(|s| !s.is_empty());
+        CALL_SESSION.with(|c| *c.borrow_mut() = session.map(str::to_string));
         let r = self.run_tool(name, &a);
         let (text, err) = match r {
             Ok(t) => (t, false),
@@ -132,16 +150,27 @@ impl Server {
         json!({ "content": [{ "type": "text", "text": text }], "isError": err })
     }
 
+    /// Sesi panggilan ini: dari `_meta` opencode v2 bila ada, selain itu dari argumen server (agent ACP).
+    fn session(&self) -> String {
+        CALL_SESSION.with(|c| c.borrow().clone()).unwrap_or_else(|| self.args.session.clone())
+    }
+
     fn control(&self, action: &str, args: Value, timeout: Duration) -> String {
-        format_control(request_control(&self.paths.control(), action, args, &self.args.session, &self.args.dir, timeout))
+        format_control(request_control(&self.paths.control(), action, args, &self.session(), &self.args.dir, timeout))
     }
 
     fn run_tool(&self, name: &str, a: &Map<String, Value>) -> Result<String, String> {
         let s = |k: &str| a.get(k).and_then(Value::as_str).map(str::to_string).filter(|v| !v.trim().is_empty());
         let n = |k: &str| a.get(k).and_then(Value::as_f64);
         let dir = &self.args.dir;
-        let session = &self.args.session;
+        let session = &self.session();
         match name {
+            // Daftar tugas untuk engine yang tidak punya tool todo bawaan (opencode v2): Zandor membaca isian tool ini
+            // dari transkrip dan menampilkannya di panel tugas.
+            "todowrite" => {
+                let todos = a.get("todos").and_then(Value::as_array).ok_or("todos wajib")?;
+                Ok(format!("Daftar tugas diperbarui ({} item).", todos.len()))
+            }
             "zandor_app" => {
                 let action = s("action").ok_or("action wajib")?;
                 if !APP_ACTIONS.contains(&action.as_str()) {
@@ -315,6 +344,31 @@ fn format_control(r: Result<Value, String>) -> String {
 
 fn obj(props: Value, required: &[&str]) -> Value {
     json!({ "type": "object", "properties": props, "required": required, "additionalProperties": false })
+}
+
+/// Tool daftar tugas untuk engine opencode v2 (namanya di engine menjadi `zandor_todowrite`).
+pub fn todowrite_tool() -> Value {
+    json!({
+        "name": "todowrite",
+        "description": "Tulis ulang daftar tugas sesi ini (ditampilkan di panel Tugas Zandor). Pakai untuk pekerjaan multi-langkah: kirim SELURUH daftar setiap kali, tandai satu tugas in_progress, dan ubah ke completed begitu selesai.",
+        "inputSchema": obj(
+            json!({
+                "todos": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "content": { "type": "string" },
+                            "status": { "type": "string", "enum": ["pending", "in_progress", "completed", "cancelled"] },
+                            "priority": { "type": "string", "enum": ["high", "medium", "low"] }
+                        },
+                        "required": ["content", "status"]
+                    }
+                }
+            }),
+            &["todos"],
+        ),
+    })
 }
 
 /// Definisi tool (deskripsi sama dengan plugin).
@@ -605,6 +659,23 @@ mod tests {
         for want in ["navigate", "open", "close_tab", "select_tab", "click", "type", "fill_form", "select_option", "press_key", "hover", "scroll", "wait", "snapshot", "screenshot", "stop"] {
             assert!(acts.contains(&want), "aksi {want} hilang dari zandor_browser");
         }
+    }
+
+    #[test]
+    fn sesi_dari_meta_opencode_v2_dan_todowrite() {
+        let data = std::env::temp_dir().join(format!("zandor-mcp-meta-{}", std::process::id()));
+        let paths = Paths::new(&data);
+        // Mode opencode v2: tanpa `--session`, `--dir .` = folder kerja proses.
+        let args = Args::parse(&["--data".into(), data.to_string_lossy().into(), "--dir".into(), ".".into()]).unwrap();
+        assert_eq!(args.dir, std::env::current_dir().unwrap().to_string_lossy());
+        let srv = Server { jobs: Jobs::new(paths.jobs()), paths, args, out: Mutex::new(std::io::stdout()), auto_made: AtomicUsize::new(0) };
+        let list = srv.handle("tools/list", &json!({})).unwrap();
+        assert!(list["tools"].as_array().unwrap().iter().any(|t| t["name"] == "todowrite"));
+        let r = srv.call(&json!({ "name": "todowrite", "arguments": { "todos": [{ "content": "A", "status": "pending" }] }, "_meta": { "ai.opencode/sessionID": "ses_v2" } }));
+        assert_eq!(r["isError"], json!(false), "{r}");
+        assert_eq!(srv.session(), "ses_v2");
+        srv.call(&json!({ "name": "todowrite", "arguments": { "todos": [] } }));
+        assert_eq!(srv.session(), "");
     }
 
     #[test]

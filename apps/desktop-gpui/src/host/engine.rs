@@ -243,6 +243,20 @@ pub fn config_content(
     if let Some(m) = small_model.filter(|m| valid_model_ref(m)) {
         cfg["small_model"] = serde_json::Value::String(m.to_string());
     }
+    // Tool Zandor (kontrol aplikasi, browser, job, memori, skill, agent, todo) lewat server MCP Zandor sendiri. opencode
+    // v2 menjalankan satu server per lokasi dengan cwd = folder lokasi (`--dir .`) dan menyebut sesi di `_meta`.
+    if let Ok(exe) = std::env::current_exe() {
+        let data = memory.parent().unwrap_or(memory);
+        cfg["mcp"] = serde_json::json!({
+            "zandor": {
+                "type": "local",
+                "command": [plain_path(&exe), crate::core::acp::zandor::MCP_FLAG, "--data", plain_path(data), "--dir", "."],
+                "enabled": true,
+                // Tool tampil langsung (bukan lewat Code Mode `execute`) agar kartu tool & panel tugas Zandor mengenalinya.
+                "codemode": false,
+            }
+        });
+    }
     cfg.to_string()
 }
 
@@ -283,6 +297,8 @@ fn engine_config(paths: &EnginePaths) -> EngineConfig {
         read_small_model(&paths.model_roles).as_deref(),
         read_auto_compact(&crate::core::services::app_data_dir().join("settings.json")),
     );
+    // Nama env rahasia dikosongkan di PTY engine v2 (engine menggabungkan env prosesnya ke terminal).
+    crate::core::engine::set_scrub_env(secret_env.iter().map(|(k, _)| k.clone()).collect());
     cfg.env.extend(secret_env.iter().cloned());
     cfg.env.push(("OPENCODE_CONFIG_CONTENT".into(), content));
     // Tool `question`: agent bisa bertanya lewat formulir di chat (Fase 12). Tanpa ini engine hanya mengaktifkannya untuk
@@ -519,7 +535,7 @@ fn launch(paths: &EnginePaths, tx: Sender<Msg>, logs_out: &Mutex<Option<LogHandl
         let info = engine.info();
         let path = format!(
             // v2: daftar sesi tidak memuat plugin; daftar agent memuat instance lokasi beserta pluginnya.
-            "/api/agent?directory={}",
+            "/api/agent?location%5Bdirectory%5D={}",
             percent_encode(&paths.chats.to_string_lossy())
         );
         match http(

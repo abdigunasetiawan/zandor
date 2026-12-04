@@ -25,10 +25,26 @@ pub fn model_allowed(m: &super::engine::ModelOption) -> bool {
     INSIDER || !is_free_opencode(&m.provider_id, &m.model_id, m.price.as_ref())
 }
 
+/// Login OAuth langganan yang boleh ditawarkan dari engine. Langganan Claude (claude.ai) dan Antigravity/Gemini
+/// CLI tidak boleh dipakai aplikasi pihak ketiga: Claude lewat Claude Code milik pengguna (ACP), Gemini lewat kunci
+/// API.
+pub fn oauth_allowed(provider_id: &str) -> bool {
+    let id = provider_id.to_ascii_lowercase();
+    !(id == "anthropic" || id.contains("claude") || id.contains("antigravity") || id.contains("gemini-cli") || id == "google")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::core::pricing::ModelPrice;
+
+    #[test]
+    fn oauth_vendor_terlarang_disaring() {
+        assert!(!oauth_allowed("anthropic"));
+        assert!(!oauth_allowed("google"));
+        assert!(oauth_allowed("openai"));
+        assert!(oauth_allowed("github-copilot"));
+    }
 
     fn price(i: f64, o: f64) -> ModelPrice {
         ModelPrice { input: i, output: o, cache_read: None, cache_write: None }

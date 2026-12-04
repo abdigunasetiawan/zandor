@@ -1,5 +1,5 @@
-//! Klien HTTP + SSE ke engine opencode — port packages/core/src/engine/api.ts (jalur & bentuk sama dengan
-//! SDK @opencode-ai/sdk v2 yang di-pin). Blocking (ureq); panggil dari background executor.
+//! Klien HTTP + SSE ke engine opencode v2 (`/api/...`). Data v2 diterjemahkan ke bentuk v1 yang dipakai UI lewat
+//! `core::v2`. Blocking (ureq); panggil dari background executor.
 #![allow(dead_code)]
 use super::attachments::{attachment_parts, FileAttachment};
 use super::types::*;
@@ -141,32 +141,40 @@ fn sv(o: &Value, k: &str) -> String {
     o.get(k).and_then(Value::as_str).unwrap_or_default().to_string()
 }
 
-/// Teks balasan asisten dari respons `POST /session/:id/message` (`{info, parts}`): gabungan bagian bertipe teks.
-fn reply_text(v: &Value) -> String {
-    v.get("parts")
-        .and_then(Value::as_array)
-        .map(|ps| ps.iter().filter(|p| p.get("type").and_then(Value::as_str) == Some("text")).filter_map(|p| p.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("
-"))
-        .unwrap_or_default()
-}
-
-fn to_session(v: &Value) -> SessionInfo {
-    let t = v.get("time").cloned().unwrap_or(Value::Null);
-    SessionInfo {
-        id: sv(v, "id"),
-        title: sv(v, "title"),
-        directory: sv(v, "directory"),
-        created: t.get("created").and_then(Value::as_f64).unwrap_or(0.),
-        updated: t.get("updated").and_then(Value::as_f64).unwrap_or(0.),
-        parent_id: v.get("parentID").and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from),
-    }
-}
-
 fn arr(v: Value) -> Vec<Value> {
-    match v {
+    match super::v2::data(v) {
         Value::Array(a) => a,
         _ => vec![],
     }
+}
+
+/// Nama env rahasia proses engine (kunci API pengguna) yang dikosongkan untuk terminal PTY engine v2.
+static SCRUB_ENV: std::sync::LazyLock<std::sync::Mutex<Vec<String>>> = std::sync::LazyLock::new(Default::default);
+
+/// Catat nama env rahasia engine (dipanggil host saat menyusun konfigurasi engine).
+pub fn set_scrub_env(names: Vec<String>) {
+    if let Ok(mut v) = SCRUB_ENV.lock() {
+        *v = names;
+    }
+}
+
+/// Override env PTY: semua kunci sensitif diisi string kosong (engine v2 menggabungkan env prosesnya ke terminal).
+fn pty_env() -> Value {
+    let mut o = serde_json::Map::new();
+    for k in ["OPENCODE_SERVER_PASSWORD", "OPENCODE_CONFIG_CONTENT", "OPENCODE_AUTH_CONTENT", "ZANDOR_PROXY_TOKEN"] {
+        o.insert(k.into(), json!(""));
+    }
+    for (k, _) in std::env::vars() {
+        if k.starts_with("ZANDOR_SECRET_") {
+            o.insert(k, json!(""));
+        }
+    }
+    if let Ok(v) = SCRUB_ENV.lock() {
+        for k in v.iter() {
+            o.insert(k.clone(), json!(""));
+        }
+    }
+    Value::Object(o)
 }
 
 /// Rute engine remote: kunci path project → (URL dasar, header Authorization). Port klien gabungan (remote.ts):
@@ -183,6 +191,9 @@ fn tls_agent(timeout: Option<Duration>, status_err: bool) -> ureq::Agent {
         .into()
 }
 
+/// Percobaan OAuth yang sedang berjalan per integrasi (engine v2 memakai id percobaan, v1 memakai indeks metode).
+static OAUTH_ATTEMPTS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, String>>> = std::sync::LazyLock::new(Default::default);
+
 #[derive(Clone)]
 pub struct EngineApi {
     info: ConnectionInfo,
@@ -190,6 +201,8 @@ pub struct EngineApi {
     agent: ureq::Agent,
     routes: Routes,
 }
+
+const LOC: &str = "location%5Bdirectory%5D";
 
 impl EngineApi {
     pub fn new(info: ConnectionInfo) -> Self {
@@ -238,11 +251,16 @@ impl EngineApi {
         self.auth.clone()
     }
 
+    /// URL engine. `dir` memilih rute engine sekaligus dikirim sebagai `location[directory]`.
     fn url(&self, path: &str, dir: Option<&str>, extra: &[(&str, String)]) -> String {
+        self.url_with(path, dir, dir.is_some(), extra)
+    }
+
+    fn url_with(&self, path: &str, dir: Option<&str>, with_location: bool, extra: &[(&str, String)]) -> String {
         let mut u = format!("{}{}", self.target(dir).0, path);
         let mut qs: Vec<String> = Vec::new();
-        if let Some(d) = dir {
-            qs.push(format!("directory={}", q(d)));
+        if let Some(d) = dir.filter(|_| with_location) {
+            qs.push(format!("{LOC}={}", q(d)));
         }
         for (k, v) in extra {
             qs.push(format!("{k}={}", q(v)));
@@ -283,24 +301,56 @@ impl EngineApi {
     fn get(&self, path: &str, dir: Option<&str>, extra: &[(&str, String)]) -> Result<Value> {
         self.call("GET", &self.url(path, dir, extra), None)
     }
+    /// GET tanpa `location` (endpoint sesi), `dir` hanya untuk memilih rute engine.
+    fn get_at(&self, path: &str, dir: Option<&str>, extra: &[(&str, String)]) -> Result<Value> {
+        self.call("GET", &self.url_with(path, dir, false, extra), None)
+    }
     fn post(&self, path: &str, dir: Option<&str>, body: Value) -> Result<Value> {
         self.call("POST", &self.url(path, dir, &[]), Some(body))
     }
+    fn post_at(&self, path: &str, dir: Option<&str>, body: Value) -> Result<Value> {
+        self.call("POST", &self.url_with(path, dir, false, &[]), Some(body))
+    }
+    fn send_at(&self, method: &str, path: &str, dir: Option<&str>, body: Option<Value>) -> Result<Value> {
+        self.call(method, &self.url_with(path, dir, false, &[]), body)
+    }
 
     pub fn health(&self) -> Result<String> {
-        Ok(sv(&self.get("/global/health", None, &[])?, "version"))
+        Ok(sv(&super::v2::data(self.get("/api/info", None, &[])?), "version"))
     }
     /// Info satu sesi (mis. sesi anak orkestrator di folder worktree yang tidak ikut daftar sesi folder project).
     pub fn get_session(&self, dir: &str, id: &str) -> Result<SessionInfo> {
-        Ok(to_session(&self.get(&format!("/session/{id}"), Some(dir), &[])?))
+        Ok(super::v2::session_info(&super::v2::data(self.get_at(&format!("/api/session/{id}"), Some(dir), &[])?)))
+    }
+    fn sessions(&self, dir: Option<&str>, filter_dir: bool) -> Result<Vec<Value>> {
+        let mut out = Vec::new();
+        let mut cursor: Option<String> = None;
+        for _ in 0..40 {
+            let mut extra: Vec<(&str, String)> = vec![("limit", "200".into())];
+            if let (true, Some(d)) = (filter_dir, dir) {
+                extra.push(("directory", d.to_string()));
+            }
+            if let Some(c) = &cursor {
+                extra.push(("cursor", c.clone()));
+            }
+            let v = self.get_at("/api/session", dir, &extra)?;
+            let next = v.pointer("/cursor/next").and_then(Value::as_str).map(String::from);
+            let page = arr(v);
+            let n = page.len();
+            out.extend(page);
+            match next {
+                Some(c) if n > 0 && cursor.as_deref() != Some(c.as_str()) => cursor = Some(c),
+                _ => break,
+            }
+        }
+        Ok(out)
     }
     pub fn list_sessions(&self, dir: &str) -> Result<Vec<SessionInfo>> {
-        Ok(with_acp_activity(self.get("/session", Some(dir), &[])?))
+        Ok(with_acp_activity(self.sessions(Some(dir), true)?))
     }
-    /// Semua sesi engine lokal dari semua folder dalam satu permintaan (`/experimental/session`). Tidak membuat
-    /// instance per folder seperti `list_sessions`, yang di opencode menahan ±50 MB per folder sampai di-dispose.
+    /// Semua sesi engine lokal dari semua folder dalam satu permintaan.
     pub fn list_all_sessions(&self) -> Result<Vec<SessionInfo>> {
-        Ok(with_acp_activity(self.get("/experimental/session", None, &[("limit", "100000".to_string())])?))
+        Ok(with_acp_activity(self.sessions(None, false)?))
     }
     /// Apakah direktori ini diarahkan ke engine remote (bukan engine lokal).
     pub fn is_remote_dir(&self, dir: &str) -> bool {
@@ -308,19 +358,27 @@ impl EngineApi {
     }
 }
 
-fn with_acp_activity(v: Value) -> Vec<SessionInfo> {
+fn with_acp_activity(list: Vec<Value>) -> Vec<SessionInfo> {
     let acp = super::acp::host();
-    arr(v)
-            .iter()
-            .map(to_session)
-            .map(|mut s| {
-                // Giliran agent ACP tidak menyentuh waktu sesi di engine: pakai aktivitas ACP terakhir bila lebih baru.
-                if let Some(t) = acp.last_activity(&s.id) {
-                    s.updated = s.updated.max(t);
-                }
-                s
-            })
-            .collect()
+    list.iter()
+        .filter(|v| v.get("time").and_then(|t| t.get("archived")).is_none_or(Value::is_null))
+        .map(super::v2::session_info)
+        .map(|mut s| {
+            // Giliran agent ACP tidak menyentuh waktu sesi di engine: pakai aktivitas ACP terakhir bila lebih baru.
+            if let Some(t) = acp.last_activity(&s.id) {
+                s.updated = s.updated.max(t);
+            }
+            s
+        })
+        .collect()
+}
+
+fn model_ref(m: &ModelRef, variant: Option<&str>) -> Value {
+    let mut r = json!({ "id": m.model_id, "providerID": m.provider_id });
+    if let Some(v) = variant.filter(|v| !v.is_empty()) {
+        r["variant"] = json!(v);
+    }
+    r
 }
 
 impl EngineApi {
@@ -328,48 +386,48 @@ impl EngineApi {
         self.create_session_with_parent(dir, title, None)
     }
 
-    /// Buat sesi baru dengan `parentID` opsional (untuk sesi anak mode Orkestrator, ADR-086).
+    /// Buat sesi baru dengan induk opsional (sesi anak mode Orkestrator, ADR-086). Induk disimpan di metadata sesi,
+    /// bukan `parentID` engine: di v2 sesi anak engine dipaksa di folder induk dan membangunkan induk tiap selesai.
     pub fn create_session_with_parent(&self, dir: &str, title: Option<&str>, parent_id: Option<&str>) -> Result<SessionInfo> {
-        let mut body = serde_json::Map::new();
+        let mut body = json!({ "location": { "directory": dir } });
         if let Some(t) = title {
-            body.insert("title".into(), json!(t));
+            body["title"] = json!(t);
         }
         if let Some(p) = parent_id.filter(|s| !s.is_empty()) {
-            body.insert("parentID".into(), json!(p));
+            body["metadata"] = json!({ super::v2::PARENT_META: p });
         }
-        Ok(to_session(&self.post("/session", Some(dir), Value::Object(body))?))
+        Ok(super::v2::session_info(&super::v2::data(self.post_at("/api/session", Some(dir), body)?)))
     }
     pub fn rename_session(&self, dir: &str, id: &str, title: &str) -> Result<SessionInfo> {
-        let u = self.url(&format!("/session/{id}"), Some(dir), &[]);
-        Ok(to_session(&self.call("PATCH", &u, Some(json!({ "title": title })))?))
+        Ok(super::v2::session_info(&super::v2::data(self.send_at("PATCH", &format!("/api/session/{id}"), Some(dir), Some(json!({ "title": title })))?)))
     }
     // ---- PTY engine (ADR-024): terminal hidup di engine, pulih setelah aplikasi dimuat ulang.
     pub fn pty_list(&self, dir: &str) -> Result<Vec<PtyInfo>> {
-        Ok(arr(self.get("/pty", Some(dir), &[])?).iter().filter_map(to_pty).collect())
+        Ok(arr(self.get("/api/pty", Some(dir), &[])?).iter().filter_map(to_pty).collect())
     }
     pub fn pty_create(&self, dir: &str, command: &str, args: &[String], title: Option<&str>) -> Result<PtyInfo> {
-        let mut body = json!({ "command": command, "cwd": dir });
+        let mut body = json!({ "command": command, "cwd": dir, "env": pty_env() });
         if !args.is_empty() {
             body["args"] = json!(args);
         }
         if let Some(t) = title {
             body["title"] = json!(t);
         }
-        to_pty(&self.post("/pty", Some(dir), body)?).ok_or_else(|| EngineError("respons /pty tidak dikenali".into()))
+        to_pty(&super::v2::data(self.post("/api/pty", Some(dir), body)?)).ok_or_else(|| EngineError("respons /api/pty tidak dikenali".into()))
     }
     pub fn pty_resize(&self, dir: &str, id: &str, cols: u16, rows: u16) -> Result<()> {
-        self.call("PUT", &self.url(&format!("/pty/{}", q(id)), Some(dir), &[]), Some(json!({ "size": { "cols": cols, "rows": rows } }))).map(|_| ())
+        self.call("PUT", &self.url(&format!("/api/pty/{}", q(id)), Some(dir), &[]), Some(json!({ "size": { "cols": cols, "rows": rows } }))).map(|_| ())
     }
     pub fn pty_remove(&self, dir: &str, id: &str) -> Result<()> {
-        self.call("DELETE", &self.url(&format!("/pty/{}", q(id)), Some(dir), &[]), None).map(|_| ())
+        self.call("DELETE", &self.url(&format!("/api/pty/{}", q(id)), Some(dir), &[]), None).map(|_| ())
     }
-    /// URL `ws://…/connect` siap pakai (tiket sekali pakai sudah diminta). None bila engine bukan http polos.
+    /// URL `ws://…/connect` siap pakai (tiket sekali pakai sudah diminta).
     pub fn pty_connect_url(&self, dir: &str, id: &str, cursor: u64) -> Result<String> {
-        let u = self.url(&format!("/pty/{}/connect-token", q(id)), Some(dir), &[]);
+        let u = self.url(&format!("/api/pty/{}/connect-token", q(id)), Some(dir), &[]);
         let auth = self.auth_for(&u);
         let mut resp = self.agent.post(&u).header("Authorization", &auth).header("x-opencode-ticket", "1").send_json(json!({})).map_err(|x| EngineError(format!("POST {u}: {x}")))?;
         let text = resp.body_mut().read_to_string().unwrap_or_default();
-        let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        let v = super::v2::data(serde_json::from_str(&text).unwrap_or(Value::Null));
         let ticket = v["ticket"].as_str().filter(|t| !t.is_empty()).ok_or_else(|| EngineError("engine tidak memberi tiket terminal".into()))?;
         let base = self.target(Some(dir)).0;
         let ws = base
@@ -377,52 +435,71 @@ impl EngineApi {
             .map(|r| format!("ws://{r}"))
             .or_else(|| base.strip_prefix("https://").map(|r| format!("wss://{r}")))
             .ok_or_else(|| EngineError(format!("URL engine tidak dikenal: {base}")))?;
-        Ok(format!("{ws}/pty/{}/connect?ticket={}&cursor={cursor}&directory={}", q(id), q(ticket), q(dir)))
+        Ok(format!("{ws}/api/pty/{}/connect?ticket={}&cursor={cursor}&{LOC}={}", q(id), q(ticket), q(dir)))
     }
     pub fn delete_session(&self, dir: &str, id: &str) -> Result<()> {
-        self.call("DELETE", &self.url(&format!("/session/{id}"), Some(dir), &[]), None)?;
+        self.send_at("DELETE", &format!("/api/session/{id}"), Some(dir), None)?;
         super::acp::host().forget(id);
         Ok(())
     }
     pub fn list_files(&self, dir: &str, path: &str) -> Result<Vec<FileNode>> {
-        Ok(arr(self.get("/file", Some(dir), &[("path", path.into())])?)
+        let base = std::path::Path::new(dir);
+        Ok(arr(self.get("/api/fs/list", Some(dir), &[("path", path.into())])?)
             .iter()
-            .map(|n| FileNode {
-                name: sv(n, "name"),
-                path: sv(n, "path"),
-                absolute: sv(n, "absolute"),
-                is_dir: sv(n, "type") == "directory",
-                ignored: n.get("ignored").and_then(Value::as_bool).unwrap_or(false),
+            .map(|n| {
+                let rel = sv(n, "path").replace('\\', "/");
+                let name = rel.rsplit('/').find(|s| !s.is_empty()).unwrap_or(&rel).to_string();
+                FileNode {
+                    absolute: base.join(&rel).to_string_lossy().into_owned(),
+                    is_dir: sv(n, "type") == "directory",
+                    ignored: false,
+                    name,
+                    path: rel,
+                }
             })
             .collect())
     }
-    pub fn list_models(&self) -> Result<Vec<ModelOption>> {
-        let r = self.get("/config/providers", None, &[])?;
-        let mut out = Vec::new();
-        for p in r.get("providers").and_then(Value::as_array).into_iter().flatten() {
-            for m in p.get("models").and_then(Value::as_object).into_iter().flat_map(|o| o.values()) {
-                let caps = m.get("capabilities");
-                let limit = m.get("limit");
-                out.push(ModelOption {
-                    provider_id: sv(p, "id"),
-                    provider_name: sv(p, "name"),
-                    model_id: sv(m, "id"),
-                    name: sv(m, "name"),
-                    variants: m.get("variants").and_then(Value::as_object).map(|o| o.keys().cloned().collect()).unwrap_or_default(),
-                    default_variant: None,
-                    context_limit: limit.and_then(|l| l.get("context")).and_then(Value::as_u64).filter(|v| *v > 0),
-                    output_limit: limit.and_then(|l| l.get("output")).and_then(Value::as_u64).filter(|v| *v > 0),
-                    reasoning: caps.map(|c| c.get("reasoning").and_then(Value::as_bool).unwrap_or(false)),
-                    tool_call: caps.map(|c| c.get("toolcall").and_then(Value::as_bool).unwrap_or(false)),
-                    attachment: caps.map(|c| c.get("attachment").and_then(Value::as_bool).unwrap_or(false)),
-                    inputs: caps
-                        .and_then(|c| c.get("input"))
-                        .and_then(Value::as_object)
-                        .map(|o| o.iter().filter(|(_, v)| v.as_bool() == Some(true)).map(|(k, _)| k.clone()).collect())
-                        .unwrap_or_default(),
-                    price: super::pricing::model_price(&sv(m, "id"), m.get("cost")),
-                });
+    fn raw_models(&self) -> Result<Vec<Value>> {
+        // Katalog model dimuat engine sesudah start: daftar pertama bisa kosong.
+        let mut last = Vec::new();
+        for i in 0..8 {
+            last = arr(self.get("/api/model", None, &[("types", "chat".into())])?);
+            if !last.is_empty() {
+                break;
             }
+            std::thread::sleep(Duration::from_millis(250 * (i + 1)));
+        }
+        Ok(last)
+    }
+    pub fn list_models(&self) -> Result<Vec<ModelOption>> {
+        let providers: Vec<Value> = arr(self.get("/api/provider", None, &[]).unwrap_or(Value::Null));
+        let pname = |id: &str| providers.iter().find(|p| sv(p, "id") == id).map(|p| sv(p, "name")).filter(|n| !n.is_empty()).unwrap_or_else(|| id.to_string());
+        let mut out = Vec::new();
+        for m in self.raw_models()? {
+            if m.get("enabled").and_then(Value::as_bool) == Some(false) {
+                continue;
+            }
+            let caps = m.get("capabilities");
+            let limit = m.get("limit");
+            let inputs: Vec<String> = caps.and_then(|c| c.get("input")).and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+            let variants: Vec<String> = m.get("variants").and_then(Value::as_array).map(|a| a.iter().map(|v| sv(v, "id")).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
+            let id = sv(&m, "id");
+            let pid = sv(&m, "providerID");
+            out.push(ModelOption {
+                provider_name: pname(&pid),
+                provider_id: pid,
+                name: Some(sv(&m, "name")).filter(|n| !n.is_empty()).unwrap_or_else(|| id.clone()),
+                reasoning: Some(!variants.is_empty()),
+                variants,
+                default_variant: None,
+                context_limit: limit.and_then(|l| l.get("context")).and_then(Value::as_u64).filter(|v| *v > 0),
+                output_limit: limit.and_then(|l| l.get("output")).and_then(Value::as_u64).filter(|v| *v > 0),
+                tool_call: caps.map(|c| c.get("tools").and_then(Value::as_bool).unwrap_or(false)),
+                attachment: Some(inputs.iter().any(|i| i != "text")),
+                inputs,
+                price: super::pricing::model_price(&id, m.get("cost")),
+                model_id: id,
+            });
         }
         // Build publik tidak menawarkan model gratis opencode (Syarat Layanan opencode, lihat core::channel).
         out.retain(super::channel::model_allowed);
@@ -431,26 +508,42 @@ impl EngineApi {
         Ok(out)
     }
 
-    /// Katalog harga seluruh model dari engine (`/provider` mencakup semua provider resmi termasuk yang belum
-    /// terhubung API key-nya, ditimpa `/config/providers` bila ada override konfigurasi pengguna).
+    /// Katalog harga model dari engine (tarif tingkat pertama per model).
     pub fn list_catalog_prices(&self) -> Result<super::pricing::PriceBook> {
         let mut book = super::pricing::PriceBook::new();
-        if let Ok(r) = self.get("/provider", None, &[])
-            && let Some(all) = r.get("all").and_then(Value::as_array)
-        {
-            book.entries.extend(super::pricing::parse_providers_prices(all));
-        }
-        if let Ok(r) = self.get("/config/providers", None, &[])
-            && let Some(providers) = r.get("providers").and_then(Value::as_array)
-        {
-            book.entries.extend(super::pricing::parse_providers_prices(providers));
+        for m in self.raw_models()? {
+            let (pid, id) = (sv(&m, "providerID"), sv(&m, "id"));
+            if let Some(p) = super::pricing::model_price(&id, m.get("cost")) {
+                book.entries.insert(format!("{}/{}", pid.to_ascii_lowercase(), id.to_ascii_lowercase()), p);
+            }
         }
         book.updated_at_ms = super::quota::now_ms();
         Ok(book)
     }
+    fn engine_messages(&self, dir: &str, id: &str) -> Result<Vec<Value>> {
+        let mut out = Vec::new();
+        let mut cursor: Option<String> = None;
+        for _ in 0..200 {
+            let mut extra: Vec<(&str, String)> = vec![("limit", "200".into())];
+            match &cursor {
+                Some(c) => extra.push(("cursor", c.clone())),
+                None => extra.push(("order", "asc".into())),
+            }
+            let v = self.get_at(&format!("/api/session/{id}/message"), Some(dir), &extra)?;
+            let next = v.pointer("/cursor/next").and_then(Value::as_str).map(String::from);
+            let page = arr(v);
+            let n = page.len();
+            out.extend(page);
+            match next {
+                Some(c) if n > 0 && cursor.as_deref() != Some(c.as_str()) => cursor = Some(c),
+                _ => break,
+            }
+        }
+        Ok(out)
+    }
     /// Pesan sesi: dari engine, digabung dengan giliran agent ACP (urut menurut id menaik).
     pub fn list_messages(&self, dir: &str, id: &str) -> Result<Vec<ChatMessage>> {
-        let mut msgs: Vec<ChatMessage> = arr(self.get(&format!("/session/{id}/message"), Some(dir), &[])?).iter().filter_map(to_message).collect();
+        let mut msgs = super::v2::messages_v1(id, &self.engine_messages(dir, id)?);
         let acp = super::acp::host().messages(id);
         if !acp.is_empty() {
             msgs.extend(acp);
@@ -459,29 +552,42 @@ impl EngineApi {
         Ok(msgs)
     }
     pub fn list_permissions(&self, dir: &str) -> Result<Vec<PermissionRequest>> {
-        let mut v: Vec<PermissionRequest> = arr(self.get("/permission", Some(dir), &[])?).iter().filter_map(to_permission).collect();
+        let mut v: Vec<PermissionRequest> = arr(self.get("/api/permission/request", Some(dir), &[])?).iter().filter_map(|p| to_permission(&super::v2::permission_v1(p))).collect();
         v.extend(super::acp::host().permissions(dir));
         Ok(v)
     }
     pub fn list_questions(&self, dir: &str) -> Result<Vec<QuestionRequest>> {
-        let mut v: Vec<QuestionRequest> = arr(self.get("/question", Some(dir), &[])?).iter().filter_map(to_question).collect();
+        let mut v: Vec<QuestionRequest> = arr(self.get("/api/form", Some(dir), &[])?).iter().filter_map(|f| to_question(&super::v2::form_v1(f))).collect();
         v.extend(super::acp::host().questions());
         Ok(v)
     }
-    /// Status jalan sesi menurut engine (`GET /session/status`: hanya sesi yang sedang jalan yang tercantum).
-    /// Ini sumber kebenaran: pesan asisten tanpa `completed` bisa saja yatim karena engine sempat dimatikan.
+    /// Status jalan sesi menurut engine (`GET /api/session/active`: hanya sesi yang sedang jalan yang tercantum).
     pub fn session_status(&self, dir: &str, id: &str) -> Result<SessionRunStatus> {
         if super::acp::host().busy(id) {
             return Ok(SessionRunStatus::Busy);
         }
-        let v = self.get("/session/status", Some(dir), &[])?;
-        Ok(v.get(id).and_then(Value::as_object).map(parse_run_status).unwrap_or(SessionRunStatus::Idle))
+        let v = super::v2::data(self.get_at("/api/session/active", Some(dir), &[])?);
+        Ok(v.get(id).and_then(Value::as_object).map(|o| {
+            let mut o = o.clone();
+            // v2: `running` = sedang jalan.
+            if o.get("type").and_then(Value::as_str).is_some_and(|t| t != "retry" && t != "idle") {
+                o.insert("type".into(), json!("busy"));
+            }
+            parse_run_status(&o)
+        }).unwrap_or(SessionRunStatus::Idle))
     }
     pub fn list_todos(&self, dir: &str, id: &str) -> Result<Vec<Todo>> {
         if let Some(t) = super::acp::host().todos(id) {
             return Ok(t);
         }
-        Ok(to_todos(Some(&self.get(&format!("/session/{id}/todo"), Some(dir), &[])?)))
+        Ok(super::v2::todos_from(&self.list_messages(dir, id)?))
+    }
+    fn form_of(&self, dir: &str, req: &str) -> Result<(String, Vec<super::v2::FormField>)> {
+        if let Some(f) = super::v2::form_info(req) {
+            return Ok(f);
+        }
+        let _ = self.list_questions(dir);
+        super::v2::form_info(req).ok_or_else(|| EngineError(format!("pertanyaan {req} tidak ditemukan")))
     }
     pub fn reply_question(&self, dir: &str, req: &str, answers: Vec<Vec<String>>) -> Result<()> {
         // Pertanyaan dari agent ACP (`zandor_question`): jawaban dikirim ke server MCP lewat folder kontrol.
@@ -489,14 +595,18 @@ impl EngineApi {
             super::acp::host().question_done(req);
             return crate::control::reply(&crate::shell::agent_control::control_dir(), ctl, &json!({ "ok": true, "result": answers })).map_err(EngineError);
         }
-        self.post(&format!("/question/{req}/reply"), Some(dir), json!({ "answers": answers })).map(|_| ())
+        let (sid, fields) = self.form_of(dir, req)?;
+        let answer = super::v2::form_answer(&fields, &answers);
+        self.post_at(&format!("/api/session/{sid}/form/{req}/reply"), Some(dir), json!({ "answer": answer })).map(|_| ())
     }
     pub fn reject_question(&self, dir: &str, req: &str) -> Result<()> {
         if let Some(ctl) = req.strip_prefix(crate::shell::agent_control::QUESTION_PREFIX) {
             super::acp::host().question_done(req);
             return crate::control::reply(&crate::shell::agent_control::control_dir(), ctl, &json!({ "ok": true, "result": "Pengguna melewati pertanyaan ini; lanjutkan dengan asumsi yang wajar atau tanyakan lewat teks." })).map_err(EngineError);
         }
-        self.post(&format!("/question/{req}/reject"), Some(dir), json!({})).map(|_| ())
+        let (sid, _) = self.form_of(dir, req)?;
+        let u = self.url_with(&format!("/api/session/{sid}/form/{req}"), Some(dir), false, &[("message", "Pengguna melewati pertanyaan ini; lanjutkan dengan asumsi yang wajar atau tanyakan lewat teks.".into())]);
+        self.call("DELETE", &u, None).map(|_| ())
     }
     pub fn send_prompt(
         &self,
@@ -509,6 +619,71 @@ impl EngineApi {
     ) -> Result<()> {
         self.send_prompt_with(dir, id, text, model, variant, files, &[])
     }
+
+    /// Pasang model sesi (v2: model disimpan di sesi, bukan per prompt).
+    fn set_model(&self, dir: &str, id: &str, model: Option<&ModelRef>, variant: Option<&str>) -> Result<()> {
+        if let Some(m) = model {
+            self.post_at(&format!("/api/session/{id}/model"), Some(dir), json!({ "model": model_ref(m, variant) }))?;
+        }
+        Ok(())
+    }
+
+    /// Konteks Zandor (host, memori, sematan, skill, kebijakan) sebagai instruksi tetap sesi di engine v2 — padanan
+    /// hook `experimental.chat.system.transform` plugin v1. Dikirim ulang hanya bila isinya berubah.
+    fn sync_context(&self, dir: &str, id: &str, text: &str) {
+        if self.is_remote_dir(dir) {
+            return;
+        }
+        use super::acp::zandor;
+        let paths = zandor::Paths::new(super::services::app_data_dir());
+        // Pemicu skill creator dari pesan pengguna (koreksi, /reflect): petunjuknya ikut giliran ini saja.
+        let hint = zandor::skill_trigger(text).filter(|_| zandor::Memory::new(&paths, dir, id).skill_creator_on());
+        if let Some(t) = hint {
+            zandor::add_candidate(&paths, dir, id, t, Some(text), None);
+        }
+        let hint = hint.or_else(|| super::v2::take_hint(id));
+        let block = zandor::context_block(&paths, dir, id, true, hint, 0);
+        let Some(h) = zandor::changed(&block, super::v2::ctx_hash(id)) else { return };
+        let put = self.send_at("PUT", &format!("/api/experimental/session/{id}/instructions/entries/zandor"), Some(dir), Some(json!({ "value": block })));
+        if put.is_err() {
+            return;
+        }
+        super::v2::set_ctx_hash(id, h);
+        // Panel Trajectory membaca rekaman "system prompt" per sesi.
+        let safe = !id.is_empty() && id.len() <= 128 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+        if safe {
+            use std::io::Write;
+            let d = paths.data.join(super::system_prompts::DIR_NAME);
+            let line = json!({ "t": zandor::now_ms(), "system": [block] });
+            if std::fs::create_dir_all(&d).is_ok()
+                && let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(d.join(format!("{id}.jsonl")))
+            {
+                let _ = writeln!(f, "{line}");
+            }
+        }
+    }
+
+    /// Lampiran → (`files` prompt v2, catatan teks untuk berkas yang tidak bisa dibaca model).
+    fn prompt_files(dir: &str, files: &[FileAttachment]) -> (Vec<Value>, Vec<String>) {
+        let files = super::attachments::copy_into_dir(dir, files, |_| true);
+        let mut out = Vec::new();
+        let mut notes = Vec::new();
+        for p in attachment_parts(&files) {
+            match p["type"].as_str() {
+                Some("file") => {
+                    let mut f = json!({ "uri": p["url"] });
+                    if let Some(n) = p["filename"].as_str() {
+                        f["name"] = json!(n);
+                    }
+                    out.push(f);
+                }
+                Some("text") => notes.extend(p["text"].as_str().map(String::from)),
+                _ => {}
+            }
+        }
+        (out, notes)
+    }
+
     /// Seperti `send_prompt`, plus teks sintetis tambahan (tidak tampil sebagai teks pengguna; mis. catatan lanjutan).
     #[allow(clippy::too_many_arguments)]
     pub fn send_prompt_with(
@@ -524,20 +699,19 @@ impl EngineApi {
         let acp = super::acp::host();
         if let Some(m) = model.filter(|m| super::acp::is_acp_provider(&m.provider_id)) {
             // Agent CLI berjalan di komputer ini; folder project remote ada di mesin lain.
-            if self.target(Some(dir)).0 != self.info.url.trim_end_matches('/') {
+            if self.is_remote_dir(dir) {
                 return Err(EngineError("Agent CLI (Claude Code, Codex, Antigravity) berjalan di komputer ini dan tidak bisa bekerja di project remote. Pilih model lain untuk project ini.".into()));
             }
             // Agent ACP: riwayat sesi (engine + ACP) dioper bila agent belum melihatnya.
             let history = self.list_messages(dir, id).unwrap_or_default();
             // OpenCode tidak melihat giliran ACP, jadi tidak membuat judul dari pesan pertama. Beri judul sementara
-            // dari pesan itu (hanya bila judul masih bawaan); event session.updated menandainya sebagai judul
-            // otomatis sehingga penamaan ulang Zandor (autotitle) tetap bisa memperbaikinya.
+            // dari pesan itu (hanya bila judul masih bawaan).
             if !history.iter().any(|m| m.info.role == super::types::Role::User) {
                 if let Some(title) = super::acp::convert::provisional_title(text) {
                     let (api, dir, id) = (self.clone(), dir.to_string(), id.to_string());
                     std::thread::spawn(move || {
-                        let current = api.get(&format!("/session/{id}"), Some(&dir), &[]).ok().and_then(|v| v["title"].as_str().map(str::to_string));
-                        if current.as_deref().is_some_and(is_default_session_title) {
+                        let current = api.get_session(&dir, &id).ok().map(|s| s.title);
+                        if current.as_deref().is_some_and(|t| t.is_empty() || is_default_session_title(t)) {
                             let _ = api.rename_session(&dir, &id, &title);
                         }
                     });
@@ -545,14 +719,11 @@ impl EngineApi {
             }
             return acp.prompt(dir, id, text, &m.provider_id, &m.model_id, variant, files, synthetic, history).map_err(EngineError);
         }
-        // Lampiran disalin ke folder sesi (tampil di struktur folder); `data:` tetap dikirim apa adanya.
-        let files = &super::attachments::copy_into_dir(dir, files, |_| true);
-        let mut parts = vec![json!({ "type": "text", "text": text })];
-        parts.extend(attachment_parts(files));
-        parts.extend(synthetic.iter().map(|s| json!({ "type": "text", "synthetic": true, "text": s })));
+        let (file_list, notes) = Self::prompt_files(dir, files);
+        let mut extra: Vec<String> = synthetic.to_vec();
+        extra.extend(notes);
         // Kembali dari agent ACP ke model engine: giliran ACP yang belum dilihat engine dioper sebagai catatan.
         if acp.handoff_pending(id) {
-            // Anggaran dari jendela model tujuan, dikurangi konteks engine yang sudah ada (giliran engine terakhir).
             use super::context_policy::{estimate_tokens, handoff_budget, model_limit};
             let native = self
                 .list_messages(dir, id)
@@ -565,17 +736,19 @@ impl EngineApi {
             let window = model.and_then(|m| model_limit(&m.provider_id, &m.model_id));
             let budget = handoff_budget(window, native, estimate_tokens(text));
             if let Some(note) = acp.opencode_handoff(id, budget as usize * 4) {
-                parts.push(json!({ "type": "text", "synthetic": true, "text": note }));
+                extra.push(note);
             }
         }
-        let mut body = json!({ "parts": parts });
-        if let Some(m) = model {
-            body["model"] = json!({ "providerID": m.provider_id, "modelID": m.model_id });
+        self.set_model(dir, id, model, variant)?;
+        self.sync_context(dir, id, text);
+        for s in extra.iter().filter(|s| !s.trim().is_empty()) {
+            self.post_at(&format!("/api/session/{id}/synthetic"), Some(dir), json!({ "text": s, "resume": false }))?;
         }
-        if let Some(v) = variant {
-            body["variant"] = json!(v);
+        let mut body = json!({ "text": text });
+        if !file_list.is_empty() {
+            body["files"] = json!(file_list);
         }
-        self.post(&format!("/session/{id}/prompt_async"), Some(dir), body).map(|_| ())
+        self.post_at(&format!("/api/session/{id}/prompt"), Some(dir), body).map(|_| ())
     }
     pub fn session_diff(&self, dir: &str, id: &str) -> Result<Vec<SessionFileDiff>> {
         self.session_diff_for(dir, id, None)
@@ -600,8 +773,22 @@ impl EngineApi {
         Ok(out)
     }
     fn engine_diff(&self, dir: &str, id: &str, message_id: Option<&str>) -> Result<Vec<SessionFileDiff>> {
-        let extra: Vec<(&str, String)> = message_id.map(|m| ("messageID", m.to_string())).into_iter().collect();
-        Ok(arr(self.get(&format!("/session/{id}/diff"), Some(dir), &extra)?)
+        let mut extra: Vec<(&str, String)> = Vec::new();
+        if let Some(m) = message_id {
+            extra.push(("from", m.to_string()));
+            // Batas akhir giliran: pesan pengguna berikutnya (bila ada).
+            if let Some(next) = self
+                .engine_messages(dir, id)
+                .unwrap_or_default()
+                .iter()
+                .filter(|x| sv(x, "type") == "user" && sv(x, "id").as_str() > m)
+                .map(|x| sv(x, "id"))
+                .min()
+            {
+                extra.push(("to", next));
+            }
+        }
+        Ok(arr(self.get_at(&format!("/api/session/{id}/diff"), Some(dir), &extra)?)
             .iter()
             .map(|d| SessionFileDiff {
                 file: sv(d, "file"),
@@ -613,14 +800,18 @@ impl EngineApi {
             .collect())
     }
     pub fn get_revert(&self, dir: &str, id: &str) -> Result<Option<String>> {
-        let r = self.get(&format!("/session/{id}"), Some(dir), &[])?;
+        let r = super::v2::data(self.get_at(&format!("/api/session/{id}"), Some(dir), &[])?);
         let engine = r.get("revert").and_then(|x| x.get("messageID")).and_then(Value::as_str).map(String::from);
         // Revert yang hanya mengenai pesan agent ACP disimpan host ACP (bisa di-unrevert).
         Ok(engine.or_else(|| super::acp::host().reverted_from(id)))
     }
-    /// Waktu dibuat pesan engine pertama yang dibuat sejak `t` (untuk memotong bagian engine di sesi campuran).
+    /// Id pesan engine pertama yang dibuat sejak `t` (untuk memotong bagian engine di sesi campuran).
     fn engine_message_from(&self, dir: &str, id: &str, t: f64) -> Option<String> {
-        arr(self.get(&format!("/session/{id}/message"), Some(dir), &[]).ok()?).iter().filter_map(to_message).filter(|m| m.info.created >= t).min_by(|a, b| a.info.id.cmp(&b.info.id)).map(|m| m.info.id)
+        let list = self.engine_messages(dir, id).ok()?;
+        super::v2::messages_v1(id, &list).into_iter().filter(|m| m.info.created >= t).min_by(|a, b| a.info.id.cmp(&b.info.id)).map(|m| m.info.id)
+    }
+    fn stage_revert(&self, dir: &str, id: &str, message_id: &str) -> Result<()> {
+        self.post_at(&format!("/api/session/{id}/revert/stage"), Some(dir), json!({ "messageID": message_id })).map(|_| ())
     }
     pub fn revert(&self, dir: &str, id: &str, message_id: &str) -> Result<()> {
         let acp = super::acp::host();
@@ -629,11 +820,11 @@ impl EngineApi {
             let t = acp.message_created(id, message_id).unwrap_or(0.);
             acp.revert(id, Some(message_id), None);
             if let Some(m) = self.engine_message_from(dir, id, t) {
-                self.post(&format!("/session/{id}/revert"), Some(dir), json!({ "messageID": m }))?;
+                self.stage_revert(dir, id, &m)?;
             }
             return Ok(());
         }
-        self.post(&format!("/session/{id}/revert"), Some(dir), json!({ "messageID": message_id }))?;
+        self.stage_revert(dir, id, message_id)?;
         // Giliran ACP sesudah pesan ini ikut dibuang.
         if let Some(t) = self.list_messages(dir, id).ok().and_then(|v| v.into_iter().find(|m| m.info.id == message_id)).map(|m| m.info.created) {
             acp.revert(id, None, Some(t));
@@ -644,19 +835,20 @@ impl EngineApi {
     pub fn stash_redo_files(&self, id: &str, files: Vec<(String, Option<String>)>) {
         super::acp::host().stash_files(id, files);
     }
+    /// Hapus pesan beserta semua pesan sesudahnya. Engine v2 tidak punya hapus satu pesan; rewind Zandor menghapus
+    /// dari pesan terakhir ke awal, jadi revert + commit dari pesan ini memberi hasil yang sama.
     pub fn delete_message(&self, dir: &str, id: &str, message_id: &str) -> Result<()> {
         let acp = super::acp::host();
         if acp.owns_message(id, message_id) {
-            // Transkrip ACP hanya bisa dipotong dari satu pesan ke akhir. Rewind menghapus dari pesan terakhir ke awal,
-            // jadi memotong dari pesan ini sama dengan menghapusnya.
             acp.truncate(id, Some(message_id), None);
             return Ok(());
         }
-        self.call("DELETE", &self.url(&format!("/session/{id}/message/{message_id}"), Some(dir), &[]), None).map(|_| ())
+        self.post_at(&format!("/api/session/{id}/revert/stage"), Some(dir), json!({ "messageID": message_id, "files": false }))?;
+        self.post_at(&format!("/api/session/{id}/revert/commit"), Some(dir), json!({})).map(|_| ())
     }
     pub fn unrevert(&self, dir: &str, id: &str) -> Result<()> {
         let acp = super::acp::host().unrevert(id).map_err(EngineError)?;
-        match self.post(&format!("/session/{id}/unrevert"), Some(dir), json!({})) {
+        match self.send_at("DELETE", &format!("/api/session/{id}/revert"), Some(dir), None) {
             Ok(_) => Ok(()),
             // sesi yang hanya berisi pesan agent ACP: engine tidak punya apa-apa untuk dikembalikan
             Err(_) if acp => Ok(()),
@@ -671,17 +863,17 @@ impl EngineApi {
             (Some(m), Some(t)) if acp.owns_message(id, m) => self.engine_message_from(dir, id, t),
             (m, _) => m.map(String::from),
         };
-        let body = engine_mid.map(|m| json!({ "messageID": m })).unwrap_or(json!({}));
-        let s = to_session(&self.post(&format!("/session/{id}/fork"), Some(dir), body)?);
+        let body = engine_mid.map(|m| json!({ "before": m })).unwrap_or(json!({}));
+        let s = super::v2::session_info(&super::v2::data(self.post_at(&format!("/api/session/{id}/fork"), Some(dir), body)?));
         acp.copy_for_fork(id, &s.id, dir, cutoff);
         Ok(s)
     }
     pub fn find_files(&self, dir: &str, query: &str, limit: u32) -> Result<Vec<String>> {
-        let r = self.get("/find/file", Some(dir), &[("query", query.into()), ("dirs", "false".into()), ("limit", limit.to_string())])?;
-        Ok(arr(r).into_iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        let r = self.get("/api/fs/find", Some(dir), &[("query", query.into()), ("type", "file".into()), ("limit", limit.to_string())])?;
+        Ok(arr(r).into_iter().filter_map(|v| v.get("path").and_then(Value::as_str).map(|p| p.replace('\\', "/"))).collect())
     }
     pub fn list_commands(&self, dir: &str) -> Result<Vec<EngineCommand>> {
-        Ok(arr(self.get("/command", Some(dir), &[])?)
+        Ok(arr(self.get("/api/command", Some(dir), &[])?)
             .iter()
             .map(|c| EngineCommand {
                 name: sv(c, "name"),
@@ -691,6 +883,7 @@ impl EngineApi {
             })
             .collect())
     }
+    #[allow(clippy::too_many_arguments)]
     pub fn run_command(
         &self,
         dir: &str,
@@ -706,38 +899,60 @@ impl EngineApi {
             let text = if arguments.trim().is_empty() { format!("/{command}") } else { format!("/{command} {arguments}") };
             return self.send_prompt(dir, id, &text, model, variant, files);
         }
-        let files = &super::attachments::copy_into_dir(dir, files, |_| true);
-        let all = attachment_parts(files);
-        let file_parts: Vec<Value> = all.iter().filter(|p| p["type"] == "file").cloned().collect();
-        let notes: Vec<String> = all.iter().filter(|p| p["type"] == "text").filter_map(|p| p["text"].as_str().map(String::from)).collect();
+        let (file_list, notes) = Self::prompt_files(dir, files);
         let mut args: Vec<String> = vec![arguments.to_string()];
         args.extend(notes);
         let args: Vec<String> = args.into_iter().filter(|s| !s.is_empty()).collect();
-        let mut body = json!({ "command": command, "arguments": args.join("\n\n") });
-        if let Some(m) = model {
-            body["model"] = json!(format!("{}/{}", m.provider_id, m.model_id));
+        self.set_model(dir, id, model, variant)?;
+        self.sync_context(dir, id, arguments);
+        let mut body = json!({ "name": command, "text": args.join("\n\n") });
+        if !file_list.is_empty() {
+            body["files"] = json!(file_list);
         }
-        if let Some(v) = variant {
-            body["variant"] = json!(v);
-        }
-        if !file_parts.is_empty() {
-            body["parts"] = json!(file_parts);
-        }
-        self.post(&format!("/session/{id}/command"), Some(dir), body).map(|_| ())
+        self.post_at(&format!("/api/session/{id}/command"), Some(dir), body).map(|_| ())
     }
-    /// Satu panggilan model sinkron (mis. membuat judul): sesi sementara berjudul eksplisit (agar engine tidak membuat
-    /// judul otomatis untuknya) → `POST /session/:id/message` (menunggu balasan) → sesi selalu dihapus lagi.
+    /// Satu panggilan model sinkron tanpa sesi (mis. membuat judul).
     pub fn complete_once(&self, dir: &str, prompt: &str, model: Option<&ModelRef>) -> Result<String> {
         if let Some(m) = model.filter(|m| super::acp::is_acp_provider(&m.provider_id)) {
             return super::acp::host().complete_once(&m.provider_id, &m.model_id, prompt).map_err(EngineError);
         }
+        let mut body = json!({ "prompt": prompt });
+        if let Some(m) = model {
+            body["model"] = model_ref(m, None);
+        }
+        match self.post_at("/api/experimental/generate/text", Some(dir), body) {
+            Ok(v) => Ok(sv(&super::v2::data(v), "text")),
+            // `generate/text` hanya mengenal model katalog; model dari konfigurasi (provider kustom) lewat sesi sementara.
+            Err(_) => self.complete_in_session(dir, prompt, model),
+        }
+    }
+    /// Sesi sementara berjudul eksplisit → prompt → tunggu selesai → teks balasan terakhir; sesi selalu dihapus.
+    fn complete_in_session(&self, dir: &str, prompt: &str, model: Option<&ModelRef>) -> Result<String> {
         let s = self.create_session(dir, Some("Zandor · tugas singkat"))?;
-        let run = || {
-            let mut body = json!({ "parts": [{ "type": "text", "text": prompt }] });
-            if let Some(m) = model {
-                body["model"] = json!({ "providerID": m.provider_id, "modelID": m.model_id });
+        let run = || -> Result<String> {
+            self.set_model(dir, &s.id, model, None)?;
+            self.post_at(&format!("/api/session/{}/prompt", s.id), Some(dir), json!({ "text": prompt }))?;
+            let t0 = std::time::Instant::now();
+            while t0.elapsed() < Duration::from_secs(120) {
+                std::thread::sleep(Duration::from_millis(400));
+                let list = self.engine_messages(dir, &s.id)?;
+                let done = list.iter().any(|m| sv(m, "type") == "idle");
+                if done {
+                    if let Some(e) = list.iter().rev().find_map(|m| m.pointer("/error/message").and_then(Value::as_str)) {
+                        return Err(EngineError(e.to_string()));
+                    }
+                    let msgs = super::v2::messages_v1(&s.id, &list);
+                    let text = msgs
+                        .iter()
+                        .rev()
+                        .find(|m| m.info.role == Role::Assistant)
+                        .map(|m| m.parts.iter().filter_map(|p| if let PartKind::Text { text, .. } = &p.kind { Some(text.as_str()) } else { None }).collect::<Vec<_>>().join("
+"))
+                        .unwrap_or_default();
+                    return Ok(text);
+                }
             }
-            self.post(&format!("/session/{}/message", s.id), Some(dir), body).map(|v| reply_text(&v))
+            Err(EngineError("waktu habis menunggu balasan model".into()))
         };
         let out = run();
         let _ = self.delete_session(dir, &s.id);
@@ -763,65 +978,131 @@ impl EngineApi {
             let history = self.list_messages(dir, id).unwrap_or_default();
             return acp.compact(dir, id, &model.provider_id, &model.model_id, history).map_err(EngineError);
         }
-        self.post(&format!("/session/{id}/summarize"), Some(dir), json!({ "providerID": model.provider_id, "modelID": model.model_id })).map(|_| ())
+        self.set_model(dir, id, Some(model), None)?;
+        self.post_at(&format!("/api/session/{id}/compact"), Some(dir), json!({})).map(|_| ())
     }
     pub fn abort(&self, dir: &str, id: &str) -> Result<()> {
         if super::acp::host().cancel(id) {
             return Ok(());
         }
-        self.post(&format!("/session/{id}/abort"), Some(dir), json!({})).map(|_| ())
+        self.post_at(&format!("/api/session/{id}/interrupt"), Some(dir), json!({})).map(|_| ())
     }
+    /// Lepas lokasi dari memori engine (padanan `instance/dispose` v1).
     pub fn dispose_instance(&self, dir: &str) -> Result<()> {
-        self.post("/instance/dispose", Some(dir), json!({})).map(|_| ())
+        self.call("DELETE", &self.url("/api/debug/location", Some(dir), &[]), None).map(|_| ())
     }
     pub fn reply_permission(&self, dir: &str, req: &str, reply: PermissionReply) -> Result<()> {
         if super::acp::host::AcpHost::owns_permission(req) {
             return super::acp::host().reply_permission(req, reply).map_err(EngineError);
         }
-        self.post(&format!("/permission/{req}/reply"), Some(dir), json!({ "reply": reply.as_str() })).map(|_| ())
+        let sid = match super::v2::permission_session(req) {
+            Some(s) => s,
+            None => {
+                let _ = self.list_permissions(dir);
+                super::v2::permission_session(req).ok_or_else(|| EngineError(format!("izin {req} tidak ditemukan")))?
+            }
+        };
+        self.post_at(&format!("/api/session/{sid}/permission/{req}/reply"), Some(dir), json!({ "decision": reply.as_str() })).map(|_| ())
+    }
+    fn integrations(&self) -> Result<Vec<Value>> {
+        Ok(arr(self.get("/api/integration", None, &[])?))
     }
     pub fn list_catalog(&self) -> Result<Vec<CatalogProvider>> {
-        let r = self.get("/provider", None, &[])?;
-        let connected: Vec<String> = r.get("connected").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
-        Ok(r.get("all")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
+        let models = self.raw_models().unwrap_or_default();
+        Ok(self
+            .integrations()?
+            .iter()
             .map(|p| {
                 let id = sv(p, "id");
+                let env = p
+                    .get("methods")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter(|m| sv(m, "type") == "env")
+                    .flat_map(|m| m.get("names").and_then(Value::as_array).cloned().unwrap_or_default())
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect();
                 CatalogProvider {
-                    connected: connected.contains(&id),
-                    name: sv(p, "name"),
-                    env: p.get("env").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
-                    model_count: p.get("models").and_then(Value::as_object).map(|o| o.len()).unwrap_or(0),
+                    connected: p.get("connections").and_then(Value::as_array).is_some_and(|c| !c.is_empty()),
+                    name: Some(sv(p, "name")).filter(|n| !n.is_empty()).unwrap_or_else(|| id.clone()),
+                    env,
+                    model_count: models.iter().filter(|m| sv(m, "providerID") == id).count(),
                     id,
                 }
             })
             .collect())
     }
+    /// Metode login per integrasi dalam bentuk v1 (`{id: [{type, label, prompts}]}`; indeks = posisi metode).
     pub fn list_auth_methods(&self) -> Result<Value> {
-        self.get("/provider/auth", None, &[])
+        let mut out = serde_json::Map::new();
+        for p in self.integrations()? {
+            let id = sv(&p, "id");
+            let allowed = super::channel::oauth_allowed(&id);
+            let list: Vec<Value> = p
+                .get("methods")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(|m| {
+                    let ty = sv(m, "type");
+                    let prompts: Vec<Value> = m
+                        .get("form")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter(|f| sv(f, "type") != "external")
+                        .map(|f| {
+                            let opts: Vec<Value> = f.get("options").and_then(Value::as_array).into_iter().flatten().map(|o| json!({ "label": sv(o, "label"), "value": sv(o, "value"), "hint": sv(o, "description") })).collect();
+                            json!({ "type": if opts.is_empty() { "text" } else { "select" }, "key": sv(f, "key"), "message": sv(f, "title"), "placeholder": sv(f, "placeholder"), "options": opts })
+                        })
+                        .collect();
+                    json!({ "type": if ty == "oauth" && !allowed { "blocked".to_string() } else { ty }, "label": sv(m, "label"), "id": sv(m, "id"), "prompts": prompts })
+                })
+                .collect();
+            out.insert(id, Value::Array(list));
+        }
+        Ok(Value::Object(out))
     }
     pub fn oauth_authorize(&self, provider: &str, method: u32, inputs: Option<Value>) -> Result<(String, String, String)> {
-        let mut body = json!({ "method": method });
+        if !super::channel::oauth_allowed(provider) {
+            return Err(EngineError("Login langganan vendor ini tidak tersedia di Zandor. Pakai kunci API atau agent CLI resminya.".into()));
+        }
+        let p = super::v2::data(self.get(&format!("/api/integration/{}", q(provider)), None, &[])?);
+        let m = p.get("methods").and_then(Value::as_array).and_then(|a| a.get(method as usize)).cloned().ok_or_else(|| EngineError("metode login tidak ditemukan".into()))?;
+        let mut body = json!({ "methodID": sv(&m, "id") });
         if let Some(i) = inputs {
-            body["inputs"] = i;
+            body["answer"] = i;
         }
-        let d = self.post(&format!("/provider/{provider}/oauth/authorize"), None, body)?;
-        let m = if sv(&d, "method") == "code" { "code" } else { "auto" };
-        Ok((sv(&d, "url"), m.into(), sv(&d, "instructions")))
+        let d = super::v2::data(self.post(&format!("/api/integration/{}/connect/oauth", q(provider)), None, body)?);
+        if let Ok(mut a) = OAUTH_ATTEMPTS.lock() {
+            a.insert(provider.to_string(), sv(&d, "attemptID"));
+        }
+        let mode = if sv(&d, "mode") == "code" { "code" } else { "auto" };
+        Ok((sv(&d, "url"), mode.into(), sv(&d, "instructions")))
     }
-    pub fn oauth_callback(&self, provider: &str, method: u32, code: Option<&str>) -> Result<()> {
-        let mut body = json!({ "method": method });
+    pub fn oauth_callback(&self, provider: &str, _method: u32, code: Option<&str>) -> Result<()> {
+        let attempt = OAUTH_ATTEMPTS.lock().ok().and_then(|a| a.get(provider).cloned()).filter(|s| !s.is_empty()).ok_or_else(|| EngineError("belum ada login yang berjalan".into()))?;
+        let base = format!("/api/integration/{}/connect/oauth/{}", q(provider), q(&attempt));
         if let Some(c) = code {
-            body["code"] = json!(c);
+            self.post(&format!("{base}/complete"), None, json!({ "code": c }))?;
+            return Ok(());
         }
-        self.post(&format!("/provider/{provider}/oauth/callback"), None, body).map(|_| ())
+        // Mode otomatis: engine menerima callback sendiri; tunggu statusnya (pemanggil membatasi 5 menit).
+        for _ in 0..330 {
+            let st = super::v2::data(self.get(&base, None, &[])?);
+            match st.get("status").and_then(Value::as_str) {
+                Some("complete") => return Ok(()),
+                Some("pending") | None => std::thread::sleep(Duration::from_secs(1)),
+                Some(other) => return Err(EngineError(st.get("message").and_then(Value::as_str).map(String::from).unwrap_or_else(|| format!("login {other}")))),
+            }
+        }
+        Err(EngineError("waktu habis menunggu login".into()))
     }
 
-    /// Berlangganan SSE satu direktori dengan reconnect otomatis (500ms → maks 5s).
-    /// `on_state(true)` setiap (re)koneksi berhasil: pemanggil wajib sinkron ulang.
-    /// Kembalikan flag berhenti.
+    /// Berlangganan event engine untuk satu direktori dengan reconnect otomatis (500ms → maks 5s). Engine v2 memakai
+    /// satu aliran global; event disaring per lokasi dan diterjemahkan ke bentuk v1 (`core::v2::EventConv`).
+    /// `on_state(true)` setiap (re)koneksi berhasil: pemanggil wajib sinkron ulang. Kembalikan flag berhenti.
     pub fn subscribe(
         &self,
         dir: &str,
@@ -833,13 +1114,15 @@ impl EngineApi {
         // Event agent ACP untuk direktori ini lewat jalur yang sama.
         let on_event: Arc<dyn Fn(EngineEvent) + Send + Sync> = Arc::new(on_event);
         super::acp::host().subscribe(dir, stop.clone(), on_event.clone());
-        let url = self.url("/event", Some(dir), &[]);
+        let url = self.url_with("/api/event", Some(dir), false, &[]);
         let auth = self.target(Some(dir)).1;
+        let dir = dir.to_string();
         std::thread::Builder::new()
             .name("zandor-sse".into())
             .spawn(move || {
                 let agent = tls_agent(None, true);
                 let mut delay = 500u64;
+                let mut conv = super::v2::EventConv::new(&dir);
                 while !stop2.load(Ordering::Relaxed) {
                     if let Ok(resp) = agent.get(&url).header("Authorization", &auth).header("Accept", "text/event-stream").call() {
                         delay = 500;
@@ -854,10 +1137,10 @@ impl EngineApi {
                             if line.is_empty() {
                                 if !data.is_empty() {
                                     if let Ok(v) = serde_json::from_str::<Value>(&data) {
-                                        // Bentuk event: {type, properties} atau dibungkus {payload:{...}}.
-                                        let v = v.get("payload").cloned().unwrap_or(v);
-                                        if let Some(ev) = to_engine_event(&v) {
-                                            on_event(ev);
+                                        for raw in conv.push(&v) {
+                                            if let Some(ev) = to_engine_event(&raw) {
+                                                on_event(ev);
+                                            }
                                         }
                                     }
                                     data.clear();
@@ -890,15 +1173,24 @@ mod tests {
     fn judul_bawaan() {
         assert!(is_default_session_title("New session - 2026-11-18T01:02:03.000Z"));
         assert!(!is_default_session_title("Rapat"));
-        let r = json!({"info":{"id":"m"},"parts":[{"type":"reasoning","text":"abaikan"},{"type":"text","text":"Judul A"},{"type":"text","text":"baris 2"}]});
-        assert_eq!(reply_text(&r), "Judul A
-baris 2");
-        assert_eq!(reply_text(&json!({})), "");
     }
     #[test]
     fn auth() {
         let i = ConnectionInfo { url: "x".into(), username: "opencode".into(), password: "pw".into() };
         assert_eq!(basic_auth_header(&i), "Basic b3BlbmNvZGU6cHc=");
+    }
+    #[test]
+    fn url_lokasi_v2() {
+        let api = EngineApi::new(ConnectionInfo { url: "http://127.0.0.1:1/".into(), username: "opencode".into(), password: "pw".into() });
+        assert_eq!(api.url("/api/command", Some(r"C:\a b"), &[]), "http://127.0.0.1:1/api/command?location%5Bdirectory%5D=C%3A%5Ca%20b");
+        assert_eq!(api.url_with("/api/session", Some("C:\\a"), false, &[("limit", "5".into())]), "http://127.0.0.1:1/api/session?limit=5");
+    }
+    #[test]
+    fn env_pty_mengosongkan_rahasia() {
+        set_scrub_env(vec!["ZANDOR_KEY_OPENAI".into()]);
+        let e = pty_env();
+        assert_eq!(e["OPENCODE_SERVER_PASSWORD"], "");
+        assert_eq!(e["ZANDOR_KEY_OPENAI"], "");
     }
 }
 

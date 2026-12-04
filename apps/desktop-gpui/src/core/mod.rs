@@ -39,6 +39,9 @@ pub mod pings;
 pub mod attention;
 pub mod quota;
 pub mod channel;
+pub mod v2;
+#[cfg(test)]
+mod v2_e2e;
 pub mod pricing;
 pub mod usage;
 pub mod usage_ledger;
