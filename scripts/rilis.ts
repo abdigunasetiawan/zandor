@@ -3,6 +3,7 @@
 //   bun scripts/rilis.ts --keygen                  buat pasangan kunci penanda tangan (sekali saja)
 //   bun scripts/rilis.ts 0.1.0 --notes "Catatan"   build, buat installer, tanda tangani, unggah rilis v0.1.0
 //   bun scripts/rilis.ts 0.1.0 --dry-run           sama, tanpa mengunggah (hasil di dist/rilis/)
+//   tambahan --insider: saluran insider (model gratis opencode tetap ada, prerelease, manifes di tag `insider`).
 //   tambahan --fast: profil release (lebih cepat dibangun) alih-alih dist (fat LTO); hanya untuk uji.
 //
 // Kunci privat disimpan di %USERPROFILE%\.zandor\update-signing-key.pem (TIDAK di repo). Cadangkan berkas itu:
@@ -33,7 +34,7 @@ function die(msg: string): never {
   process.exit(1);
 }
 
-function run(cmd: string[], opts: { cwd?: string; env?: Record<string, string>; quiet?: boolean } = {}): string {
+function run(cmd: string[], opts: { cwd?: string; env?: Record<string, string>; quiet?: boolean; allowFail?: boolean } = {}): string {
   const p = Bun.spawnSync(cmd, {
     cwd: opts.cwd ?? ROOT,
     env: { ...process.env, ...opts.env },
@@ -41,6 +42,7 @@ function run(cmd: string[], opts: { cwd?: string; env?: Record<string, string>; 
     stderr: opts.quiet ? "pipe" : "inherit",
   });
   if (p.exitCode !== 0) {
+    if (opts.allowFail) return "";
     die(`${cmd.join(" ")} gagal (kode ${p.exitCode})${opts.quiet ? `\n${p.stderr.toString()}` : ""}`);
   }
   return opts.quiet ? p.stdout.toString().trim() : "";
@@ -65,7 +67,9 @@ function release(version: string) {
   if (!/^\d+\.\d+\.\d+$/.test(version)) die(`versi harus berbentuk X.Y.Z, bukan "${version}"`);
   const dry = flag("--dry-run");
   if (flag("--fast") && !dry) die("--fast hanya untuk --dry-run; rilis resmi memakai profil dist.");
-  const tag = `v${version}`;
+  // Saluran insider (testing pemilik): fitur Cargo `insider`, rilis prerelease, manifes di rilis bertag tetap `insider`.
+  const insider = flag("--insider");
+  const tag = insider ? `v${version}-insider` : `v${version}`;
   if (!existsSync(KEY_FILE)) die(`kunci privat tidak ada (${KEY_FILE}). Jalankan --keygen dulu atau pulihkan cadangannya.`);
   const key = createPrivateKey(readFileSync(KEY_FILE));
   const pub = readFileSync(PUB_FILE, "utf8").trim();
@@ -87,9 +91,9 @@ function release(version: string) {
 
   // Profil `dist` (fat LTO, strip) untuk rilis; --fast memakai profil release (thin LTO) untuk uji installer.
   const profile = flag("--fast") ? "release" : "dist";
-  console.log(`• build ${version} (profil ${profile})`);
+  console.log(`• build ${version} (profil ${profile}, saluran ${insider ? "insider" : "publik"})`);
   const buildStart = Date.now();
-  run(["cargo", "build", "--profile", profile, "--offline"], { cwd: APP, env: { ZANDOR_RELEASE_VERSION: version, CARGO_INCREMENTAL: "0" } });
+  run(["cargo", "build", "--profile", profile, "--offline", ...(insider ? ["--features", "insider"] : [])], { cwd: APP, env: { ZANDOR_RELEASE_VERSION: version, CARGO_INCREMENTAL: "0" } });
   const buildMs = Date.now() - buildStart;
   console.log(`✓ build selesai dalam ${duration(buildMs)}`);
 
@@ -101,15 +105,15 @@ function release(version: string) {
   const files: [string, string][] = [
     [join(APP, "target", profile, "zandor-gpui.exe"), join(stage, "Zandor.exe")],
     [join(tauri, "binaries", "opencode-x86_64-pc-windows-msvc.exe"), join(stage, "opencode.exe")],
-    [join(tauri, "resources", "zandor-plugin.js"), join(stage, "resources", "zandor-plugin.js")],
   ];
   for (const [from, to] of files) {
     if (!existsSync(from)) die(`berkas tidak ada: ${from} (jalankan bun run prepare:engine untuk engine)`);
     copyFileSync(from, to);
   }
-  const deps = join(tauri, "resources", "engine-deps");
-  if (!existsSync(join(deps, "node_modules"))) die(`dependensi engine tidak ada: ${deps} (jalankan bun scripts/prepare-engine.ts --deps)`);
-  cpSync(deps, join(stage, "resources", "engine-deps"), { recursive: true });
+  // opencode v2: plugin Zandor berupa folder (server.js + package.json), tanpa dependensi npm.
+  const plugin = join(tauri, "resources", "zandor-plugin");
+  if (!existsSync(join(plugin, "server.js"))) die(`plugin tidak ada: ${plugin} (jalankan bun scripts/prepare-engine.ts --plugin)`);
+  cpSync(plugin, join(stage, "resources", "zandor-plugin"), { recursive: true });
 
   console.log("• membuat installer");
   const installer = join(OUT, `Zandor-Setup-${version}.exe`);
@@ -137,6 +141,21 @@ function release(version: string) {
 
   if (dry) {
     console.log("• --dry-run: tidak diunggah.");
+    return;
+  }
+  if (insider) {
+    // Prerelease tidak pernah menjadi "latest", jadi pengguna publik tidak menerimanya. Manifes insider ditaruh di
+    // rilis bertag tetap `insider` (dibuat sekali) agar updater build insider punya alamat yang tidak berubah.
+    console.log(`• mengunggah rilis insider ${tag}`);
+    run(["gh", "release", "create", tag, installer, "--repo", REPO, "--target", head, "--prerelease",
+      "--title", `Zandor ${version} (insider)`, "--notes", notes || `Zandor ${version} (insider).`]);
+    if (!run(["gh", "release", "view", "insider", "--repo", REPO, "--json", "tagName"], { quiet: true, allowFail: true })) {
+      run(["gh", "release", "create", "insider", "--repo", REPO, "--target", head, "--prerelease",
+        "--title", "Zandor insider (manifes pembaruan)", "--notes", "Manifes pembaruan saluran insider. Jangan dihapus."]);
+    }
+    run(["gh", "release", "upload", "insider", manifestPath, "--repo", REPO, "--clobber"]);
+    console.log(`✓ https://github.com/${REPO}/releases/tag/${tag}`);
+    logRelease({ version: `${version}-insider`, profile, commit: head, buildMs, totalMs: Date.now() - startedAt, sizeMb: size / 1048576 });
     return;
   }
   // Salinan bernama tetap: tombol unduh README memakai releases/latest/download/Zandor-Setup.exe.

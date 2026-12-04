@@ -7,6 +7,10 @@ publish = false
 # Crate terpisah dari workspace utama: GPUI berat & diambil dari git Zed.
 [workspace]
 
+[features]
+# Build insider: model gratis opencode tetap ditawarkan (lihat core::channel). Build debug otomatis insider.
+insider = []
+
 [dependencies]
 regex = "1"
 sysinfo = "0.31"

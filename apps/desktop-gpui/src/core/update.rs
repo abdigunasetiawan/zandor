@@ -9,8 +9,13 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Manifes saluran beta: aset `latest.json` pada rilis GitHub terbaru.
-pub const MANIFEST_URL: &str = "https://github.com/abdigunasetiawan/zandor/releases/latest/download/latest.json";
+/// Manifes saluran publik: aset `latest.json` pada rilis GitHub terbaru (prerelease tidak dihitung "latest").
+/// Saluran insider memakai rilis prerelease bertag tetap `insider` yang manifesnya ditimpa tiap rilis insider.
+pub const MANIFEST_URL: &str = if cfg!(feature = "insider") {
+    "https://github.com/abdigunasetiawan/zandor/releases/download/insider/latest.json"
+} else {
+    "https://github.com/abdigunasetiawan/zandor/releases/latest/download/latest.json"
+};
 /// Kunci publik Ed25519 (hex, 32 bita) pasangan kunci privat penanda tangan rilis (di luar repo).
 const PUBLIC_KEY_HEX: &str = include_str!("update_key.pub");
 /// Nama uninstaller yang ditulis installer; keberadaannya menandai Zandor yang dipasang.

@@ -38,6 +38,7 @@ pub mod types;
 pub mod pings;
 pub mod attention;
 pub mod quota;
+pub mod channel;
 pub mod pricing;
 pub mod usage;
 pub mod usage_ledger;

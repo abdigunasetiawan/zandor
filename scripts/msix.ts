@@ -95,16 +95,15 @@ function main() {
   const files: [string, string][] = [
     [exe, join(stage, "Zandor.exe")],
     [join(TAURI, "binaries", "opencode-x86_64-pc-windows-msvc.exe"), join(stage, "opencode.exe")],
-    [join(TAURI, "resources", "zandor-plugin.js"), join(stage, "resources", "zandor-plugin.js")],
   ];
   for (const [from, to] of files) {
     if (!existsSync(from)) die(`berkas tidak ada: ${from} (jalankan bun run prepare:engine)`);
     copyFileSync(from, to);
   }
-  const deps = join(TAURI, "resources", "engine-deps");
-  if (!existsSync(join(deps, "node_modules")))
-    die(`dependensi engine tidak ada: ${deps} (bun scripts/prepare-engine.ts --deps)`);
-  cpSync(deps, join(stage, "resources", "engine-deps"), { recursive: true });
+  // opencode v2: plugin Zandor berupa folder (server.js + package.json), tanpa dependensi npm.
+  const plugin = join(TAURI, "resources", "zandor-plugin");
+  if (!existsSync(join(plugin, "server.js"))) die(`plugin tidak ada: ${plugin} (bun scripts/prepare-engine.ts --plugin)`);
+  cpSync(plugin, join(stage, "resources", "zandor-plugin"), { recursive: true });
   cpSync(join(TEMPLATE, "Assets"), join(stage, "Assets"), { recursive: true });
 
   const manifest = readFileSync(join(TEMPLATE, "AppxManifest.xml"), "utf8")

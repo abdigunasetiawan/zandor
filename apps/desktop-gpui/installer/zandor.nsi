@@ -80,10 +80,11 @@ Section "Zandor" SecMain
   File "${STAGE}\Zandor.exe"
   File "${STAGE}\opencode.exe"
   SetOutPath "$INSTDIR\resources"
-  File "${STAGE}\resources\zandor-plugin.js"
-  ; Dependensi plugin engine: run pertama tidak perlu mengunduh dari npm (lihat prepare-engine.ts --deps).
+  ; opencode v2: plugin berupa folder; sisa v1 (berkas tunggal + dependensi npm) dibersihkan saat pembaruan.
+  Delete "$INSTDIR\resources\zandor-plugin.js"
   RMDir /r "$INSTDIR\resources\engine-deps"
-  File /r "${STAGE}\resources\engine-deps"
+  RMDir /r "$INSTDIR\resources\zandor-plugin"
+  File /r "${STAGE}\resources\zandor-plugin"
   SetOutPath "$INSTDIR"
   ${If} ${Errors}
     SetErrorLevel 2
@@ -118,6 +119,7 @@ Section "Uninstall"
   Delete "$INSTDIR\opencode.exe"
   Delete "$INSTDIR\resources\zandor-plugin.js"
   RMDir /r "$INSTDIR\resources\engine-deps"
+  RMDir /r "$INSTDIR\resources\zandor-plugin"
   RMDir "$INSTDIR\resources"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"

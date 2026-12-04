@@ -424,6 +424,8 @@ impl EngineApi {
                 });
             }
         }
+        // Build publik tidak menawarkan model gratis opencode (Syarat Layanan opencode, lihat core::channel).
+        out.retain(super::channel::model_allowed);
         // Model agent CLI (ACP) yang diaktifkan pengguna: memakai login langganan CLI masing-masing.
         out.extend(super::acp::host().models());
         Ok(out)

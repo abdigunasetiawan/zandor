@@ -1284,14 +1284,16 @@ impl Render for Sidebar {
                             .flex_col()
                             .min_w_0()
                             .child(div().truncate().font_weight(gpui::FontWeight::MEDIUM).child(name))
-                            .when(cfg!(debug_assertions) && !env!("ZANDOR_DEV_BUILD").is_empty(), |d| {
+                            // Label versi: build dev (`dev.N`) atau build rilis insider. Build rilis publik tanpa label.
+                            .when((cfg!(debug_assertions) && !env!("ZANDOR_DEV_BUILD").is_empty()) || cfg!(feature = "insider"), |d| {
+                                let tag = if cfg!(debug_assertions) && !env!("ZANDOR_DEV_BUILD").is_empty() { env!("ZANDOR_DEV_BUILD") } else { crate::core::channel::NAME };
                                 d.child(
                                     div()
                                         .truncate()
                                         .small(&t)
                                         .font_family(crate::theme::FONT_CODE)
                                         .text_color(c.fg_subtle)
-                                        .child(format!("v{} · {}", env!("ZANDOR_VERSION"), env!("ZANDOR_DEV_BUILD"))),
+                                        .child(format!("v{} · {}", env!("ZANDOR_VERSION"), tag)),
                                 )
                             })
                             .when(est.status != "ready", |d| {
