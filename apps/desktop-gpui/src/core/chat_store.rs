@@ -1030,7 +1030,7 @@ impl ChatStore {
         // Giliran agent ACP: engine tidak punya snapshot berkasnya, jadi /undo memulihkan berkas lewat jalur rewind
         // (patch dari transkrip) seperti OpenCode memulihkan dari snapshot.
         let acp_turns = self.sessions.get(id).is_some_and(|st| {
-            st.messages.iter().filter(|m| m.info.id.as_str() >= message_id).any(|m| m.info.provider_id.as_deref().is_some_and(super::acp::is_acp_provider))
+            st.messages.iter().filter(|m| super::types::msg_cmp(&m.info.id, message_id).is_ge()).any(|m| m.info.provider_id.as_deref().is_some_and(super::acp::is_acp_provider))
         });
         if acp_turns {
             let preview = self.rewind_preview(id, message_id, cx);

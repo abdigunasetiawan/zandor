@@ -483,6 +483,20 @@ pub fn to_todos(raw: Option<&Value>) -> Vec<Todo> {
 }
 
 /// Event SSE mentah → EngineEvent. Tidak relevan/tidak dikenal → None.
+/// Kunci urut id pesan. Id biasa urut sebagai teks, tetapi salinan fork engine v2 memberi akhiran urutan tanpa
+/// nol di depan (`msg_…FZ_5`, `…_21`, `…_100`), jadi akhiran `_<angka>` dibandingkan sebagai angka.
+fn id_key(id: &str) -> (&str, u64) {
+    match id.rsplit_once('_') {
+        Some((p, s)) if p.len() > 4 && !s.is_empty() && s.len() <= 18 && s.bytes().all(|b| b.is_ascii_digit()) => (p, s.parse().unwrap_or(0)),
+        _ => (id, 0),
+    }
+}
+
+/// Urutan dua id pesan (lihat `id_key`). Pakai ini, bukan `str::cmp`, untuk mengurutkan/membandingkan id pesan.
+pub fn msg_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    id_key(a).cmp(&id_key(b))
+}
+
 pub fn to_engine_event(raw: &Value) -> Option<EngineEvent> {
     let o = raw.as_object()?;
     let ty = o.get("type")?.as_str()?;

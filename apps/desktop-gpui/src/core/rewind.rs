@@ -84,7 +84,7 @@ pub fn totals(changes: &[FileChange]) -> (u32, u32) {
 
 /// Id pesan dari `target` ke belakang (id engine terurut leksikografis), dalam urutan masukan.
 pub fn ids_from<'a>(ids: impl IntoIterator<Item = &'a str>, target: &str) -> Vec<String> {
-    ids.into_iter().filter(|id| *id >= target).map(String::from).collect()
+    ids.into_iter().filter(|id| super::types::msg_cmp(id, target).is_ge()).map(String::from).collect()
 }
 
 /// Pulihkan teks berkas sebelum giliran-giliran itu. `current` None = berkas tidak ada. Hasil `Ok(None)` = berkas
@@ -110,7 +110,7 @@ pub fn restore_text(current: Option<&str>, change: &FileChange) -> Result<Option
 /// edit/write; perubahan lewat shell/bash tidak terlihat di sini.
 pub fn changes_from_messages(msgs: &[ChatMessage], target: &str) -> Vec<SessionFileDiff> {
     let mut out = vec![];
-    for m in msgs.iter().filter(|m| m.info.id.as_str() >= target) {
+    for m in msgs.iter().filter(|m| super::types::msg_cmp(&m.info.id, target).is_ge()) {
         for p in &m.parts {
             let PartKind::Tool { tool, state, .. } = &p.kind else { continue };
             if state.status != ToolStatus::Completed {

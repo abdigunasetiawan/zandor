@@ -130,14 +130,22 @@ fn diff_range(users: &[String], message_id: Option<&str>) -> Option<Vec<(&'stati
     let (from, to) = match message_id {
         Some(m) => (m.to_string(), None),
         None => {
-            let first = users.iter().min()?.clone();
-            let last = users.iter().max().filter(|l| **l != first).cloned();
+            let first = users.iter().min_by(|a, b| super::types::msg_cmp(a, b))?.clone();
+            let last = users.iter().max_by(|a, b| super::types::msg_cmp(a, b)).filter(|l| **l != first).cloned();
             (first, last)
         }
     };
     let mut v = vec![("from", from)];
     v.extend(to.map(|t| ("to", t)));
     Some(v)
+}
+
+/// Batas `before` fork untuk jawaban agent `m`: pesan pengguna pertama sesudah `m` (None = salin seluruh riwayat).
+fn fork_boundary(list: &[Value], m: &str) -> Option<String> {
+    list.iter()
+        .filter(|x| sv(x, "type") == "user" && super::types::msg_cmp(&sv(x, "id"), m).is_gt())
+        .map(|x| sv(x, "id"))
+        .min_by(|a, b| super::types::msg_cmp(a, b))
 }
 
 pub fn basic_auth_header(info: &ConnectionInfo) -> String {
@@ -565,7 +573,7 @@ impl EngineApi {
         let acp = super::acp::host().messages(id);
         if !acp.is_empty() {
             msgs.extend(acp);
-            msgs.sort_by(|a, b| a.info.id.cmp(&b.info.id));
+            msgs.sort_by(|a, b| super::types::msg_cmp(&a.info.id, &b.info.id));
         }
         Ok(msgs)
     }
@@ -817,7 +825,7 @@ impl EngineApi {
     /// Id pesan engine pertama yang dibuat sejak `t` (untuk memotong bagian engine di sesi campuran).
     fn engine_message_from(&self, dir: &str, id: &str, t: f64) -> Option<String> {
         let list = self.engine_messages(dir, id).ok()?;
-        super::v2::messages_v1(id, &list).into_iter().filter(|m| m.info.created >= t).min_by(|a, b| a.info.id.cmp(&b.info.id)).map(|m| m.info.id)
+        super::v2::messages_v1(id, &list).into_iter().filter(|m| m.info.created >= t).min_by(|a, b| super::types::msg_cmp(&a.info.id, &b.info.id)).map(|m| m.info.id)
     }
     /// Revert v1 selalu memulihkan berkas dari snapshot; di v2 itu harus diminta (`files: true`), kalau tidak
     /// hanya batas percakapan yang dipindah dan isi berkas tetap versi sesudah giliran.
@@ -873,6 +881,20 @@ impl EngineApi {
         let engine_mid = match (message_id, cutoff) {
             (Some(m), Some(t)) if acp.owns_message(id, m) => self.engine_message_from(dir, id, t),
             (m, _) => m.map(String::from),
+        };
+        // "Cabangkan dari sini" pada jawaban agent: cabang memuat giliran itu utuh. v2 menyalin riwayat *sebelum*
+        // `before`, dan satu giliran terdiri dari beberapa pesan agent (satu per langkah), jadi batasnya adalah pesan
+        // pengguna berikutnya; tanpa pesan pengguna sesudahnya = salin semua.
+        let engine_mid = match engine_mid {
+            Some(m) => {
+                let list = self.engine_messages(dir, id).unwrap_or_default();
+                if list.iter().any(|x| sv(x, "id") == m && sv(x, "type") == "assistant") {
+                    fork_boundary(&list, &m)
+                } else {
+                    Some(m)
+                }
+            }
+            None => None,
         };
         let body = engine_mid.map(|m| json!({ "before": m })).unwrap_or(json!({}));
         let s = super::v2::session_info(&super::v2::data(self.post_at(&format!("/api/session/{id}/fork"), Some(dir), body)?));
@@ -1198,6 +1220,23 @@ mod tests {
         assert_eq!(diff_range(&u, Some("msg_e")).unwrap(), vec![("from", "msg_e".to_string())]);
         assert_eq!(diff_range(&u[..1], None).unwrap(), vec![("from", "msg_a".to_string())]);
         assert!(diff_range(&[], None).is_none(), "sesi tanpa pesan: tidak ada diff");
+    }
+    #[test]
+    fn urutan_id_fork_v2_dan_batas_fork() {
+        use crate::core::types::msg_cmp;
+        let mut ids = vec!["msg_9AB_100", "msg_9AB_21", "msg_9AB_5", "msg_9AB_6"];
+        ids.sort_by(|a, b| msg_cmp(a, b));
+        assert_eq!(ids, vec!["msg_9AB_5", "msg_9AB_6", "msg_9AB_21", "msg_9AB_100"]);
+        assert!(msg_cmp("msg_241b9cd7b001NZ8", "msg_241b9cd7b002AA").is_lt(), "id biasa tetap urut teks");
+        let list = vec![
+            json!({"id":"msg_a","type":"user"}),
+            json!({"id":"msg_b","type":"assistant"}),
+            json!({"id":"msg_c","type":"assistant"}),
+            json!({"id":"msg_d","type":"user"}),
+            json!({"id":"msg_e","type":"assistant"}),
+        ];
+        assert_eq!(fork_boundary(&list, "msg_b").as_deref(), Some("msg_d"), "giliran utuh");
+        assert_eq!(fork_boundary(&list, "msg_e"), None, "giliran terakhir: salin semua");
     }
     #[test]
     fn url_lokasi_v2() {

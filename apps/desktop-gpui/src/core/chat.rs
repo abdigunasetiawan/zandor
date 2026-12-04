@@ -81,7 +81,7 @@ impl ChatState {
         live: Option<SessionRunStatus>,
     ) {
         self.rev += 1;
-        messages.sort_by(|a, b| a.info.id.cmp(&b.info.id));
+        messages.sort_by(|a, b| super::types::msg_cmp(&a.info.id, &b.info.id));
         let running = messages.last().is_some_and(|m| m.info.role == Role::Assistant && m.info.completed.is_none());
         self.loaded = true;
         self.revert = revert;
@@ -106,7 +106,7 @@ impl ChatState {
             *m = next;
         } else {
             self.messages.push(next);
-            self.messages.sort_by(|a, b| a.info.id.cmp(&b.info.id));
+            self.messages.sort_by(|a, b| super::types::msg_cmp(&a.info.id, &b.info.id));
         }
     }
 
@@ -132,7 +132,7 @@ impl ChatState {
                 if *session_id != sid {
                     return false;
                 }
-                self.messages.retain(|m| m.info.id.as_str() < from.as_str());
+                self.messages.retain(|m| super::types::msg_cmp(&m.info.id, from).is_lt());
             }
             EngineEvent::PartUpdated(part) => {
                 if part.session_id != sid {

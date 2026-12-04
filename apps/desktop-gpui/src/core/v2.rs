@@ -351,7 +351,7 @@ pub fn message_v1(session: &str, m: &Value, parent: Option<&str>) -> Option<Valu
 /// sebelumnya.
 pub fn messages_v1(session: &str, list: &[Value]) -> Vec<ChatMessage> {
     let mut sorted: Vec<&Value> = list.iter().collect();
-    sorted.sort_by(|a, b| sv(a, "id").cmp(sv(b, "id")));
+    sorted.sort_by(|a, b| super::types::msg_cmp(sv(a, "id"), sv(b, "id")));
     let mut last_user: Option<String> = None;
     let mut out = Vec::new();
     for m in sorted {

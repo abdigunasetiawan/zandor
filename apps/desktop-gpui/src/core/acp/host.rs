@@ -918,10 +918,10 @@ impl AcpHost {
     pub fn file_changes(&self, zsid: &str, dir: &str, turn: Option<&str>) -> Vec<crate::core::engine::SessionFileDiff> {
         let msgs = self.messages(zsid);
         let (from, until) = match turn {
-            Some(t) => (t.to_string(), msgs.iter().filter(|m| m.info.role == Role::User && m.info.id.as_str() > t).map(|m| m.info.id.clone()).min()),
+            Some(t) => (t.to_string(), msgs.iter().filter(|m| m.info.role == Role::User && crate::core::types::msg_cmp(&m.info.id, t).is_gt()).map(|m| m.info.id.clone()).min_by(|a, b| crate::core::types::msg_cmp(a, b))),
             None => (String::new(), None),
         };
-        let slice: Vec<ChatMessage> = msgs.into_iter().filter(|m| m.info.id >= from && until.as_ref().is_none_or(|u| m.info.id < *u)).collect();
+        let slice: Vec<ChatMessage> = msgs.into_iter().filter(|m| crate::core::types::msg_cmp(&m.info.id, &from).is_ge() && until.as_ref().is_none_or(|u| crate::core::types::msg_cmp(&m.info.id, u).is_lt())).collect();
         let base = dir.replace('\\', "/").trim_end_matches('/').to_lowercase();
         let mut out: Vec<crate::core::engine::SessionFileDiff> = vec![];
         for mut d in crate::core::rewind::changes_from_messages(&slice, &from) {
