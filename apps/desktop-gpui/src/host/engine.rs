@@ -14,7 +14,7 @@ use std::sync::Arc;
 use zandor_engine_supervisor::{http, Engine, EngineConfig, ExitInfo, BASIC_USER};
 
 /// Versi engine yang di-pin. Harus sama dengan `engine.json` (dijaga test).
-pub const PINNED_ENGINE_VERSION: &str = "1.19.5";
+pub const PINNED_ENGINE_VERSION: &str = "2.4.4";
 const MAX_RESTARTS_IN_WINDOW: usize = 3;
 const RESTART_WINDOW: Duration = Duration::from_secs(60);
 // Run pertama di folder data baru: opencode memasang dependensinya lewat jaringan sebelum plugin termuat (belasan detik);
@@ -25,6 +25,7 @@ const GUARD_WAIT_FIRST_RUN: Duration = Duration::from_secs(240);
 
 /// Folder dependensi plugin engine yang dibawa installer (`resources/engine-deps`, disiapkan
 /// `prepare-engine.ts --deps`), di sebelah berkas plugin.
+#[allow(dead_code)] // sisa v1: opencode v2 tidak memasang dependensi npm untuk plugin.
 fn deps_seed_dir(plugin: &Path) -> Option<PathBuf> {
     let dir = plugin.parent()?.join("engine-deps");
     dir.join("node_modules").is_dir().then_some(dir)
@@ -137,6 +138,12 @@ impl EnginePaths {
     }
 }
 
+/// Path biasa tanpa awalan verbatim Windows (`\\?\`); opencode v2 hanya menerima path absolut biasa.
+pub fn plain_path(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string()
+}
+
 /// `file:///C:/a%20b/x.js` dari path Windows/Unix.
 pub fn file_url(path: &Path) -> String {
     // Tauri `resource_dir()` di Windows memakai awalan verbatim `\\?\`; bila tidak dibuang, URL tidak valid dan
@@ -223,7 +230,9 @@ pub fn config_content(
     let mut cfg = serde_json::json!({
         "$schema": "https://opencode.ai/config.json",
         "autoupdate": false,
-        "plugin": [[file_url(plugin), { "markerFile": marker.to_string_lossy(), "memoryDir": memory.to_string_lossy(), "jobsDir": jobs.to_string_lossy(), "controlDir": control.to_string_lossy(), "systemDir": system.to_string_lossy(), "chatsDir": chats.to_string_lossy(), "orchestratorDir": orchestrator.to_string_lossy() }]],
+        // opencode v2: `plugins` berisi folder plugin + opsi. Kunci lain masih berbentuk v1 dan dimigrasikan otomatis
+        // oleh engine (permission → permissions, provider → providers, small_model → agents.title).
+        "plugins": [{ "package": plain_path(plugin), "options": { "markerFile": marker.to_string_lossy(), "memoryDir": memory.to_string_lossy(), "jobsDir": jobs.to_string_lossy(), "controlDir": control.to_string_lossy(), "systemDir": system.to_string_lossy(), "chatsDir": chats.to_string_lossy(), "orchestratorDir": orchestrator.to_string_lossy() } }],
         // Bawaan aman: opencode mengizinkan edit/shell tanpa bertanya. Zandor meminta persetujuan (kartu izin di chat).
         "permission": { "edit": "ask", "bash": "ask", "webfetch": "ask", "external_directory": "ask" },
         "provider": providers::config_section(providers, with_key),
@@ -496,7 +505,8 @@ fn launch(paths: &EnginePaths, tx: Sender<Msg>, logs_out: &Mutex<Option<LogHandl
     }
     let _ = std::fs::remove_file(&paths.marker);
     let opencode_config = paths.engine_root.join("config").join("opencode");
-    let deps_ready = seed_engine_deps(deps_seed_dir(&paths.plugin).as_deref(), &opencode_config);
+    // opencode v2 tidak mengunduh dependensi plugin dari npm saat run pertama.
+    let deps_ready = true;
     let mut engine = Engine::start(engine_config(paths), move |exit| {
         let _ = tx.send(Msg::Crashed(exit));
     })
@@ -508,7 +518,8 @@ fn launch(paths: &EnginePaths, tx: Sender<Msg>, logs_out: &Mutex<Option<LogHandl
     let warmup = {
         let info = engine.info();
         let path = format!(
-            "/session?directory={}",
+            // v2: daftar sesi tidak memuat plugin; daftar agent memuat instance lokasi beserta pluginnya.
+            "/api/agent?directory={}",
             percent_encode(&paths.chats.to_string_lossy())
         );
         match http(
@@ -648,7 +659,7 @@ mod tests {
     #[test]
     fn config_has_plugin_and_marker_but_no_secret() {
         let c = config_content(
-            Path::new(r"C:\app\zandor-plugin.js"),
+            Path::new(r"\\?\C:\app\zandor-plugin"),
             Path::new(r"C:\data\guard-loaded"),
             Path::new(r"C:\data\memory"),
             &[],
@@ -658,13 +669,14 @@ mod tests {
         );
         let v: serde_json::Value = serde_json::from_str(&c).unwrap();
         assert!(v.get("small_model").is_none());
-        assert_eq!(v["plugin"][0][0], "file:///C:/app/zandor-plugin.js");
-        assert_eq!(v["plugin"][0][1]["markerFile"], r"C:\data\guard-loaded");
-        assert_eq!(v["plugin"][0][1]["memoryDir"], r"C:\data\memory");
-        assert_eq!(v["plugin"][0][1]["jobsDir"], r"C:\data\jobs");
-        assert_eq!(v["plugin"][0][1]["controlDir"], r"C:\data\control");
-        assert_eq!(v["plugin"][0][1]["systemDir"], r"C:\data\system-prompts");
-        assert_eq!(v["plugin"][0][1]["chatsDir"], r"C:\data\chats");
+        let p = &v["plugins"][0];
+        assert_eq!(p["package"], r"C:\app\zandor-plugin");
+        assert_eq!(p["options"]["markerFile"], r"C:\data\guard-loaded");
+        assert_eq!(p["options"]["memoryDir"], r"C:\data\memory");
+        assert_eq!(p["options"]["jobsDir"], r"C:\data\jobs");
+        assert_eq!(p["options"]["controlDir"], r"C:\data\control");
+        assert_eq!(p["options"]["systemDir"], r"C:\data\system-prompts");
+        assert_eq!(p["options"]["chatsDir"], r"C:\data\chats");
         assert_eq!(v["autoupdate"], false);
         for k in ["edit", "bash", "webfetch", "external_directory"] {
             assert_eq!(v["permission"][k], "ask", "{k} harus meminta izin");

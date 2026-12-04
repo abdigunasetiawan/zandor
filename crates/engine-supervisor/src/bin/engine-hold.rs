@@ -29,7 +29,7 @@ fn main() {
     let (code, resp) = http_json(
         &info.host_port,
         "POST",
-        "/pty",
+        "/api/pty",
         Some(&info.basic_auth_header()),
         Some(body),
         Duration::from_secs(10),

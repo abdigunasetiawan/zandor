@@ -149,8 +149,9 @@ pub(crate) fn sidecar_path() -> PathBuf {
 
 fn plugin_path() -> PathBuf {
     let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)).unwrap_or_default();
-    let beside = exe_dir.join("resources").join("zandor-plugin.js");
-    if beside.exists() { beside } else { repo_tauri_dir().join("resources").join("zandor-plugin.js") }
+    // opencode v2: plugin berupa folder berisi `server.js` (disiapkan `prepare-engine.ts --plugin`).
+    let beside = exe_dir.join("resources").join("zandor-plugin");
+    if beside.exists() { beside } else { repo_tauri_dir().join("resources").join("zandor-plugin") }
 }
 
 fn to_state(s: &EngineSnapshot) -> EngineState {

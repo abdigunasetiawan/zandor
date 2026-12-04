@@ -9,7 +9,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use zandor_engine_supervisor::{http, http_json, Engine, EngineConfig, EngineError};
 
-const PINNED: &str = "1.19.5";
+const PINNED: &str = "2.4.4";
 
 /// Binary engine untuk test. `ZANDOR_OPENCODE_BIN` menimpa; bila tidak ada → default sidecar produksi.
 /// Bila binary tidak ada: test dilewati (dengan pesan), kecuali `ZANDOR_REQUIRE_ENGINE=1` (CI) → gagal.
@@ -148,7 +148,7 @@ fn spawn_grandchild(e: &Engine) -> Vec<(u32, String)> {
     let (code, resp) = http_json(
         &info.host_port,
         "POST",
-        "/pty",
+        "/api/pty",
         Some(&info.basic_auth_header()),
         Some(body),
         Duration::from_secs(10),
@@ -185,7 +185,7 @@ fn start_health_auth_and_pinned_version() {
     let (c, _) = http(
         &i.host_port,
         "GET",
-        "/global/health",
+        "/api/info",
         None,
         Duration::from_secs(2),
     )
@@ -194,7 +194,7 @@ fn start_health_auth_and_pinned_version() {
     let (c, _) = http(
         &i.host_port,
         "GET",
-        "/global/health",
+        "/api/info",
         Some("Basic b3BlbmNvZGU6c2FsYWg="), // opencode:salah
         Duration::from_secs(2),
     )
@@ -204,7 +204,7 @@ fn start_health_auth_and_pinned_version() {
     let (c, _) = http(
         &i.host_port,
         "GET",
-        "/session",
+        "/api/session",
         None,
         Duration::from_secs(2),
     )

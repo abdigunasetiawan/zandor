@@ -3,7 +3,7 @@
 //! Tanggung jawab:
 //! - start: spawn `opencode serve --hostname 127.0.0.1 --port 0` dengan token acak
 //!   (`OPENCODE_SERVER_PASSWORD`, HTTP Basic user `opencode`), baca URL dari stdout.
-//! - health: `GET /global/health` dengan auth, cek versi sesuai pin.
+//! - health: `GET /api/info` (opencode v2) dengan auth, cek versi sesuai pin.
 //! - monitor: thread yang mendeteksi engine mati tak terduga dan memanggil callback.
 //! - stop: best-effort `POST /global/dispose`, lalu bunuh seluruh pohon proses.
 //! - tanpa proses yatim:
@@ -264,17 +264,17 @@ impl Engine {
         self.logs.clone()
     }
 
-    /// `GET /global/health` → versi engine.
+    /// `GET /api/info` (opencode v2) → versi engine.
     pub fn health(&self) -> Result<String, EngineError> {
         let (code, body) = http(
             &self.info.host_port,
             "GET",
-            "/global/health",
+            "/api/info",
             Some(&self.info.basic_auth_header()),
             Duration::from_secs(2),
         )
         .map_err(|e| EngineError::Health(e.to_string()))?;
-        if code != 200 || !body.contains("\"healthy\":true") {
+        if code != 200 || !body.contains("\"version\"") {
             return Err(EngineError::Health(format!("HTTP {code}: {body}")));
         }
         Ok(json_str_field(&body, "version").unwrap_or_default())

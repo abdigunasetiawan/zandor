@@ -53,7 +53,8 @@ async function fetchEngine() {
     mkdirSync(join(tauri, "binaries"), { recursive: true });
     copyFileSync(src, dest);
     if (!exe) chmodSync(dest, 0o755);
-    const ver = (await Bun.$`${dest} --version`.text()).trim();
+    // v2 mencetak "opencode v2.4.4".
+    const ver = (await Bun.$`${dest} --version`.text()).trim().replace(/^opencode\s+v?/, "");
     if (ver !== pin.version) throw new Error(`versi binary ${ver} ≠ pin ${pin.version}`);
     console.log(`engine ${ver} siap: ${dest} (${(statSync(dest).size / 1048576).toFixed(0)} MB, sha256 terverifikasi)`);
   } finally {
@@ -65,22 +66,27 @@ async function buildPlugin() {
   const out = join(tauri, "resources");
   mkdirSync(out, { recursive: true });
   const r = await Bun.build({
-    entrypoints: [join(root, "packages", "plugin", "src", "index.ts")],
-    outdir: out,
-    naming: "zandor-plugin.js",
+    // opencode v2 memuat plugin dari folder berisi `server.js`; `@opencode/plugin` disediakan engine.
+    entrypoints: [join(root, "packages", "plugin", "src", "v2", "server.ts")],
+    outdir: join(out, "zandor-plugin"),
+    naming: "server.js",
     target: "bun",
+    external: ["@opencode/plugin"],
     minify: true,
   });
   if (!r.success) throw new Error(`build plugin gagal:\n${r.logs.join("\n")}`);
-  console.log(
-    `plugin Zandor dibundel: ${join(out, "zandor-plugin.js")} (${(statSync(join(out, "zandor-plugin.js")).size / 1024).toFixed(0)} KB)`,
-  );
+  const dir = join(out, "zandor-plugin");
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "zandor", version: "0.0.0", type: "module" }) + "\n");
+  console.log(`plugin Zandor dibundel: ${join(dir, "server.js")} (${(statSync(join(dir, "server.js")).size / 1024).toFixed(0)} KB)`);
 }
 
 // opencode (Npm.install) melewati pemasangan bila `node_modules` ada dan semua dependensi package.json tercatat di
 // package-lock.json. Tanpa salinan ini, run pertama mengunduh ±60 MB dari registry npm sebelum plugin guard dimuat;
 // di jaringan lambat/terblokir engine gagal start ("plugin guard env tidak termuat").
 async function prepareDeps() {
+  // opencode v2 membawa `@opencode/plugin` sendiri; tidak ada dependensi npm yang perlu disiapkan.
+  console.log("dependensi engine: tidak diperlukan untuk opencode v2");
+  if (Date.now() > 0) return;
   const pin = JSON.parse(readFileSync(join(root, "engine.json"), "utf8")) as { version: string };
   const out = join(tauri, "resources", "engine-deps");
   const stamp = join(out, ".zandor-version");
