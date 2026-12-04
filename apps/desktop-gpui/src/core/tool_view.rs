@@ -40,7 +40,8 @@ pub fn tool_kind(tool: &str) -> ToolKind {
         "websearch" | "codesearch" | "webfetch" => ToolKind::Web,
         "task" => ToolKind::Task,
         "skill" => ToolKind::Skill,
-        "todowrite" | "todoread" => ToolKind::Plan,
+        // update_steps/update_plan: nama tool daftar tugas di agent ACP (Antigravity, Codex)
+        "todowrite" | "todoread" | "todo_write" | "update_steps" | "update_plan" => ToolKind::Plan,
         "question" => ToolKind::Ask,
         _ if t.contains("memory") => ToolKind::Memory,
         _ => ToolKind::Generic,
@@ -513,7 +514,7 @@ pub fn step_of_in(p: &MessagePart, base_dir: &str) -> Option<Step> {
                     "edit" | "multiedit" | "patch" | "apply_patch" => "step.edit",
                     "bash" => "step.shell",
                     "grep" | "glob" | "list" => "step.search",
-                    "todowrite" | "todoread" => "step.plan",
+                    "todowrite" | "todoread" | "todo_write" | "update_steps" | "update_plan" => "step.plan",
                     "question" => "step.ask",
                     "task" => "step.task",
                     _ => "step.tool",
@@ -719,6 +720,7 @@ mod tests {
         assert_eq!(tool_kind("glob"), ToolKind::Search);
         assert_eq!(tool_kind("memory_search"), ToolKind::Memory);
         assert_eq!(tool_kind("todowrite"), ToolKind::Plan);
+        assert_eq!(tool_kind("update_steps"), ToolKind::Plan);
         assert_eq!(tool_kind("apa-saja"), ToolKind::Generic);
         let p = split_path("C:\\Users\\a\\Code\\Zandor\\apps\\desktop\\src\\shell\\ChatPanel.tsx");
         assert_eq!((p.name.as_str(), p.dir.as_str()), ("ChatPanel.tsx", "…/src/shell/"));

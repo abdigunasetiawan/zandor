@@ -281,7 +281,7 @@ fn step_line(t: &Theme, id: String, ic: &'static str, fail: bool) -> gpui::State
         .text_color(t.colors.fg_muted)
         .cursor_pointer()
         .hover(|s| s.bg(t.colors.hover))
-        .child(div().flex_none().text_color(if fail { t.colors.danger } else { t.colors.fg_muted }).child(icon(ic).size(IconSize::Sm)))
+        .child(div().flex_none().child(icon(ic).size(IconSize::Sm).color(if fail { t.colors.danger } else { t.colors.fg_muted })))
 }
 
 /// Isi langkah yang dibuka: menjorok sejajar teks label, tinggi terbatas dengan gulir (di dalam `body`).
@@ -349,7 +349,7 @@ fn tool_row(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, p: &MessagePart, to
                 .max_w(t.rem(16.))
                 .small(t)
                 .text_color(t.colors.danger)
-                .child(icon("close").size(IconSize::Sm))
+                .child(icon("close").size(IconSize::Sm).color(t.colors.danger))
                 .child(div().truncate().child(if reason.is_empty() { i.t("chat.tool.error") } else { reason.clone() })),
         );
     } else if running && live {
@@ -455,7 +455,7 @@ fn work_group(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, parts: &[&Message
         .cursor_pointer()
         .hover(|s| s.bg(t.colors.hover).text_color(t.colors.fg))
         .on_click(toggle_open(me, key, open))
-        .child(div().flex_none().child(icon(if open { "chevron_down" } else { "chevron_right" }).size(IconSize::Sm)))
+        .child(div().flex_none().child(icon(if open { "chevron_down" } else { "chevron_right" }).size(IconSize::Sm).color(t.colors.fg_muted)))
         .child(div().flex_none().child(i.tp("work.steps", &[("n", &steps.to_string())])))
         .children(tally(t, i, parts))
         .when(failed > 0, |d| d.child(div().flex_none().small(t).text_color(t.colors.danger).child(i.tp("work.failed", &[("n", &failed.to_string())]))));
