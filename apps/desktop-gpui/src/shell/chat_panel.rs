@@ -46,7 +46,7 @@ mod chat_scrollbar;
 #[path = "chat_welcome.rs"]
 mod chat_welcome;
 #[path = "chat_backdrop.rs"]
-mod chat_backdrop;
+pub mod chat_backdrop;
 use chat_welcome::greeting;
 
 gpui::actions!(chat_select, [CopyChatSelection, ClearChatScreen]);
@@ -79,8 +79,6 @@ struct VoiceRun {
 
 pub struct ChatPanel {
     app: Entity<AppState>,
-    backdrop: Entity<chat_backdrop::ChatBackdrop>,
-    mascot: Entity<chat_backdrop::ChatBackdrop>,
     store: Entity<ProjectStore>,
     chat: Entity<ChatStore>,
     engine: Entity<EngineStatus>,
@@ -277,8 +275,6 @@ impl ChatPanel {
         .detach();
         cx.observe(&input, |_, _, cx| cx.notify()).detach();
         let mut me = Self {
-            backdrop: cx.new(|cx| chat_backdrop::ChatBackdrop::new(chat_backdrop::Layer::Scene, cx)),
-            mascot: cx.new(|cx| chat_backdrop::ChatBackdrop::new(chat_backdrop::Layer::Mascot, cx)),
             app,
             store,
             chat,
@@ -1440,7 +1436,6 @@ impl Render for ChatPanel {
                 .flex_col()
                 .size_full()
                 .relative()
-                .child(self.backdrop.clone())
                 .child(tabs_bar)
                 .child(
                     div()
@@ -1456,7 +1451,7 @@ impl Render for ChatPanel {
                         .p(t.space(4))
                         .child(greeting(&t, i, engine_ready, cx))
                         .child(scope)
-                        .child(div().relative().w_full().max_w(t.rem(cw * ratio)).child(self.mascot.clone()).child(composer))
+                        .child(div().relative().w_full().max_w(t.rem(cw * ratio)).child(chat_backdrop::anchor_probe(cx)).child(composer))
                         .children(chips),
                 )
                 .children(att_dialog)
@@ -1620,10 +1615,9 @@ impl Render for ChatPanel {
                 }
             })
             .relative()
-            .child(self.backdrop.clone())
             .child(tabs_bar)
             .child(body)
-            .child(div().relative().w_full().max_w(t.rem(cw * ratio)).mx_auto().when(chat_backdrop::mascot_visible(cx), |d| d.mt(t.rem(chat_backdrop::MASCOT_PEEK_REM))).child(self.mascot.clone()).child(composer))
+            .child(div().relative().w_full().max_w(t.rem(cw * ratio)).mx_auto().when(chat_backdrop::mascot_visible(cx), |d| d.mt(t.rem(chat_backdrop::MASCOT_PEEK_REM))).child(chat_backdrop::anchor_probe(cx)).child(composer))
             .children(att_dialog)
             .children(revert_dialog)
             .children(clear_dialog)

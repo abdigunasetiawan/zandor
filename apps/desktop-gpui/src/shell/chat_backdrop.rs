@@ -5,7 +5,9 @@ use crate::core::settings::SettingsStore;
 use crate::theme::Theme;
 use crate::ui::backdrop::{self, Scene};
 use crate::ui::mascot::{self, Mascot};
-use gpui::{canvas, div, prelude::*, Context, Window};
+use gpui::{canvas, div, point, prelude::*, AnyView, App, Bounds, ContentMask, Context, Entity, Pixels, Window};
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -64,6 +66,43 @@ pub fn on_session(key: Option<String>, cx: &mut gpui::App) {
     }
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(7);
     cx.set_global(Shuffle { key, scene: backdrop::pick_other(seed, prev.map(|p| p.1)) });
+    // lapisan dirender sebelum view chat dalam frame yang sama → segarkan setelahnya
+    let (a, b) = { let d = decor(cx); (d.scene.clone(), d.mascot.clone()) };
+    cx.defer(move |cx| {
+        a.update(cx, |_, cx| cx.notify());
+        b.update(cx, |_, cx| cx.notify());
+    });
+}
+
+/// Lapisan dekorasi bersama. Digambar oleh layout sebagai saudara view chat (bukan anaknya): notify tiap frame
+/// animasi hanya menandai layout kotor, sedangkan view chat yang di-cache (`.cached()`) tidak dirender ulang.
+struct Decor {
+    scene: Entity<ChatBackdrop>,
+    mascot: Entity<ChatBackdrop>,
+    /// Batas pembungkus composer (koordinat jendela), dicatat panel chat saat prepaint.
+    anchor: Rc<Cell<Option<Bounds<Pixels>>>>,
+}
+impl gpui::Global for Decor {}
+
+fn decor(cx: &mut App) -> &Decor {
+    if !cx.has_global::<Decor>() {
+        let scene = cx.new(|cx| ChatBackdrop::new(Layer::Scene, cx));
+        let mascot = cx.new(|cx| ChatBackdrop::new(Layer::Mascot, cx));
+        cx.set_global(Decor { scene, mascot, anchor: Rc::new(Cell::new(None)) });
+    }
+    cx.global::<Decor>()
+}
+
+/// (latar, maskot) untuk ditumpuk layout di bawah dan di atas view chat.
+pub fn layers(cx: &mut App) -> (AnyView, AnyView) {
+    let d = decor(cx);
+    (d.scene.clone().into(), d.mascot.clone().into())
+}
+
+/// Penanda tak kasatmata di pembungkus composer: mencatat posisinya agar maskot bisa mengintip tepat di atasnya.
+pub fn anchor_probe(cx: &mut App) -> impl IntoElement {
+    let anchor = decor(cx).anchor.clone();
+    canvas(move |b, _, _| anchor.set(Some(b)), |_, _, _, _| {}).absolute().top_0().left_0().size_full()
 }
 
 /// Tinggi bagian maskot yang tampak di atas composer (rem); sisanya tersembunyi di balik composer.
@@ -125,15 +164,26 @@ impl Render for ChatBackdrop {
                     .into_any_element()
             }
             (Layer::Mascot, _, Some(m)) => {
-                // mengintip dari balik tepi atas composer (digambar sebelum composer, jadi badan bawah tertutup)
-                let (mw, mh) = (t.rem(4.), t.rem(3.5));
+                // Mengintip dari balik tepi atas composer: digambar di atas panel chat tetapi dipotong tepat di tepi
+                // atas pembungkus composer, sehingga badan bawahnya tetap tampak "di balik" composer.
+                let (mw, mh) = (f32::from(t.rem(4.)), f32::from(t.rem(3.5)));
+                let (peek, right) = (f32::from(t.rem(MASCOT_PEEK_REM)), f32::from(t.rem(2.5)));
+                let anchor = cx.try_global::<Decor>().map(|d| d.anchor.clone());
                 div()
                     .absolute()
-                    .top(-t.rem(MASCOT_PEEK_REM))
-                    .right(t.rem(2.5))
-                    .w(mw)
-                    .h(mh)
-                    .child(canvas(|_, _, _| (), move |b, _, w, _| mascot::paint(m, b, dark, secs, w)).size_full())
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .child(
+                        canvas(|_, _, _| (), move |slot, _, w, _| {
+                            let Some(a) = anchor.as_ref().and_then(|a| a.get()) else { return };
+                            let (ax1, ay0) = (f32::from(a.origin.x + a.size.width), f32::from(a.origin.y));
+                            let mb = Bounds::new(point(gpui::px(ax1 - right - mw), gpui::px(ay0 - peek)), gpui::size(gpui::px(mw), gpui::px(mh)));
+                            let clip = Bounds::from_corners(slot.origin, point(slot.origin.x + slot.size.width, gpui::px(ay0.max(f32::from(slot.origin.y)))));
+                            w.with_content_mask(Some(ContentMask { bounds: clip }), |w| mascot::paint(m, mb, dark, secs, w));
+                        })
+                        .size_full(),
+                    )
                     .into_any_element()
             }
             _ => div().into_any_element(),

@@ -779,14 +779,25 @@ pub(crate) fn rnd(i: u32, salt: u32) -> f32 {
 }
 
 pub(crate) fn dot(w: &mut Window, c: Point<Pixels>, r: f32, color: impl Into<gpui::Background>) {
+    if r < 0.05 {
+        return;
+    }
     let b = Bounds::new(point(c.x - px(r), c.y - px(r)), size(px(r * 2.), px(r * 2.)));
     w.paint_quad(fill(b, color).corner_radii(px(r)));
 }
 
-/// Elips terisi (28 segmen → cukup halus untuk ukuran dekorasi).
+/// Jumlah segmen elips sesuai ukuran: elips kecil (mata, partikel) tak butuh 28 titik — hemat tesselasi per frame.
+fn segs(r: f32, max: u32) -> u32 {
+    ((r * 0.9) as u32).clamp(10, max)
+}
+
+/// Elips terisi (≤28 segmen, adaptif ukuran → cukup halus untuk dekorasi).
 pub(crate) fn ellipse(w: &mut Window, c: Point<Pixels>, rx: f32, ry: f32, color: impl Into<gpui::Background>) {
+    if rx < 0.05 || ry < 0.05 {
+        return;
+    }
     let mut pb = PathBuilder::fill();
-    let n = 28;
+    let n = segs(rx.max(ry), 28);
     for s in 0..=n {
         let a = s as f32 / n as f32 * std::f32::consts::TAU;
         let q = point(c.x + px(a.cos() * rx), c.y + px(a.sin() * ry));
@@ -836,8 +847,11 @@ pub(super) fn agrad(angle: f32, a: Hsla, b: Hsla) -> gpui::Background {
 
 /// Elips terisi dengan rotasi (radian) untuk daun, kelopak, cincin, sayap, dan objek organik.
 pub(super) fn rot_ellipse(w: &mut Window, c: Point<Pixels>, rx: f32, ry: f32, rot: f32, color: impl Into<gpui::Background>) {
+    if rx < 0.05 || ry < 0.05 {
+        return;
+    }
     let mut pb = PathBuilder::fill();
-    let n = 24;
+    let n = segs(rx.max(ry), 24);
     let (cr, sr) = (rot.cos(), rot.sin());
     for s in 0..=n {
         let a = s as f32 / n as f32 * std::f32::consts::TAU;

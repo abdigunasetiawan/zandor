@@ -438,7 +438,19 @@ impl Render for ShellLayout {
                     None => div().into_any_element(),
                 },
                 PanelId::Chat => match &self.content.chat {
-                    Some(v) => v.clone().cached(gpui::StyleRefinement::default().flex().flex_col().size_full()).into_any_element(),
+                    // Latar & maskot dianimasikan di luar view chat agar view chat yang di-cache tak dirender ulang tiap frame.
+                    Some(v) => {
+                        let (scene, mascot) = super::chat_panel::chat_backdrop::layers(cx);
+                        div()
+                            .relative()
+                            .flex()
+                            .flex_col()
+                            .size_full()
+                            .child(scene)
+                            .child(v.clone().cached(gpui::StyleRefinement::default().flex().flex_col().size_full()))
+                            .child(mascot)
+                            .into_any_element()
+                    }
                     None => div().into_any_element(),
                 },
                 PanelId::Docs => match &self.content.docs {
