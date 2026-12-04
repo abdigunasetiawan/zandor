@@ -633,6 +633,11 @@ impl ChatStore {
 
     /// Buka sesi: pastikan langganan direktori & riwayat termuat.
     pub fn open(&mut self, dir: &str, id: &str, cx: &mut Context<Self>) {
+        // Sesi yang belum pernah dibuka butuh engine. Pembukaan ulang (mis. tiap ProjectStore berubah) tidak
+        // membangunkan, agar engine yang baru tertidur tidak langsung terbangun lagi.
+        if !self.dirs.contains_key(id) {
+            super::services::wake(cx);
+        }
         self.dirs.insert(id.to_string(), dir.to_string());
         self.sessions.entry(id.to_string()).or_insert_with(|| ChatState::new(id));
         self.ensure_sub(dir);

@@ -834,6 +834,9 @@ impl ProjectStore {
     }
 
     pub fn select(&mut self, key: Option<String>, session_id: Option<String>, cx: &mut Context<Self>) {
+        if self.selection.key != key || self.selection.session_id != session_id {
+            super::services::wake(cx);
+        }
         if let (Some(k), Some(s)) = (&key, &session_id) {
             if !self.tabs.iter().any(|t| &t.session_id == s) {
                 self.tabs.push(SessionTab { key: k.clone(), session_id: s.clone() });

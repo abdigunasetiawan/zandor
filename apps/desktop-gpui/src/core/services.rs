@@ -264,10 +264,17 @@ pub fn idle_for_cx(cx: &App) -> std::time::Duration {
     cx.try_global::<LastActivity>().map_or(std::time::Duration::ZERO, |l| l.0.elapsed())
 }
 
-/// Catat aktivitas pengguna (klik, ketikan, jendela aktif). Engine yang tertidur langsung dibangunkan.
+/// Catat aktivitas pengguna (klik, gulir, jendela aktif): menunda tidur & memulihkan browser, tetapi TIDAK
+/// membangunkan engine — klik biasa (mis. membuka panel Pemakaian sumber daya) tak butuh engine.
 pub fn touch(cx: &mut App) {
     cx.set_global(LastActivity(std::time::Instant::now()));
     crate::shell::browser::unpark(cx);
+}
+
+/// Bangunkan engine yang tertidur. Dipanggil hanya oleh hal yang benar-benar butuh engine: mengetik, membuka/memilih
+/// sesi, mengirim pesan, tugas otomasi.
+pub fn wake(cx: &mut App) {
+    cx.set_global(LastActivity(std::time::Instant::now()));
     if let Some(h) = cx.try_global::<EngineHandle>() {
         h.0.read(cx).manager.wake();
     }

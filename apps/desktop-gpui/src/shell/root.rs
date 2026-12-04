@@ -57,7 +57,8 @@ impl Root {
         });
         cx.observe(&app, |_, _, cx| cx.notify()).detach();
         cx.observe_keystrokes(move |r, ev, w, cx| {
-            crate::core::services::touch(cx);
+            // mengetik hampir selalu berujung ke engine (composer, perintah) → bangunkan sekarang agar siap saat dikirim
+            crate::core::services::wake(cx);
             let combo = super::command_center::combo(&ev.keystroke);
             if cx.try_global::<super::keys_section::KeyCapture>().is_some_and(|k| k.0) {
                 return; // sedang merekam pintasan baru di Tampilan → Shortcut
