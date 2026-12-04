@@ -122,6 +122,24 @@ fn b64(input: &[u8]) -> String {
     out
 }
 
+/// Rentang `from`/`to` untuk `GET /api/session/:id/diff`. Tanpa `from`, v2 hanya memberi giliran terbaru, padahal
+/// v1 (tanpa `messageID`) memberi seluruh sesi; jadi untuk seluruh sesi kirim pesan pengguna pertama s.d. terakhir.
+/// `message_id` = satu giliran: cukup `from` (v2: `to` ikut MENYERTAKAN giliran pesan itu, jadi tidak dipakai).
+/// None tanpa pesan pengguna = belum ada giliran.
+fn diff_range(users: &[String], message_id: Option<&str>) -> Option<Vec<(&'static str, String)>> {
+    let (from, to) = match message_id {
+        Some(m) => (m.to_string(), None),
+        None => {
+            let first = users.iter().min()?.clone();
+            let last = users.iter().max().filter(|l| **l != first).cloned();
+            (first, last)
+        }
+    };
+    let mut v = vec![("from", from)];
+    v.extend(to.map(|t| ("to", t)));
+    Some(v)
+}
+
 pub fn basic_auth_header(info: &ConnectionInfo) -> String {
     format!("Basic {}", b64(format!("{}:{}", info.username, info.password).as_bytes()))
 }
@@ -773,21 +791,12 @@ impl EngineApi {
         Ok(out)
     }
     fn engine_diff(&self, dir: &str, id: &str, message_id: Option<&str>) -> Result<Vec<SessionFileDiff>> {
-        let mut extra: Vec<(&str, String)> = Vec::new();
-        if let Some(m) = message_id {
-            extra.push(("from", m.to_string()));
-            // Batas akhir giliran: pesan pengguna berikutnya (bila ada).
-            if let Some(next) = self
-                .engine_messages(dir, id)
-                .unwrap_or_default()
-                .iter()
-                .filter(|x| sv(x, "type") == "user" && sv(x, "id").as_str() > m)
-                .map(|x| sv(x, "id"))
-                .min()
-            {
-                extra.push(("to", next));
-            }
-        }
+        let users: Vec<String> = if message_id.is_some() {
+            Vec::new()
+        } else {
+            self.engine_messages(dir, id).unwrap_or_default().iter().filter(|x| sv(x, "type") == "user").map(|x| sv(x, "id")).collect()
+        };
+        let Some(extra) = diff_range(&users, message_id) else { return Ok(Vec::new()) };
         Ok(arr(self.get_at(&format!("/api/session/{id}/diff"), Some(dir), &extra)?)
             .iter()
             .map(|d| SessionFileDiff {
@@ -810,8 +819,10 @@ impl EngineApi {
         let list = self.engine_messages(dir, id).ok()?;
         super::v2::messages_v1(id, &list).into_iter().filter(|m| m.info.created >= t).min_by(|a, b| a.info.id.cmp(&b.info.id)).map(|m| m.info.id)
     }
+    /// Revert v1 selalu memulihkan berkas dari snapshot; di v2 itu harus diminta (`files: true`), kalau tidak
+    /// hanya batas percakapan yang dipindah dan isi berkas tetap versi sesudah giliran.
     fn stage_revert(&self, dir: &str, id: &str, message_id: &str) -> Result<()> {
-        self.post_at(&format!("/api/session/{id}/revert/stage"), Some(dir), json!({ "messageID": message_id })).map(|_| ())
+        self.post_at(&format!("/api/session/{id}/revert/stage"), Some(dir), json!({ "messageID": message_id, "files": true })).map(|_| ())
     }
     pub fn revert(&self, dir: &str, id: &str, message_id: &str) -> Result<()> {
         let acp = super::acp::host();
@@ -1178,6 +1189,15 @@ mod tests {
     fn auth() {
         let i = ConnectionInfo { url: "x".into(), username: "opencode".into(), password: "pw".into() };
         assert_eq!(basic_auth_header(&i), "Basic b3BlbmNvZGU6cHc=");
+    }
+    #[test]
+    fn rentang_diff_v2() {
+        let u: Vec<String> = ["msg_a", "msg_c", "msg_e"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(diff_range(&u, None).unwrap(), vec![("from", "msg_a".into()), ("to", "msg_e".into())], "seluruh sesi");
+        assert_eq!(diff_range(&u, Some("msg_c")).unwrap(), vec![("from", "msg_c".to_string())], "satu giliran saja");
+        assert_eq!(diff_range(&u, Some("msg_e")).unwrap(), vec![("from", "msg_e".to_string())]);
+        assert_eq!(diff_range(&u[..1], None).unwrap(), vec![("from", "msg_a".to_string())]);
+        assert!(diff_range(&[], None).is_none(), "sesi tanpa pesan: tidak ada diff");
     }
     #[test]
     fn url_lokasi_v2() {

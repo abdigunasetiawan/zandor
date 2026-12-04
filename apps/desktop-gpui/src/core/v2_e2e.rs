@@ -33,6 +33,9 @@ fn e2e_engine_v2() {
     let _ = std::fs::remove_dir_all(&root);
     let work = root.join("work");
     std::fs::create_dir_all(&work).unwrap();
+    if std::env::var("ZANDOR_E2E_GIT").is_ok() {
+        let _ = std::process::Command::new("git").args(["init", "-q"]).current_dir(&work).status();
+    }
     // Data aplikasi Zandor (konteks, rekaman system prompt) ke folder uji, bukan %APPDATA%.
     unsafe { std::env::set_var("APPDATA", root.join("appdata")) };
     let mut cfg = json!({
@@ -155,7 +158,11 @@ fn e2e_engine_v2() {
     // Judul, sesi tunggal, diff, berkas, perintah.
     api.rename_session(&dir, &s.id, "Judul baru").unwrap();
     assert_eq!(api.get_session(&dir, &s.id).unwrap().title, "Judul baru");
-    let _ = api.session_diff(&dir, &s.id).unwrap();
+    let all = api.session_diff(&dir, &s.id).unwrap();
+    let turn = api.session_diff_for(&dir, &s.id, Some(&user.info.id)).unwrap();
+    eprintln!("diff sesi: {:?}\ndiff giliran: {:?}", all.iter().map(|d| (&d.file, d.additions, d.deletions, &d.status)).collect::<Vec<_>>(), turn.iter().map(|d| (&d.file, d.additions)).collect::<Vec<_>>());
+    assert!(turn.iter().any(|d| d.file.ends_with("catatan.txt")), "diff giliran memuat berkas yang ditulis");
+    assert!(all.iter().any(|d| d.file.ends_with("catatan.txt")), "diff seluruh sesi memuat berkas yang ditulis");
     std::fs::write(work.join("contoh.txt"), "x").unwrap();
     assert!(api.list_files(&dir, "").unwrap().iter().any(|f| f.name == "contoh.txt"));
     assert!(api.find_files(&dir, "contoh", 10).unwrap().iter().any(|f| f.ends_with("contoh.txt")));
@@ -185,6 +192,18 @@ fn e2e_engine_v2() {
     if let Some(m) = api.list_messages(&dir, &f.id).unwrap().last() {
         api.delete_message(&dir, &f.id, &m.info.id).unwrap();
         assert!(api.list_messages(&dir, &f.id).unwrap().len() < before);
+        // UI harus ikut membuang pesan itu dan sesudahnya (revert.committed → MessagesTruncated dari pesan itu).
+        let want = EngineEvent::MessagesTruncated { session_id: f.id.clone(), from: m.info.id.clone() };
+        let mut seen = false;
+        for _ in 0..30 {
+            if events.lock().unwrap().contains(&want) {
+                seen = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let got: Vec<_> = events.lock().unwrap().iter().filter(|e| e.name() == "MessagesTruncated").cloned().collect();
+        assert!(seen, "event pemotongan pesan: {got:?}");
     }
     api.delete_session(&dir, &f.id).unwrap();
     api.delete_session(&dir, &s.id).unwrap();

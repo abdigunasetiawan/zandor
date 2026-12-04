@@ -183,6 +183,9 @@ pub enum SessionRunStatus {
 pub enum EngineEvent {
     MessageUpdated(MessageInfo),
     MessageRemoved { session_id: String, message_id: String },
+    /// Pesan `from` dan semua sesudahnya dibuang (engine v2: `session.revert.committed`, mis. prompt baru setelah
+    /// rewind). v1 mengirim `message.removed` per pesan; v2 hanya batasnya.
+    MessagesTruncated { session_id: String, from: String },
     PartUpdated(MessagePart),
     PartRemoved { session_id: String, message_id: String, part_id: String },
     PartDelta { session_id: String, message_id: String, part_id: String, field: String, delta: String },
@@ -205,6 +208,7 @@ impl EngineEvent {
         match self {
             MessageUpdated(_) => "MessageUpdated",
             MessageRemoved { .. } => "MessageRemoved",
+            MessagesTruncated { .. } => "MessagesTruncated",
             PartUpdated(_) => "PartUpdated",
             PartRemoved { .. } => "PartRemoved",
             PartDelta { .. } => "PartDelta",
@@ -225,6 +229,7 @@ impl EngineEvent {
         Some(match self {
             MessageUpdated(i) => &i.session_id,
             MessageRemoved { session_id, .. }
+            | MessagesTruncated { session_id, .. }
             | PartRemoved { session_id, .. }
             | PartDelta { session_id, .. }
             | SessionStatus { session_id, .. }
@@ -487,6 +492,7 @@ pub fn to_engine_event(raw: &Value) -> Option<EngineEvent> {
     Some(match ty {
         "message.updated" => MessageUpdated(to_message_info(p.get("info"))?),
         "message.removed" => MessageRemoved { session_id: ne(p, "sessionID")?, message_id: ne(p, "messageID")? },
+        "zandor.messages.truncated" => MessagesTruncated { session_id: ne(p, "sessionID")?, from: ne(p, "messageID")? },
         "message.part.updated" => PartUpdated(to_part(p.get("part"))?),
         "message.part.removed" => PartRemoved {
             session_id: ne(p, "sessionID")?,

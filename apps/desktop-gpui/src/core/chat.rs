@@ -128,6 +128,12 @@ impl ChatState {
                 }
                 self.messages.retain(|m| m.info.id != *message_id);
             }
+            EngineEvent::MessagesTruncated { session_id, from } => {
+                if *session_id != sid {
+                    return false;
+                }
+                self.messages.retain(|m| m.info.id.as_str() < from.as_str());
+            }
             EngineEvent::PartUpdated(part) => {
                 if part.session_id != sid {
                     return false;

@@ -181,6 +181,15 @@ fn tool_state(name: &str, item: &Value) -> Value {
     if let Some(s) = meta.get("sessionID").cloned() {
         meta.entry("sessionId").or_insert(s);
     }
+    // v1 `write` memberi `metadata.exists`; v2 tidak, tetapi keluarannya membedakan berkas baru ("Created file …")
+    // dari menimpa ("Wrote file …"). Rewind di folder tanpa git butuh tanda ini untuk menghapus berkas baru.
+    if name == "write" && !meta.contains_key("exists") {
+        match o.get("output").and_then(Value::as_str) {
+            Some(t) if t.starts_with("Created file") => drop(meta.insert("exists".into(), json!(false))),
+            Some(t) if t.starts_with("Wrote file") => drop(meta.insert("exists".into(), json!(true))),
+            _ => {}
+        }
+    }
     if name == "shell"
         && let Some(d) = st.pointer("/input/description").and_then(Value::as_str)
     {
@@ -269,7 +278,7 @@ pub fn info_v1(session: &str, m: &Value, parent: Option<&str>) -> Option<Value> 
             }
         }
         if let Some(e) = m.get("error").filter(|e| !e.is_null()) {
-            let name = e.get("type").and_then(Value::as_str).unwrap_or("UnknownError");
+            let name = error_name(e.get("type").and_then(Value::as_str).unwrap_or("UnknownError"));
             let msg = e.get("message").and_then(Value::as_str).or_else(|| e.as_str()).unwrap_or(name);
             o["error"] = json!({ "name": name, "data": { "message": msg } });
             if t.get("completed").is_none() {
@@ -278,6 +287,15 @@ pub fn info_v1(session: &str, m: &Value, parent: Option<&str>) -> Option<Value> 
         }
     }
     Some(o)
+}
+
+/// Nama galat v2 → nama v1 yang dikenali UI. Pembatalan (tolak izin, tombol berhenti) di v2 bertipe `aborted`;
+/// UI v1 menampilkannya sebagai "Dibatalkan" dan tidak menandainya sebagai galat yang perlu perhatian.
+fn error_name(v2: &str) -> &str {
+    match v2 {
+        "aborted" => "MessageAbortedError",
+        other => other,
+    }
 }
 
 fn guess_mime(name: &str) -> &'static str {
@@ -615,7 +633,7 @@ impl EventConv {
             "session.execution.succeeded" | "session.execution.interrupted" => out.push(ev("session.status", json!({ "sessionID": sid, "status": { "type": "idle" } }))),
             "session.execution.failed" => {
                 let msg = d.pointer("/error/message").and_then(Value::as_str).unwrap_or("galat engine");
-                let name = d.pointer("/error/type").and_then(Value::as_str).unwrap_or("UnknownError");
+                let name = error_name(d.pointer("/error/type").and_then(Value::as_str).unwrap_or("UnknownError"));
                 out.push(ev("session.error", json!({ "sessionID": sid, "error": { "name": name, "data": { "message": msg } } })));
                 out.push(ev("session.status", json!({ "sessionID": sid, "status": { "type": "idle" } })));
             }
@@ -751,7 +769,14 @@ impl EventConv {
                 let m = d.pointer("/revert/messageID").cloned().unwrap_or(Value::Null);
                 out.push(ev("session.updated", json!({ "sessionID": sid, "info": { "id": sid, "revert": { "messageID": m } } })));
             }
-            "session.revert.cleared" | "session.revert.committed" => out.push(ev("session.updated", json!({ "sessionID": sid, "info": { "id": sid } }))),
+            "session.revert.cleared" => out.push(ev("session.updated", json!({ "sessionID": sid, "info": { "id": sid } }))),
+            "session.revert.committed" => {
+                // Pesan yang di-rewind dibuang permanen (v1: `message.removed` per pesan). Buang dulu, baru tanda revert.
+                if let Some(to) = d.get("to").and_then(Value::as_str) {
+                    out.push(ev("zandor.messages.truncated", json!({ "sessionID": sid, "messageID": to })));
+                }
+                out.push(ev("session.updated", json!({ "sessionID": sid, "info": { "id": sid } })));
+            }
             "permission.asked" => out.push(ev("permission.asked", permission_v1(&d))),
             "permission.replied" => out.push(ev("permission.replied", json!({ "sessionID": sid, "requestID": sv(&d, "requestID"), "reply": sv(&d, "reply") }))),
             "form.created" => {
@@ -847,6 +872,20 @@ mod tests {
             }
             k => panic!("{k:?}"),
         }
+        let batal = json!({"id":"msg_8","time":{"created":1},"type":"assistant","content":[],"error":{"type":"aborted","message":"Step interrupted"}});
+        let v = to_message(&message_v1("s", &batal, None).unwrap()).unwrap();
+        assert_eq!(v.info.error.as_ref().unwrap().name, "MessageAbortedError", "pembatalan v2 tampil sebagai Dibatalkan");
+    }
+
+    #[test]
+    fn write_v2_bisa_di_rewind_tanpa_git() {
+        let tulis = |id: &str, out: &str| json!({"type":"tool","id":id,"name":"write","state":{"status":"completed","input":{"content":"halo\n","path":"C:\\k\\a.txt"},"content":[{"type":"text","text":out}],"metadata":{"truncated":false}},"time":{"created":1,"ran":2,"completed":3}});
+        let m = json!({"id":"msg_5","time":{"created":1},"type":"assistant","content":[tulis("c1", "Created file successfully: a.txt"), tulis("c2", "Wrote file successfully: a.txt")]});
+        let v = to_message(&message_v1("s", &m, None).unwrap()).unwrap();
+        let ch = crate::core::rewind::changes_from_messages(&[v], "msg_5");
+        assert_eq!(ch.len(), 2);
+        assert_eq!((ch[0].status.as_str(), ch[0].patch.is_empty()), ("added", false), "berkas baru: patch tambah-semua agar rewind menghapusnya");
+        assert_eq!((ch[1].status.as_str(), ch[1].patch.is_empty()), ("modified", true), "menimpa berkas lama: isi lama tidak diketahui");
     }
 
     #[test]
