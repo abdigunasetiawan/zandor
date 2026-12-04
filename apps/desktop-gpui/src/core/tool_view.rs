@@ -539,6 +539,50 @@ pub fn count_steps(process: &[&MessagePart]) -> usize {
     process.iter().filter(|p| is_process_part(p)).count()
 }
 
+/// Satu potong linimasa proses giliran (gaya t3code): narasi agent di antara langkah, atau kelompok langkah berurutan.
+#[derive(Debug)]
+pub enum Segment<'a> {
+    Text(&'a MessagePart),
+    Work(Vec<&'a MessagePart>),
+}
+
+/// Teks narasi yang terlihat pengguna (bukan sintetis/kosong).
+pub fn is_narration(p: &MessagePart) -> bool {
+    matches!(&p.kind, PartKind::Text { text, synthetic: false } if !text.trim().is_empty())
+}
+
+/// Pecah bagian proses jadi narasi dan kelompok langkah, sesuai urutan kejadian. Part lain (berkas, sintetis) dilewati.
+pub fn segments<'a>(parts: &[&'a MessagePart]) -> Vec<Segment<'a>> {
+    let mut out: Vec<Segment<'a>> = vec![];
+    for p in parts {
+        if is_narration(p) {
+            out.push(Segment::Text(p));
+        } else if is_process_part(p) {
+            match out.last_mut() {
+                Some(Segment::Work(v)) => v.push(p),
+                _ => out.push(Segment::Work(vec![p])),
+            }
+        }
+    }
+    out
+}
+
+/// Alasan singkat langkah gagal (status error atau kode keluar ≠ 0); None bila tidak gagal.
+pub fn step_failure(p: &MessagePart) -> Option<String> {
+    let PartKind::Tool { tool, state, .. } = &p.kind else { return None };
+    if state.status == ToolStatus::Error {
+        let e = state.error.clone().unwrap_or_default();
+        let first = e.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").to_string();
+        return Some(first.chars().take(80).collect());
+    }
+    let v = describe_tool(tool, state);
+    v.exit.filter(|x| *x != 0).map(|x| format!("exit {x}"))
+}
+
+pub fn count_failed(parts: &[&MessagePart]) -> usize {
+    parts.iter().filter(|p| step_failure(p).is_some()).count()
+}
+
 pub fn elapsed_seconds(ms: f64) -> u64 {
     (ms / 1000.).floor().max(0.) as u64
 }
@@ -643,6 +687,30 @@ mod tests {
     fn part(id: &str, tool: &str, state: ToolState) -> MessagePart {
         MessagePart { id: id.into(), message_id: "m1".into(), session_id: "s1".into(), kind: PartKind::Tool { tool: tool.into(), call_id: "c1".into(), state } }
     }
+    fn text(id: &str, s: &str) -> MessagePart {
+        MessagePart { id: id.into(), message_id: "m1".into(), session_id: "s1".into(), kind: PartKind::Text { text: s.into(), synthetic: false } }
+    }
+
+    #[test]
+    fn linimasa_narasi_dan_kelompok_langkah() {
+        let (a, b) = (part("t1", "read", st(json!({"filePath": "a.rs"}), None, None)), part("t2", "grep", st(json!({"pattern": "x"}), None, None)));
+        let (n1, kosong) = (text("x1", "Saya cek dulu."), text("x2", "  \n"));
+        let c = part("t3", "bash", st(json!({"command": "cargo test"}), Some(json!({"exit": 101})), None));
+        let parts = [&a, &kosong, &b, &n1, &c];
+        let segs = segments(&parts);
+        assert_eq!(segs.len(), 3);
+        assert!(matches!(&segs[0], Segment::Work(v) if v.len() == 2));
+        assert!(matches!(&segs[1], Segment::Text(p) if p.id == "x1"));
+        assert!(matches!(&segs[2], Segment::Work(v) if v.len() == 1));
+        assert_eq!(step_failure(&c).as_deref(), Some("exit 101"));
+        assert_eq!(step_failure(&a), None);
+        let mut e = st(json!({}), None, None);
+        e.status = ToolStatus::Error;
+        e.error = Some("\nberkas tidak ada\ndetail".into());
+        assert_eq!(step_failure(&part("t4", "read", e)).as_deref(), Some("berkas tidak ada"));
+        assert_eq!(count_failed(&parts), 1);
+    }
+
     const EDIT_DIFF: &str = "Index: C:\\w\\a.txt\n===================================================================\n--- C:\\w\\a.txt\n+++ C:\\w\\a.txt\n@@ -1,5 +1,5 @@\n satu\n-dua\n+DUA-BARU\n tiga\n empat\n lima\n";
 
     #[test]

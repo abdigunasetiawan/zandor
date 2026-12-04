@@ -441,6 +441,27 @@
         }
       }
     },
+    "chatProcess": {
+      "type": "string",
+      "title": "Proses kerja agent",
+      "description": "Seberapa banyak langkah kerja agent (berpikir, membaca berkas, menjalankan perintah) yang tampil di chat.",
+      "enum": [
+        "detail",
+        "compact",
+        "hidden"
+      ],
+      "default": "compact",
+      "x-zandor": {
+        "titleKey": "settings.chatProcess",
+        "descriptionKey": "settings.chatProcessBody",
+        "group": "chat",
+        "enumLabelKeys": {
+          "detail": "settings.chatProcess.detail",
+          "compact": "settings.chatProcess.compact",
+          "hidden": "settings.chatProcess.hidden"
+        }
+      }
+    },
     "chatBubbleUser": {
       "type": "boolean",
       "title": "Gelembung pesan Anda",

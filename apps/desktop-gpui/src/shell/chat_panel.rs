@@ -8,7 +8,7 @@ use crate::core::types::*;
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
 use crate::ui::{
-    badge, card, icon, icon_button, surface, working, BadgeTone, ButtonVariant, ControlSize, IconSize,
+    card, icon, icon_button, surface, working, ButtonVariant, ControlSize, IconSize,
     InputSubmit, SurfaceKind, TextInput, TypeExt,
 };
 use gpui::{

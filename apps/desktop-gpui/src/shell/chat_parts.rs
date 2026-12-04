@@ -82,16 +82,6 @@ fn changes(t: &Theme, adds: Option<u32>, dels: Option<u32>) -> Option<gpui::Div>
     )
 }
 
-fn chip(t: &Theme, text: String, bad: bool) -> gpui::Div {
-    div()
-        .px(t.space(2))
-        .rounded_full()
-        .bg(t.colors.hover)
-        .text_color(if bad { t.colors.danger } else { t.colors.fg_muted })
-        .whitespace_nowrap()
-        .child(text)
-}
-
 pub(super) fn fmt_secs(i: &I18n, s: u64) -> String {
     if s >= 60 { i.tp("time.minsec", &[("m", &(s / 60).to_string()), ("s", &(s % 60).to_string())]) } else { i.tp("time.sec", &[("s", &s.to_string())]) }
 }
@@ -111,20 +101,6 @@ fn finished(i: &I18n, st: &ToolState) -> Option<(String, String)> {
     Some((i.tp("tool.finished", &[("at", &at), ("dur", &dur)]), i.tp("tool.finishedTitle", &[("at", &at), ("dur", &dur)])))
 }
 
-fn status_el(t: &Theme, i: &I18n, pid: &str, s: ToolStatus) -> AnyElement {
-    let label = i.t(match s {
-        ToolStatus::Pending => "chat.tool.pending",
-        ToolStatus::Running => "chat.tool.running",
-        ToolStatus::Completed => "chat.tool.completed",
-        ToolStatus::Error => "chat.tool.error",
-    });
-    match s {
-        ToolStatus::Error => badge(label).tone(BadgeTone::Danger).into_any_element(),
-        ToolStatus::Completed => div().flex_none().text_color(t.colors.fg_subtle).child(icon("check").size(IconSize::Sm)).into_any_element(),
-        _ => working(SharedString::from(format!("tw-{pid}"))).variant(WorkingVariant::Grid).size(WorkingSize::Sm).into_any_element(),
-    }
-}
-
 fn label(t: &Theme, s: String) -> gpui::Div {
     div().small(t).text_color(t.colors.fg_subtle).child(s)
 }
@@ -139,7 +115,7 @@ fn body(t: &Theme, i: &I18n, pid: &str, tool: &str, st: &ToolState, v: &ToolView
     let err = st.error.clone().unwrap_or_default();
     let id = |k: &str| SharedString::from(format!("tb-{pid}-{k}"));
     let json = || serde_json::to_string_pretty(&serde_json::Value::Object(input.clone())).unwrap_or_default();
-    let mut col = div().flex().flex_col().gap(t.space(1)).p(t.space(2)).border_t_1().border_color(t.colors.border).text_color(t.colors.fg_muted);
+    let mut col = div().flex().flex_col().gap(t.space(1)).p(t.space(2)).text_color(t.colors.fg_muted);
     if v.kind == ToolKind::Write && st.metadata.as_ref().and_then(|m| m.get("exists")).and_then(|x| x.as_bool()) == Some(false) {
         col = col.child(label(t, i.t("tool.newFile")));
     }
@@ -243,64 +219,112 @@ fn single_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// ToolCard.
-pub(super) fn tool_card(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, p: &MessagePart, tool: &str, st: &ToolState, open: bool) -> AnyElement {
+/// Mode tampilan proses agent (pengaturan `chatProcess`): Detail, Ringkas (bawaan), Sembunyi.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProcMode {
+    Detail,
+    Compact,
+    Hidden,
+}
+
+impl ProcMode {
+    pub(crate) fn parse(s: &str) -> Self {
+        match s {
+            "detail" => Self::Detail,
+            "hidden" => Self::Hidden,
+            _ => Self::Compact,
+        }
+    }
+    pub(crate) fn current(cx: &App) -> Self {
+        Self::parse(&crate::core::settings::SettingsStore::global(cx).read(cx).str("chatProcess"))
+    }
+}
+
+/// Status buka/tutup yang bertahan walau bawaannya berubah (mis. giliran selesai): `+kunci` dipaksa buka, `-kunci` dipaksa
+/// tutup, selain itu mengikuti bawaan.
+fn is_open(expanded: &HashSet<String>, key: &str, default: bool) -> bool {
+    if expanded.contains(&format!("+{key}")) {
+        true
+    } else if expanded.contains(&format!("-{key}")) {
+        false
+    } else {
+        default
+    }
+}
+
+fn toggle_open(me: &WeakEntity<ChatPanel>, key: String, now_open: bool) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
+    let me = me.clone();
+    move |_, _, cx| {
+        let key = key.clone();
+        me.update(cx, |s, cx| {
+            s.expanded.remove(&format!("+{key}"));
+            s.expanded.remove(&format!("-{key}"));
+            s.expanded.insert(format!("{}{key}", if now_open { "-" } else { "+" }));
+            cx.notify();
+        })
+        .ok();
+    }
+}
+
+/// Baris langkah ringkas (ikon · label · target · meta · status), tinggi seragam. `fail` mewarnai ikon dengan warna bahaya.
+fn step_line(t: &Theme, id: String, ic: &'static str, fail: bool) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(SharedString::from(id))
+        .flex()
+        .w_full()
+        .min_w_0()
+        .items_center()
+        .gap(t.space(2))
+        .h(t.rem(rem::CONTROL_SM))
+        .px(t.space(1))
+        .rounded(t.rem(rem::RADIUS_SM))
+        .text_color(t.colors.fg_muted)
+        .cursor_pointer()
+        .hover(|s| s.bg(t.colors.hover))
+        .child(div().flex_none().text_color(if fail { t.colors.danger } else { t.colors.fg_muted }).child(icon(ic).size(IconSize::Sm)))
+}
+
+/// Isi langkah yang dibuka: menjorok sejajar teks label, tinggi terbatas dengan gulir (di dalam `body`).
+fn step_detail(t: &Theme, el: AnyElement) -> gpui::Div {
+    div().ml(t.space(5)).mt(t.space(1)).mb(t.space(2)).rounded(t.rem(rem::RADIUS_MD)).border_1().border_color(t.colors.border).bg(t.colors.surface).child(el)
+}
+
+/// Satu langkah tool sebagai baris (gaya t3code). Klik membuka rincian (diff, perintah + keluaran, hasil pencarian).
+#[allow(clippy::too_many_arguments)]
+fn tool_row(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, p: &MessagePart, tool: &str, st: &ToolState, expanded: &HashSet<String>, dir: &str, live: bool) -> AnyElement {
     let v = tv::describe_tool(tool, st);
-    let web = tool == "websearch" || tool == "codesearch";
-    let file = if matches!(v.kind, ToolKind::Read | ToolKind::Edit | ToolKind::Write) { v.path.as_ref().map(|x| x.full.clone()).unwrap_or_default() } else { String::new() };
-    let range = v.range.map(|(f, to, total)| match total {
-        Some(tt) => i.tp("tool.linesOf", &[("from", &f.to_string()), ("to", &to.to_string()), ("total", &tt.to_string())]),
-        None => i.tp("tool.lines", &[("from", &f.to_string()), ("to", &to.to_string())]),
-    });
-    let failed_exit = v.exit.is_some_and(|e| e != 0);
-    let fin = finished(i, st);
-    let pid = p.id.clone();
-    let me2 = me.clone();
-    let target: AnyElement = match &v.path {
-        Some(sp) => file_path(t, sp).into_any_element(),
-        None => div().truncate().child(single_line(&v.target)).into_any_element(),
+    let open = expanded.contains(&p.id);
+    let fail = tv::step_failure(p);
+    let step = tv::step_of_in(p, dir);
+    let label = step.as_ref().map(|s| i.tp(s.key, &[("tool", tool)])).unwrap_or_else(|| tool.to_string());
+    let target: AnyElement = match step.as_ref().and_then(|s| s.path.clone()) {
+        Some(sp) => file_path(t, &sp).into_any_element(),
+        None => div().truncate().child(single_line(&step.map(|s| s.detail).unwrap_or_else(|| v.target.clone()))).into_any_element(),
     };
-    let mut meta = div().flex().flex_none().items_center().gap(t.space(2)).font_family(t.font_code.clone());
-    if let Some(r) = range {
-        meta = meta.child(chip(t, r, false));
+    let mut meta = div().flex().flex_none().items_center().gap(t.space(2)).small(t).text_color(t.colors.fg_subtle);
+    if let Some((f, to, total)) = v.range {
+        meta = meta.child(match total {
+            Some(tt) => i.tp("tool.linesOf", &[("from", &f.to_string()), ("to", &to.to_string()), ("total", &tt.to_string())]),
+            None => i.tp("tool.lines", &[("from", &f.to_string()), ("to", &to.to_string())]),
+        });
     }
     if let Some(c) = changes(t, v.adds, v.dels) {
         meta = meta.child(c);
     }
-    if let Some(c) = v.count {
-        if v.kind == ToolKind::Search {
-            meta = meta.child(chip(t, i.tp("tool.matches", &[("n", &c.to_string())]), false));
-        } else if v.kind == ToolKind::Plan {
-            meta = meta.child(chip(t, i.tp("tool.items", &[("n", &c.to_string())]), false));
-        }
+    match (v.kind, v.count) {
+        (ToolKind::Search, Some(c)) => meta = meta.child(i.tp("tool.matches", &[("n", &c.to_string())])),
+        (ToolKind::Plan, Some(c)) => meta = meta.child(i.tp("tool.items", &[("n", &c.to_string())])),
+        _ => {}
     }
     if let Some(a) = &v.agent {
-        meta = meta.child(chip(t, a.clone(), false));
+        meta = meta.child(a.clone());
     }
-    if failed_exit {
-        meta = meta.child(chip(t, i.tp("tool.exit", &[("code", &v.exit.unwrap_or(0).to_string())]), true));
-    }
-    if let Some((txt, title)) = fin {
-        meta = meta.child(
-            div()
-                .id(SharedString::from(format!("tf-{}", p.id)))
-                .text_color(t.colors.fg_subtle)
-                .tooltip(crate::ui::tooltip::text_tooltip(title.into()))
-                .child(txt),
-        );
-    }
-    let head = div()
-        .id(SharedString::from(format!("ts-{}", p.id)))
-        .flex()
-        .flex_1()
-        .min_w_0()
-        .items_center()
-        .gap(t.space(2))
-        .px(t.space(2))
-        .h(t.rem(rem::CONTROL_MD)) // tinggi sama untuk semua langkah proses (Thinking dan tool), apa pun isinya
-        .rounded(t.rem(rem::RADIUS_MD))
-        .cursor_pointer()
-        .hover(|s| s.bg(t.colors.hover))
+    let running = matches!(st.status, ToolStatus::Pending | ToolStatus::Running);
+    let pid = p.id.clone();
+    let me2 = me.clone();
+    let group = SharedString::from(format!("step-{}", p.id));
+    let mut row = step_line(t, format!("ts-{}", p.id), tv::kind_icon(v.kind), fail.is_some())
+        .group(group.clone())
         .on_click(move |_, _, cx| {
             let pid = pid.clone();
             me2.update(cx, |s, cx| {
@@ -311,28 +335,47 @@ pub(super) fn tool_card(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, p: &Mes
             })
             .ok();
         })
-        .child(div().flex_none().text_color(t.colors.fg_muted).child(icon(tv::kind_icon(v.kind)).size(IconSize::Sm)))
-        .child(div().flex_none().font_family(t.font_code.clone()).text_color(t.colors.fg_muted).child(if web { i.t("chat.webSearch") } else { tool.to_string() }))
-        .child(div().flex_1().min_w_0().small(t).text_color(t.colors.fg).overflow_hidden().child(target))
-        .child(meta.small(t))
-        .child(status_el(t, i, &p.id, st.status))
-        .child(div().flex_none().text_color(t.colors.fg_muted).child(icon(if open { "chevron_down" } else { "chevron_right" }).size(IconSize::Sm)));
-    let mut row = div().flex().items_center().gap(t.space(1)).min_w_0().child(head);
+        .when_some(finished(i, st), |d, (_, title)| d.tooltip(crate::ui::tooltip::text_tooltip(title.into())))
+        .child(div().flex_none().text_color(t.colors.fg).child(label))
+        .child(div().flex_1().min_w_0().small(t).overflow_hidden().child(target))
+        .child(meta);
+    if let Some(reason) = &fail {
+        row = row.child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(t.space(1))
+                .max_w(t.rem(16.))
+                .small(t)
+                .text_color(t.colors.danger)
+                .child(icon("close").size(IconSize::Sm))
+                .child(div().truncate().child(if reason.is_empty() { i.t("chat.tool.error") } else { reason.clone() })),
+        );
+    } else if running && live {
+        row = row.child(working(SharedString::from(format!("tw-{}", p.id))).variant(WorkingVariant::Grid).size(WorkingSize::Sm));
+    }
+    // Aksi berkas (buka / lihat diff) muncul saat baris di-hover.
+    let file = if matches!(v.kind, ToolKind::Read | ToolKind::Edit | ToolKind::Write) { v.path.as_ref().map(|x| x.full.clone()).unwrap_or_default() } else { String::new() };
     // Path dari agent ACP bisa relatif/berbentuk `/C:/...` (transkrip lama): normalkan sebelum dibuka.
     let file = if file.is_empty() { file } else { crate::core::acp::convert::absolute_path(&file, "") };
+    let mut acts = div().flex().flex_none().items_center().opacity(0.).group_hover(group, |s| s.opacity(1.));
+    let mut has_acts = false;
     if !file.is_empty() {
         let name = file.rsplit(['\\', '/']).next().unwrap_or(&file).to_string();
         let f = file.clone();
-        row = row.child(
+        has_acts = true;
+        acts = acts.child(
             icon_button(SharedString::from(format!("to-{}", p.id)), "external_link", i.tp("doc.open", &[("name", &name)]))
                 .size(ControlSize::Sm)
                 .variant(ButtonVariant::Ghost)
                 .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
                     if std::path::Path::new(&f).is_file() {
                         crate::shell::docs_panel::DocsState::global(cx).update(cx, |d, cx| d.open_file(f.clone(), cx));
                     } else {
                         let title = cx.global::<I18n>().t("doc.outside");
-                        crate::ui::Toasts::show(crate::ui::ToastInput { title: title.into(), description: None, tone: crate::ui::ToastTone::Warning, timeout_ms: None, action: None }, cx);
+                        crate::ui::Toasts::show(crate::ui::ToastInput { tone: crate::ui::ToastTone::Warning, ..crate::ui::ToastInput::new(title) }, cx);
                     }
                 }),
         );
@@ -340,25 +383,83 @@ pub(super) fn tool_card(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, p: &Mes
     if !file.is_empty() && v.kind == ToolKind::Edit && st.status == ToolStatus::Completed {
         if let Some(d) = v.diff.clone().filter(|d| !d.is_empty()) {
             let f = file.clone();
-            row = row.child(
-                icon_button(SharedString::from(format!("tdiff-{}", p.id)), "diff", i.t("diff.open")).size(ControlSize::Sm).variant(ButtonVariant::Ghost).on_click(move |_, _, cx| {
-                    if std::path::Path::new(&f).is_file() {
-                        crate::shell::docs_panel::DocsState::global(cx).update(cx, |s, cx| s.open_diff(f.clone(), d.clone(), cx));
-                    } else {
-                        let title = cx.global::<I18n>().t("doc.outside");
-                        crate::ui::Toasts::show(crate::ui::ToastInput { tone: crate::ui::ToastTone::Warning, ..crate::ui::ToastInput::new(title) }, cx);
-                    }
-                }),
-            );
+            has_acts = true;
+            acts = acts.child(icon_button(SharedString::from(format!("tdiff-{}", p.id)), "diff", i.t("diff.open")).size(ControlSize::Sm).variant(ButtonVariant::Ghost).on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                if std::path::Path::new(&f).is_file() {
+                    crate::shell::docs_panel::DocsState::global(cx).update(cx, |s, cx| s.open_diff(f.clone(), d.clone(), cx));
+                } else {
+                    let title = cx.global::<I18n>().t("doc.outside");
+                    crate::ui::Toasts::show(crate::ui::ToastInput { tone: crate::ui::ToastTone::Warning, ..crate::ui::ToastInput::new(title) }, cx);
+                }
+            }));
         }
     }
-    crate::ui::card(t, crate::ui::SurfaceKind::Inset)
+    if has_acts {
+        row = row.child(acts);
+    }
+    div().flex().flex_col().min_w_0().child(row).when(open, |d| d.child(step_detail(t, body(t, i, &p.id, tool, st, &v)))).into_any_element()
+}
+
+/// Langkah "Berpikir": baris; isi lengkap tampil saat dibuka (mode Detail: terbuka sejak awal).
+fn think_row(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, p: &MessagePart, text: &str, expanded: &HashSet<String>, mode: ProcMode) -> AnyElement {
+    let key = format!("think:{}", p.id);
+    let open = is_open(expanded, &key, mode == ProcMode::Detail);
+    let preview = single_line(text.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or(""));
+    let row = step_line(t, format!("rs-{}", p.id), "brain", false)
+        .on_click(toggle_open(me, key, open))
+        .child(div().flex_none().text_color(t.colors.fg).child(i.t("chat.thinking")))
+        .when(!open, |d| d.child(div().flex_1().min_w_0().truncate().small(t).text_color(t.colors.fg_subtle).child(preview)));
+    div()
         .flex()
         .flex_col()
-        .w_full()
+        .min_w_0()
         .child(row)
-        .when(open, |d| d.child(body(t, i, &p.id, tool, st, &v)))
+        .when(open, |d| d.child(div().ml(t.space(5)).mt(t.space(1)).mb(t.space(2)).pl(t.space(3)).border_l_2().border_color(t.colors.border).small(t).text_color(t.colors.fg_muted).child(text.to_string())))
         .into_any_element()
+}
+
+/// Satu langkah proses (berpikir atau tool) sebagai baris.
+fn step_el(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, p: &MessagePart, expanded: &HashSet<String>, dir: &str, live: bool, mode: ProcMode) -> Option<AnyElement> {
+    match &p.kind {
+        PartKind::Reasoning { text } if !text.is_empty() => Some(think_row(t, i, me, p, text, expanded, mode)),
+        PartKind::Tool { tool, state, .. } => Some(tool_row(t, i, me, p, tool, state, expanded, dir, live)),
+        _ => None,
+    }
+}
+
+/// Kelompok langkah berurutan. Lebih dari satu langkah → kepala ringkasan "n langkah · tally · n gagal" yang bisa
+/// dilipat; satu langkah cukup barisnya sendiri.
+#[allow(clippy::too_many_arguments)]
+fn work_group(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, parts: &[&MessagePart], default_open: bool, expanded: &HashSet<String>, dir: &str, live: bool, mode: ProcMode) -> AnyElement {
+    let rows: Vec<AnyElement> = parts.iter().filter_map(|p| step_el(t, i, me, p, expanded, dir, live, mode)).collect();
+    let steps = tv::count_steps(parts);
+    if steps <= 1 {
+        return div().flex().flex_col().children(rows).into_any_element();
+    }
+    let gid = parts.first().map(|p| p.id.clone()).unwrap_or_default();
+    let key = format!("grp:{gid}");
+    let open = is_open(expanded, &key, default_open);
+    let failed = tv::count_failed(parts);
+    let head = div()
+        .id(SharedString::from(format!("wg-{gid}")))
+        .flex()
+        .w_full()
+        .min_w_0()
+        .items_center()
+        .gap(t.space(2))
+        .h(t.rem(rem::CONTROL_SM))
+        .px(t.space(1))
+        .rounded(t.rem(rem::RADIUS_SM))
+        .text_color(t.colors.fg_muted)
+        .cursor_pointer()
+        .hover(|s| s.bg(t.colors.hover).text_color(t.colors.fg))
+        .on_click(toggle_open(me, key, open))
+        .child(div().flex_none().child(icon(if open { "chevron_down" } else { "chevron_right" }).size(IconSize::Sm)))
+        .child(div().flex_none().child(i.tp("work.steps", &[("n", &steps.to_string())])))
+        .children(tally(t, i, parts))
+        .when(failed > 0, |d| d.child(div().flex_none().small(t).text_color(t.colors.danger).child(i.tp("work.failed", &[("n", &failed.to_string())]))));
+    div().flex().flex_col().min_w_0().child(head).when(open, |d| d.child(div().flex().flex_col().pl(t.space(3)).children(rows))).into_any_element()
 }
 
 /// Tally: "12 dibaca · 3 diedit +45 −12 · 8 perintah".
@@ -471,93 +572,42 @@ fn interrupted_notice(_t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, ctx: &Tu
     b.into_any_element()
 }
 
-/// ProcessBlock.
+/// Linimasa proses giliran (gaya t3code): narasi agent tetap terlihat di antara kelompok langkah, sesuai urutan.
+/// Ringkas: kelompok yang sudah lewat terlipat, kelompok yang sedang berjalan terbuka. Detail: semua terbuka.
+/// Sembunyi: tidak ada (hanya baris "Bekerja…" dan jawaban).
 #[allow(clippy::too_many_arguments)]
-fn process_block(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, process: &[&MessagePart], working_now: bool, info: &MessageInfo, turn_id: &str, expanded: &HashSet<String>, dir: &str, ctx: &TurnCtx) -> AnyElement {
-    let key = format!("proc:{turn_id}");
-    let open = expanded.contains(&key);
-    // Giliran terputus tak pernah punya `completed`: hentikan durasi di aktivitas terakhir, bukan "sekarang".
-    let stopped = || crate::core::resume::last_activity(process).unwrap_or(info.created).max(info.created);
-    let end = if working_now { now_ms() } else { info.completed.unwrap_or_else(|| if ctx.interrupted { stopped() } else { now_ms() }) };
-    let secs = tv::elapsed_seconds(end - info.created);
-    let steps = tv::count_steps(process);
-    let last = process.iter().rev().find_map(|p| tv::step_of_in(p, dir));
-    let toggle = {
-        let me = me.clone();
-        let key = key.clone();
-        move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
-            let key = key.clone();
-            me.update(cx, |s, cx| {
-                if !s.expanded.remove(&key) {
-                    s.expanded.insert(key);
-                }
-                cx.notify();
-            })
-            .ok();
-        }
-    };
-    let chevron = icon(if open { "chevron_down" } else { "chevron_right" }).size(IconSize::Sm);
-    let list = open.then(|| {
-        let mut l = div().flex().flex_col().gap(t.space(1)).mt(t.space(1)).mb(t.space(2));
-        if let Some(note) = &ctx.resume_note {
-            l = l.child(resume_step(t, i, me, note, turn_id, expanded));
-        }
-        for p in process {
-            if let Some(el) = part_el(t, i, me, p, expanded, false) {
-                l = l.child(el);
-            }
-        }
-        l
-    });
-    let row = |id: String| {
-        div()
-            .id(SharedString::from(id))
-            .flex()
-            .items_center()
-            .gap(t.space(2))
-            .w_full()
-            .min_w_0()
-            .py(t.space(1))
-            .text_color(t.colors.fg_muted)
-            .cursor_pointer()
-            .hover(|s| s.text_color(t.colors.fg))
-    };
-    let mut col = div().flex().flex_col().gap(t.space(1)).when(!working_now, |d| d.mb(t.space(2)));
-    if !working_now {
-        col = col
-            .child(
-                row(format!("wsum-{turn_id}"))
-                    .on_click(toggle)
-                    .child(div().flex_none().child(i.tp("work.done", &[("n", &steps.to_string()), ("time", &fmt_secs(i, secs))])))
-                    .children(tally(t, i, process))
-                    .child(div().flex_none().child(chevron)),
-            )
-            .children(list);
-        return col.into_any_element();
+fn process_timeline(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, process: &[&MessagePart], working_now: bool, turn_id: &str, expanded: &HashSet<String>, dir: &str, ctx: &TurnCtx, mode: ProcMode) -> Option<AnyElement> {
+    if mode == ProcMode::Hidden || (process.is_empty() && ctx.resume_note.is_none()) {
+        return None;
     }
-    let label = match &last {
-        Some(s) => i.tp(s.key, &[("tool", s.tool.as_deref().unwrap_or(""))]),
-        None => i.t("work.starting"),
-    };
-    col = col.child(shimmer(t, &format!("wsh-{turn_id}"), i.tp("work.for", &[("time", &fmt_secs(i, secs))])));
-    if !process.is_empty() {
-        let mut step_row = row(format!("wstep-{turn_id}"))
-            .on_click(toggle)
-            .when_some(last.as_ref(), |d, s| d.child(div().flex_none().text_color(t.colors.fg_muted).child(icon(s.icon).size(IconSize::Sm))))
-            .child(div().flex_none().text_color(t.colors.fg).child(label));
-        if let Some(s) = &last {
-            if let Some(sp) = &s.path {
-                step_row = step_row.child(file_path(t, sp).small(t).text_color(t.colors.fg_muted));
-            } else if !s.detail.is_empty() {
-                step_row = step_row.child(div().min_w_0().truncate().small(t).text_color(t.colors.fg_subtle).child(single_line(&s.detail)));
-            }
-        }
-        if steps > 1 {
-            step_row = step_row.child(div().flex_none().small(t).text_color(t.colors.fg_subtle).child(format!("· {}", i.tp("work.steps", &[("n", &steps.to_string())]))));
-        }
-        col = col.child(step_row.child(div().flex_none().child(chevron)));
+    let segs = tv::segments(process);
+    let last = segs.len().saturating_sub(1);
+    let live = working_now && !ctx.interrupted;
+    let mut col = div().flex().flex_col().gap(t.space(1)).w_full().min_w_0();
+    if let Some(note) = &ctx.resume_note {
+        col = col.child(resume_step(t, i, me, note, turn_id, expanded));
     }
-    col.children(list).into_any_element()
+    for (n, seg) in segs.iter().enumerate() {
+        let el = match seg {
+            tv::Segment::Text(p) => part_el(t, i, p, true),
+            tv::Segment::Work(parts) => Some(work_group(t, i, me, parts, mode == ProcMode::Detail || (live && n == last), expanded, dir, live, mode)),
+        };
+        col = col.children(el);
+    }
+    Some(col.into_any_element())
+}
+
+/// Baris "Bekerja selama {t}" di ujung giliran yang sedang berjalan (semua mode).
+fn working_row(t: &Theme, i: &I18n, info: &MessageInfo, turn_id: &str) -> AnyElement {
+    let secs = tv::elapsed_seconds(now_ms() - info.created);
+    div()
+        .flex()
+        .items_center()
+        .gap(t.space(2))
+        .px(t.space(1))
+        .child(working(SharedString::from(format!("wk-{turn_id}"))).variant(WorkingVariant::Grid).size(WorkingSize::Sm))
+        .child(shimmer(t, &format!("wsh-{turn_id}"), i.tp("work.for", &[("time", &fmt_secs(i, secs))])))
+        .into_any_element()
 }
 
 /// .work__shimmer: teks dengan kilau bergerak (gradien teks CSS) — dianimasikan sebagai pulsa warna fg_subtle↔fg.
@@ -576,48 +626,10 @@ fn shimmer(t: &Theme, id: &str, text: String) -> AnyElement {
         .into_any_element()
 }
 
-/// Part (teks, berpikir, tool); `answer` = bagian jawaban (teks memakai gaya chat).
-fn part_el(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, p: &MessagePart, expanded: &HashSet<String>, answer: bool) -> Option<AnyElement> {
+/// Part teks; `answer` = gaya teks chat (jawaban dan narasi agent).
+fn part_el(t: &Theme, i: &I18n, p: &MessagePart, answer: bool) -> Option<AnyElement> {
     match &p.kind {
         PartKind::Text { text, synthetic: false } if !text.is_empty() => Some(if answer { chat_text(div(), t).child(crate::ui::markdown_selectable(text, &msg_theme(t), i)).into_any_element() } else { div().child(crate::ui::markdown_selectable(text, &msg_theme(t), i)).into_any_element() }),
-        PartKind::Reasoning { text } if !text.is_empty() => {
-            let key = format!("think:{}", p.id);
-            let open = expanded.contains(&key);
-            let me = me.clone();
-            let k2 = key.clone();
-            Some(
-                crate::ui::card(t, crate::ui::SurfaceKind::Inset)
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("rs-{}", p.id)))
-                            .flex()
-                            .items_center()
-                            .gap(t.space(2))
-                            .px(t.space(2))
-                            .h(t.rem(rem::CONTROL_MD)) // sama dengan kepala langkah tool
-                            .rounded(t.rem(rem::RADIUS_MD))
-                            .hover(|s| s.bg(t.colors.hover))
-                            .cursor_pointer()
-                            .on_click(move |_, _, cx| {
-                                let k = k2.clone();
-                                me.update(cx, |s, cx| {
-                                    if !s.expanded.remove(&k) {
-                                        s.expanded.insert(k);
-                                    }
-                                    cx.notify();
-                                })
-                                .ok();
-                            })
-                            .child(i.t("chat.thinking"))
-                            .child(div().flex_none().text_color(t.colors.fg_muted).child(icon(if open { "chevron_down" } else { "chevron_right" }).size(IconSize::Sm))),
-                    )
-                    .when(open, |d| d.child(div().p(t.space(2)).border_t_1().border_color(t.colors.border).small(t).text_color(t.colors.fg_muted).child(text.clone())))
-                    .into_any_element(),
-            )
-        }
-        PartKind::Tool { tool, state, .. } => Some(tool_card(t, i, me, p, tool, state, expanded.contains(&p.id))),
         _ => None,
     }
 }
@@ -652,8 +664,9 @@ pub(super) fn assistant_msg(t: &Theme, i: &I18n, cx: &App, me: &WeakEntity<ChatP
     let (process, answer) = tv::split_turn(&parts);
     let done = info.completed.is_some() && !streaming;
     let mut col = div().flex().flex_col().gap(t.space(2)).w_full().min_w_0();
-    if !process.is_empty() || streaming || ctx.resume_note.is_some() {
-        col = col.child(process_block(t, i, me, &process, streaming, info, &turn_id, expanded, dir, ctx));
+    let mode = ProcMode::current(cx);
+    if let Some(el) = process_timeline(t, i, me, &process, streaming, &turn_id, expanded, dir, ctx, mode) {
+        col = col.child(el);
     }
     let mut ans = div().flex().flex_col().gap(t.space(2));
     let mut has_answer = false;
@@ -665,7 +678,7 @@ pub(super) fn assistant_msg(t: &Theme, i: &I18n, cx: &App, me: &WeakEntity<ChatP
                 ans = ans.child(crate::shell::widgets::file_card(t, i, &p.id, filename.as_deref(), mime, url, None));
                 has_answer = true;
             }
-        } else if let Some(el) = part_el(t, i, me, p, expanded, true) {
+        } else if let Some(el) = part_el(t, i, p, true) {
             ans = ans.child(el);
             has_answer = true;
         }
@@ -678,6 +691,9 @@ pub(super) fn assistant_msg(t: &Theme, i: &I18n, cx: &App, me: &WeakEntity<ChatP
     }
     if has_answer {
         col = col.child(ans);
+    }
+    if streaming && !ctx.interrupted {
+        col = col.child(working_row(t, i, info, &turn_id));
     }
     if ctx.interrupted {
         col = col.child(interrupted_notice(t, i, me, ctx, &turn_id));

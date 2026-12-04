@@ -404,6 +404,14 @@ impl Root {
                 let dark = cx.global::<Theme>().dark;
                 set_setting("theme", serde_json::json!(if dark { "light" } else { "dark" }), cx);
             }
+            "chat.processDetail" | "chat.processCompact" | "chat.processHidden" => {
+                let v = match id {
+                    "chat.processDetail" => "detail",
+                    "chat.processHidden" => "hidden",
+                    _ => "compact",
+                };
+                set_setting("chatProcess", serde_json::json!(v), cx);
+            }
             "view.langId" | "view.langEn" => set_setting("language", serde_json::json!(if id == "view.langEn" { "en" } else { "id" }), cx),
             "mood.random" => {
                 let (sc, mc) = super::chat_panel::chat_backdrop::randomize_mood(cx);
