@@ -553,6 +553,7 @@ impl ProjectStore {
                         entry.items = items;
                         entry.error = None;
                         s.drop_stale_selection();
+                        s.sweep_empty(&key, cx);
                     }
                     Err(e) => {
                         entry.status = LoadStatus::Error;
@@ -564,6 +565,22 @@ impl ProjectStore {
             .ok();
         })
         .detach();
+    }
+
+    /// Sesi kosong yang tertinggal (dibuat lalu ditinggal/aplikasi ditutup tanpa pesan) dihapus otomatis.
+    /// Sesi yang baru dibuat < 2 menit dilewati agar tak berbalapan dengan pengiriman pesan pertama.
+    fn sweep_empty(&mut self, key: &str, cx: &mut Context<Self>) {
+        let now = now_ms();
+        let ids: Vec<String> = self
+            .sessions
+            .get(key)
+            .map(|g| g.items.iter().filter(|x| now - x.created > 120_000.).map(|x| x.id.clone()).collect())
+            .unwrap_or_default();
+        for id in ids {
+            if self.is_empty_session(key, &id) {
+                self.delete_session(key, &id, cx);
+            }
+        }
     }
 
     fn drop_stale_selection(&mut self) {
