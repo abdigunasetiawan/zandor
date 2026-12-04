@@ -1382,6 +1382,17 @@
           "eq": "custom"
         }
       }
+    },
+    "terminalAutoClose": {
+      "type": "boolean",
+      "title": "Tutup terminal yang menganggur",
+      "description": "Terminal yang tidak dipakai selama toleransi menganggur dan tidak sedang menjalankan perintah ditutup otomatis.",
+      "default": false,
+      "x-zandor": {
+        "titleKey": "settings.terminalAutoClose",
+        "descriptionKey": "settings.terminalAutoCloseBody",
+        "group": "general"
+      }
     }
   }
 }

@@ -3148,7 +3148,7 @@
   "mascot.starfish": "Bintang Laut",
   "cmd.mascot.starfish": "Maskot: Bintang Laut",
   "settings.engineSleep": "Tidurkan engine saat menganggur",
-  "settings.engineSleepBody": "Hentikan engine AI setelah Zandor tidak dipakai selama waktu ini agar RAM lega. Engine menyala lagi otomatis saat Anda kembali (±2–5 detik). Sesi yang sedang berjalan, terminal, dan otomasi tidak terganggu.",
+  "settings.engineSleepBody": "Hentikan engine AI dan lepas browser setelah Zandor tidak dipakai selama waktu ini agar RAM lega. Semuanya menyala lagi otomatis saat Anda kembali (±2–5 detik). Sesi yang sedang berjalan, terminal, dan otomasi tidak terganggu.",
   "settings.engineSleep.off": "Jangan pernah",
   "settings.engineSleep.instant": "Instan (±30 detik)",
   "settings.engineSleep.10": "10 menit",
@@ -3156,5 +3156,7 @@
   "settings.engineSleepMinutes": "Toleransi menganggur",
   "settings.engineSleepMinutesBody": "Berapa menit Zandor boleh menganggur sebelum engine ditidurkan (1–1440).",
   "settings.unit.minutes": "menit",
-  "engine.sleeping": "Engine tidur (hemat RAM)"
+  "engine.sleeping": "Engine tidur (hemat RAM)",
+  "settings.terminalAutoClose": "Tutup terminal yang menganggur",
+  "settings.terminalAutoCloseBody": "Terminal yang tidak dipakai selama toleransi menganggur dan tidak sedang menjalankan perintah ditutup otomatis. Terminal dengan perintah berjalan (mis. server dev) tidak disentuh."
 }

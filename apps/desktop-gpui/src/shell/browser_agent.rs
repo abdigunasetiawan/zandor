@@ -143,6 +143,12 @@ impl TurnState {
     }
 }
 
+/// Agent browser beraksi dalam jendela giliran aktif (webview tak boleh dibuang walau pengguna menganggur).
+pub fn recently_active() -> bool {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    turn_state().lock().map(|t| t.last_action_ms > 0 && now.saturating_sub(t.last_action_ms) <= ACTIVE_WINDOW_MS as u64).unwrap_or(false)
+}
+
 fn turn_state() -> &'static Mutex<TurnState> {
     static STORE: OnceLock<Mutex<TurnState>> = OnceLock::new();
     STORE.get_or_init(|| Mutex::new(TurnState::default()))

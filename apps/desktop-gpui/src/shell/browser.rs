@@ -37,6 +37,18 @@ pub fn refresh(cx: &mut gpui::App) {
     }
 }
 
+/// Aktivitas pengguna: webview yang diparkir karena menganggur boleh dibuat ulang.
+pub fn unpark(cx: &mut gpui::App) {
+    if let Some(h) = cx.try_global::<BrowserHandle>().and_then(|h| h.0.upgrade()) {
+        if h.read(cx).parked {
+            h.update(cx, |s, cx| {
+                s.parked = false;
+                cx.notify();
+            });
+        }
+    }
+}
+
 /// Port normalizeBrowserUrl: tambah https:// bila tanpa skema; hanya http/https dengan host.
 pub fn normalize_browser_url(input: &str) -> Result<String, &'static str> {
     let t = input.trim();
@@ -225,6 +237,8 @@ pub struct BrowserPanel {
     visible_now: Rc<std::cell::Cell<bool>>,
     /// Sejak kapan panel disembunyikan (None saat tampil). Lewat `IDLE_DROP` webview dibuang (lihat `drop_idle_views`).
     hidden_at: Option<std::time::Instant>,
+    /// Webview dibuang karena pengguna menganggur saat panel tampil; tidak dibuat ulang sampai `unpark` (aktivitas).
+    parked: bool,
     /// Simulasi perangkat: kunci templat (`browser_devices`: RESPONSIVE / CUSTOM / id), ukuran viewport CSS, zoom.
     dev: String,
     vw: u32,
@@ -381,7 +395,7 @@ impl BrowserPanel {
             })
             .detach();
         }
-        Self { tabs: vec![Tab { id: "b1".into(), url: HOME_URL.into(), agent: false }], active: "b1".into(), address, views, low: Default::default(), loading: HashMap::new(), load_at: HashMap::new(), favicons: HashMap::new(), fav_tx, panel_w: Default::default(), error: None, system_fallback: false, shown: false, snap: Default::default(), trash: Default::default(), snap_raw: Default::default(), snap_busy: Default::default(), visible_now: Default::default(), hidden_at: None, dev: dev::RESPONSIVE.into(), vw: 0, vh: 0, zoom: "fit".into(), dev_w, dev_h, show_device_bar: false, ua_applied: Default::default(), zoomed: Default::default(), rgn: Default::default(), geo: Default::default(), last_agent: None, create_tx, creating, parent }
+        Self { tabs: vec![Tab { id: "b1".into(), url: HOME_URL.into(), agent: false }], active: "b1".into(), address, views, low: Default::default(), loading: HashMap::new(), load_at: HashMap::new(), favicons: HashMap::new(), fav_tx, panel_w: Default::default(), error: None, system_fallback: false, shown: false, snap: Default::default(), trash: Default::default(), snap_raw: Default::default(), snap_busy: Default::default(), visible_now: Default::default(), hidden_at: None, parked: false, dev: dev::RESPONSIVE.into(), vw: 0, vh: 0, zoom: "fit".into(), dev_w, dev_h, show_device_bar: false, ua_applied: Default::default(), zoomed: Default::default(), rgn: Default::default(), geo: Default::default(), last_agent: None, create_tx, creating, parent }
     }
 
     /// Ukuran viewport simulasi (None = responsif).
@@ -455,8 +469,22 @@ impl BrowserPanel {
     /// Buang semua webview bila panel sudah lama disembunyikan. Tab, URL, dan tangkapan terakhir tetap ada; saat panel
     /// dibuka lagi, canvas membuat ulang webview tab aktif dari URL tersimpan (yang hilang hanya state halaman).
     fn drop_idle_views(&mut self, cx: &mut Context<Self>) {
-        if self.shown || !self.hidden_at.is_some_and(|t| t.elapsed() >= IDLE_DROP) || self.views.borrow().is_empty() {
+        if self.views.borrow().is_empty() {
             return;
+        }
+        // Toleransi mengikuti "Tidurkan engine" (maks. 3 menit untuk panel tersembunyi).
+        let tol = crate::core::services::sleep_after(crate::core::settings::SettingsStore::global(cx).read(cx));
+        let hidden_tol = tol.map_or(IDLE_DROP, |d| d.min(IDLE_DROP));
+        let hidden_idle = !self.shown && self.hidden_at.is_some_and(|t| t.elapsed() >= hidden_tol);
+        // Panel tampil tetapi pengguna menganggur (dan agent browser tidak aktif): parkir sampai ada aktivitas lagi.
+        let user_idle = self.shown
+            && tol.is_some_and(|d| crate::core::services::idle_for_cx(cx) >= d)
+            && !super::browser_agent::recently_active();
+        if !hidden_idle && !user_idle {
+            return;
+        }
+        if user_idle {
+            self.parked = true;
         }
         let dead: Vec<_> = self.views.borrow_mut().drain().map(|(_, v)| v).collect();
         cx.spawn(async move |_, cx| {
@@ -1122,6 +1150,7 @@ impl Render for BrowserPanel {
         let rgn2: Rc<RefCell<HashMap<String, (i32, i32, i32, u32)>>> = self.rgn.clone();
         let (zoomed2, zmode) = (self.zoomed.clone(), self.zoom.clone());
         let (creating2, create_tx2, parent2) = (self.creating.clone(), self.create_tx.clone(), self.parent.clone());
+        let parked = self.parked;
         let host = canvas(
             move |bounds: Bounds<Pixels>, window, cx| {
                 // Penanda overlay hanya menyala di frame saat menu/dialog ikut digambar. Saat hover item menu, sebagian frame
@@ -1167,7 +1196,7 @@ impl Render for BrowserPanel {
                 let inner_r = frame.map_or(0., |(b, r)| (r - b).max(0.));
                 geo_set.set(emu_c.map(|_| (rel_x as f32, rel_y as f32, bw as f32, bh as f32)));
                 let map = views.borrow();
-                if big && !url.is_empty() && !map.contains_key(&active) && !creating2.borrow().contains(&active) {
+                if big && !parked && !url.is_empty() && !map.contains_key(&active) && !creating2.borrow().contains(&active) {
                     // Hanya mengantre: webview dibuat di luar frame (lihat `BrowserPanel::new`).
                     use raw_window_handle::HasWindowHandle;
                     parent2.set(window.window_handle().ok().map(|h| h.as_raw()));

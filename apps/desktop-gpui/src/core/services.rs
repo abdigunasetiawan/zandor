@@ -259,9 +259,15 @@ pub fn sleep_after(st: &super::settings::SettingsStore) -> Option<std::time::Dur
     Some(std::time::Duration::from_secs_f64(secs))
 }
 
+/// Lama pengguna menganggur (sejak `touch` terakhir).
+pub fn idle_for_cx(cx: &App) -> std::time::Duration {
+    cx.try_global::<LastActivity>().map_or(std::time::Duration::ZERO, |l| l.0.elapsed())
+}
+
 /// Catat aktivitas pengguna (klik, ketikan, jendela aktif). Engine yang tertidur langsung dibangunkan.
 pub fn touch(cx: &mut App) {
     cx.set_global(LastActivity(std::time::Instant::now()));
+    crate::shell::browser::unpark(cx);
     if let Some(h) = cx.try_global::<EngineHandle>() {
         h.0.read(cx).manager.wake();
     }

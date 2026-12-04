@@ -140,7 +140,30 @@ impl TerminalPanel {
             .ok();
         })
         .detach();
+        // Penutup terminal menganggur (opsional, `terminalAutoClose`): tiap 60 dtk.
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(std::time::Duration::from_secs(60)).await;
+            if this.update(cx, |s, cx| s.close_idle(cx)).is_err() {
+                break;
+            }
+        })
+        .detach();
         Self { shells: vec![], shell: None, tabs: vec![], active: HashMap::new(), next: 1, adopted: Default::default(), error: None }
+    }
+
+    /// Tutup terminal lokal yang menganggur melewati toleransi "Tidurkan engine" dan tidak menjalankan perintah apa pun.
+    fn close_idle(&mut self, cx: &mut Context<Self>) {
+        let st = crate::core::settings::SettingsStore::global(cx).read(cx);
+        if !st.bool("terminalAutoClose") || self.tabs.is_empty() {
+            return;
+        }
+        let Some(tol) = crate::core::services::sleep_after(st) else { return };
+        let mut sys = sysinfo::System::new();
+        sys.refresh_processes(sysinfo::ProcessesToUpdate::All);
+        let idle: Vec<usize> = self.tabs.iter().filter(|t| t.term.read(cx).idle_closable(tol.as_millis() as u64, &sys)).map(|t| t.id).collect();
+        for id in idle {
+            self.close(id, cx);
+        }
     }
 
     fn current(&self) -> Option<&ShellOption> {

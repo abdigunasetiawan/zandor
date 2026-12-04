@@ -23,6 +23,14 @@ pub struct Terminal {
     conn: Arc<std::sync::atomic::AtomicU8>,
     /// Socket aktif (ditutup saat entity dibuang; PTY tetap hidup di engine).
     closed: Arc<std::sync::atomic::AtomicBool>,
+    /// PID shell (PTY lokal) — untuk memeriksa apakah masih ada perintah yang berjalan di dalamnya.
+    pid: Option<u32>,
+    /// Waktu (ms epoch) input/output terakhir.
+    last_io: Arc<std::sync::atomic::AtomicU64>,
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
 const RECONNECT_MS: u64 = 1000;
@@ -57,6 +65,8 @@ impl Terminal {
             remote: None,
             conn: Arc::new(std::sync::atomic::AtomicU8::new(0)),
             closed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            pid: None,
+            last_io: Arc::new(std::sync::atomic::AtomicU64::new(now_ms())),
         };
         let pty = native_pty_system();
         let pair = match pty.openpty(PtySize { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 }) {
@@ -86,6 +96,7 @@ impl Terminal {
             }
         };
         drop(pair.slave);
+        me.pid = child.process_id();
         let mut reader = match pair.master.try_clone_reader() {
             Ok(r) => r,
             Err(e) => {
@@ -98,6 +109,7 @@ impl Terminal {
         me.master = Some(pair.master);
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
         let exited = me.exited.clone();
+        let last_io = me.last_io.clone();
         std::thread::Builder::new()
             .name("zandor-pty".into())
             .spawn(move || {
@@ -106,6 +118,7 @@ impl Terminal {
                     match reader.read(&mut buf) {
                         Ok(0) | Err(_) => break,
                         Ok(n) => {
+                            last_io.store(now_ms(), std::sync::atomic::Ordering::Relaxed);
                             if let Ok(mut p) = parser.lock() {
                                 p.process(&buf[..n]);
                                 answer_queries(&buf[..n], &p, &writer);
@@ -147,6 +160,8 @@ impl Terminal {
             error: None,
             exited: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             remote: Some((api.clone(), dir.clone(), id.clone())),
+            pid: None,
+            last_io: Arc::new(std::sync::atomic::AtomicU64::new(now_ms())),
             conn: Arc::new(std::sync::atomic::AtomicU8::new(1)),
             closed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
@@ -231,6 +246,26 @@ impl Terminal {
         self.conn.load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// Terminal lokal yang menganggur ≥ `idle_ms` dan shell-nya tidak sedang menjalankan perintah (tanpa proses anak).
+    /// PTY engine tidak pernah dianggap menganggur (proses anaknya tak bisa diperiksa dari sini).
+    pub fn idle_closable(&self, idle_ms: u64, procs: &sysinfo::System) -> bool {
+        let Some(pid) = self.pid.filter(|_| self.remote.is_none()) else { return false };
+        if self.exited() {
+            return true;
+        }
+        if now_ms().saturating_sub(self.last_io.load(std::sync::atomic::Ordering::Relaxed)) < idle_ms {
+            return false;
+        }
+        let me = sysinfo::Pid::from_u32(pid);
+        // conhost/OpenConsole adalah pendamping ConPTY, bukan perintah pengguna
+        !procs.processes().values().any(|p| {
+            p.parent() == Some(me) && {
+                let n = p.name().to_string_lossy().to_lowercase();
+                !n.starts_with("conhost") && !n.starts_with("openconsole")
+            }
+        })
+    }
+
     pub fn exited(&self) -> bool {
         self.exited.load(std::sync::atomic::Ordering::Relaxed)
     }
@@ -239,6 +274,7 @@ impl Terminal {
     }
 
     fn send(&mut self, bytes: &[u8]) {
+        self.last_io.store(now_ms(), std::sync::atomic::Ordering::Relaxed);
         if let Some(w) = self.writer.lock().unwrap().as_mut() {
             let _ = w.write_all(bytes);
             let _ = w.flush();
