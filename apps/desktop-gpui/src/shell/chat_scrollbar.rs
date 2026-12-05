@@ -598,6 +598,7 @@ mod tests {
                 }],
             },
             source_ids: vec![id.into()],
+            usage: None,
         }
     }
 

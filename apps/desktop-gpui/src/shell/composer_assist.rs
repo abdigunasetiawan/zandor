@@ -140,7 +140,7 @@ impl ChatPanel {
                         desc: c.description.clone(),
                         icon: "wrench",
                         group: Some(i.t("slash.engine")),
-                        badge: c.source.as_deref().filter(|s| *s != "command").map(|s| i.t(&format!("slash.source.{s}"))),
+                        badge: c.source.as_deref().filter(|s| *s != "command").map(|s| i.t_or(&format!("slash.source.{s}"), s)),
                         pick: SugPick::Cmd(c.name.clone()),
                     })
                     .collect();

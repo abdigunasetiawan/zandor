@@ -328,6 +328,26 @@ mod tests {
 pub struct Turn {
     pub message: ChatMessage,
     pub source_ids: Vec<String>,
+    /// Jumlah token semua pesan yang digabung (tiap langkah = satu panggilan model). `message.info.tokens` tetap milik
+    /// pesan terakhir (ukuran konteks saat ini).
+    pub usage: Option<TokenUsage>,
+}
+
+/// Jumlahkan dua pemakaian token; cache dianggap dilaporkan bila salah satunya melaporkan.
+pub fn add_usage(a: Option<TokenUsage>, b: Option<&TokenUsage>) -> Option<TokenUsage> {
+    match (a, b) {
+        (a, None) => a,
+        (None, Some(b)) => Some(b.clone()),
+        (Some(a), Some(b)) => Some(TokenUsage {
+            input: a.input + b.input,
+            output: a.output + b.output,
+            reasoning: a.reasoning + b.reasoning,
+            cache_read: a.cache_read + b.cache_read,
+            cache_write: a.cache_write + b.cache_write,
+            total: a.total + b.total,
+            cache_reported: a.cache_reported || b.cache_reported,
+        }),
+    }
 }
 
 /// Port mergeAssistantTurns: identitas/model/status mengikuti pesan TERAKHIR, waktu mulai dari yang pertama.
@@ -345,8 +365,9 @@ pub fn merge_assistant_turns<'a>(messages: impl IntoIterator<Item = &'a ChatMess
                 prev.message.info = info;
                 prev.message.parts.extend(m.parts.iter().cloned());
                 prev.source_ids.push(m.info.id.clone());
+                prev.usage = add_usage(prev.usage.take(), m.info.tokens.as_ref());
             }
-            _ => out.push(Turn { message: m.clone(), source_ids: vec![m.info.id.clone()] }),
+            _ => out.push(Turn { message: m.clone(), source_ids: vec![m.info.id.clone()], usage: m.info.tokens.clone() }),
         }
     }
     out
@@ -372,6 +393,20 @@ mod turn_tests {
         assert_eq!(t[1].message.parts.len(), 2);
         assert_eq!(t[1].message.info.cost, Some(2.));
         assert_eq!(t[3].message.info.completed, None);
+    }
+    #[test]
+    fn token_giliran_dijumlah() {
+        let tk = |i: f64, o: f64, cr: f64| TokenUsage { input: i, output: o, cache_read: cr, total: i + o + cr, cache_reported: true, ..Default::default() };
+        let mut a1 = msg("a1", Role::Assistant, 2., Some(3.));
+        a1.info.tokens = Some(tk(100., 10., 0.));
+        let mut a2 = msg("a2", Role::Assistant, 4., Some(5.));
+        a2.info.tokens = Some(tk(20., 5., 100.));
+        let t = merge_assistant_turns([msg("u1", Role::User, 1., None), a1, a2].iter());
+        let u = t[1].usage.clone().unwrap();
+        assert_eq!((u.input, u.output, u.cache_read, u.total), (120., 15., 100., 235.));
+        // tokens pesan tetap milik langkah terakhir (ukuran konteks)
+        assert_eq!(t[1].message.info.tokens.as_ref().unwrap().input, 20.);
+        assert!(t[0].usage.is_none());
     }
     #[test]
     fn status_engine_mengalahkan_pesan_yatim() {

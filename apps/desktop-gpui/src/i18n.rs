@@ -51,6 +51,10 @@ impl I18n {
     pub fn t(&self, key: &str) -> String {
         self.msgs.get(key).cloned().unwrap_or_else(|| key.to_string())
     }
+    /// Seperti `t`, tetapi memakai `fallback` bila kunci tidak ada (nilai dinamis, mis. nama agent sebagai sumber perintah).
+    pub fn t_or(&self, key: &str, fallback: &str) -> String {
+        self.msgs.get(key).cloned().unwrap_or_else(|| fallback.to_string())
+    }
     /// Ganti `{nama}`; placeholder tanpa nilai dibiarkan apa adanya (sama dengan versi TS).
     pub fn tp(&self, key: &str, params: &[(&str, &str)]) -> String {
         let mut out = self.t(key);

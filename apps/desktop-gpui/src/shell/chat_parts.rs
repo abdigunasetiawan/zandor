@@ -752,6 +752,9 @@ pub(super) fn assistant_msg(t: &Theme, i: &I18n, cx: &App, me: &WeakEntity<ChatP
         if done {
             if let Some(c) = info.completed {
                 meta = meta.child(sep_pair(div().child(fmt_secs(i, tv::elapsed_seconds(c - info.created)))));
+                if let Some(u) = turn.usage.as_ref().filter(|u| u.total > 0.) {
+                    meta = meta.child(sep_pair(div().child(token_chip(i, u, info.cost, &info.id))));
+                }
                 use chrono::TimeZone;
                 let when = chrono::Local.timestamp_millis_opt(c as i64).single().map(|d| d.format("%-d %b %H.%M").to_string()).unwrap_or_default();
                 meta = meta.child(sep_pair(div().child(when)));
@@ -760,6 +763,34 @@ pub(super) fn assistant_msg(t: &Theme, i: &I18n, cx: &App, me: &WeakEntity<ChatP
         col = col.child(div().flex().items_center().justify_between().gap(t.space(3)).when(has_answer, |d| d.mt(t.space(2))).child(meta).children(if done { toolbar } else { None }));
     }
     col.into_any_element()
+}
+
+/// Jumlah token satu jawaban di baris meta ("12,4K token"); rincian input/output/penalaran/cache/biaya di tooltip.
+fn token_chip(i: &I18n, u: &crate::core::types::TokenUsage, cost: Option<f64>, key: &str) -> gpui::Stateful<gpui::Div> {
+    use crate::shell::usage_page::{fmt_tokens, fmt_usd};
+    let mut lines = vec![
+        i.tp("chat.tokens.input", &[("n", &fmt_tokens(u.input))]),
+        i.tp("chat.tokens.output", &[("n", &fmt_tokens(u.output))]),
+    ];
+    if u.reasoning > 0. {
+        lines.push(i.tp("chat.tokens.reasoning", &[("n", &fmt_tokens(u.reasoning))]));
+    }
+    if u.cache_reported {
+        lines.push(i.tp("chat.tokens.cacheRead", &[("n", &fmt_tokens(u.cache_read))]));
+        lines.push(i.tp("chat.tokens.cacheWrite", &[("n", &fmt_tokens(u.cache_write))]));
+    } else {
+        lines.push(i.t("chat.tokens.noCache"));
+    }
+    if let Some(c) = cost.filter(|c| *c > 0.) {
+        lines.push(i.tp("chat.tokens.cost", &[("n", &fmt_usd(c))]));
+    }
+    div()
+        .id(SharedString::from(format!("tok-{key}")))
+        .flex_none()
+        .cursor_default()
+        .child(i.tp("chat.tokens", &[("n", &fmt_tokens(u.total))]))
+        .tooltip(crate::ui::tooltip::text_tooltip(lines.join("
+").into()))
 }
 
 // ---------------- Penanda ganti model ----------------
