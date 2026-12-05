@@ -84,6 +84,9 @@ impl SettingsStore {
     pub fn global(cx: &App) -> Entity<Self> {
         cx.global::<Handle>().0.clone()
     }
+    pub fn try_global(cx: &App) -> Option<Entity<Self>> {
+        cx.try_global::<Handle>().map(|h| h.0.clone())
+    }
     pub fn get(&self, key: &str) -> Value {
         self.explicit.get(key).cloned().unwrap_or_else(|| properties().get(key).map(|p| p["default"].clone()).unwrap_or(Value::Null))
     }

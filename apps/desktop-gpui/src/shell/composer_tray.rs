@@ -10,7 +10,10 @@ use gpui::{div, prelude::*, AnyElement, Context, SharedString};
 impl ChatPanel {
     /// Baki menempel di bawah kartu composer: lebih sempit (menjorok 1rem), latar chrome, garis soft tanpa sisi atas.
     pub(super) fn composer_tray(&mut self, t: &Theme, i: &I18n, sid: Option<String>, cx: &mut Context<Self>) -> AnyElement {
-        let mode = self.chat.read(cx).work_mode(sid.as_deref());
+        let mode = match &sid {
+            Some(id) => self.chat.read(cx).work_mode(Some(id)),
+            None => self.chat.read(cx).draft_work_mode(cx),
+        };
         let scope = self.session_scope(t, i, true, cx);
         let worktree = self.worktree_chip(t, i, cx);
         let plugins = self.plugins_chip(t, i, cx);
@@ -90,18 +93,20 @@ impl ChatPanel {
                     });
                 }
             };
-            let new_root = root.clone();
-            let creator = open_path.clone();
+            let (new_root, me2) = (root.clone(), me.clone());
             entries.push(
-                crate::ui::entry(i.t("worktree.new"), move |w, cx| {
-                    let name = format!("sesi-{}", chrono::Local::now().format("%m%d-%H%M"));
-                    match crate::core::worktree::create(std::path::Path::new(&new_root), &name) {
-                        Ok(p) => creator(p.to_string_lossy().into_owned())(w, cx),
-                        Err(e) => {
-                            let msg = cx.global::<I18n>().tp("worktree.error", &[("error", &e)]);
-                            crate::ui::Toasts::show(crate::ui::ToastInput { tone: crate::ui::ToastTone::Danger, ..crate::ui::ToastInput::new(msg) }, cx);
-                        }
-                    }
+                crate::ui::entry(i.t("worktree.new") + "…", move |w, cx| {
+                    let root = new_root.clone();
+                    me2.update(cx, |s, cx| {
+                        let input = cx.new(|cx| crate::ui::TextInput::new(cx, cx.global::<I18n>().t("worktree.namePlaceholder")));
+                        input.update(cx, |ti, cx| ti.set_text(format!("sesi-{}", chrono::Local::now().format("%m%d-%H%M")), cx));
+                        cx.subscribe(&input, |s, _, _: &crate::ui::InputSubmit, cx| s.create_worktree(cx)).detach();
+                        gpui::Focusable::focus_handle(input.read(cx), cx).focus(w, cx);
+                        s.wt_dialog = Some((root, input));
+                        s.scope_menu = None;
+                        cx.notify();
+                    })
+                    .ok();
                 })
                 .icon("plus")
                 .description(i.t("worktree.newDesc")),
@@ -202,6 +207,39 @@ impl ChatPanel {
         if servers.is_empty() && open {
             entries.push(crate::ui::entry(i.t("plugins.empty"), |_, _| {}).disabled(true));
         }
+        // Skill per sesi: dimatikan lewat `session_skills` (berlaku langsung di giliran berikutnya).
+        if open {
+            entries.push(crate::ui::MenuEntry::Separator);
+            match self.current(cx) {
+                Some((_, sid, dir, _)) => {
+                    let paths = crate::core::acp::zandor::Paths::new(data.clone());
+                    let off = crate::core::session_skills::disabled(&data, &sid);
+                    let list = crate::core::acp::zandor::skills(&paths, &dir);
+                    if list.is_empty() {
+                        entries.push(crate::ui::entry(i.t("plugins.noSkills"), |_, _| {}).icon("bookmark").disabled(true));
+                    }
+                    for sk in list {
+                        let on = !off.contains(&sk.name);
+                        let (data, sid, name, me) = (data.clone(), sid.clone(), sk.name.clone(), me.clone());
+                        entries.push(
+                            crate::ui::entry(sk.name.clone(), move |_, cx| {
+                                if let Err(e) = crate::core::session_skills::set(&data, &sid, &name, on) {
+                                    crate::ui::Toasts::show(crate::ui::ToastInput { tone: crate::ui::ToastTone::Danger, ..crate::ui::ToastInput::new(e) }, cx);
+                                }
+                                let _ = me.update(cx, |s, cx| {
+                                    s.scope_menu = Some(4);
+                                    cx.notify();
+                                });
+                            })
+                            .icon("bookmark")
+                            .description(if sk.description.is_empty() { i.t("plugins.skill") } else { sk.description.chars().take(90).collect::<String>() })
+                            .checked(on),
+                        );
+                    }
+                }
+                None => entries.push(crate::ui::entry(i.t("plugins.skillsNeedSession"), |_, _| {}).icon("bookmark").disabled(true)),
+            }
+        }
         entries.push(crate::ui::MenuEntry::Separator);
         if self.plugins_dirty {
             let me = me.clone();
@@ -221,18 +259,12 @@ impl ChatPanel {
         {
             let me = me.clone();
             entries.push(
-                crate::ui::entry(i.t("plugins.manage"), move |_, cx| match mcp_user::ensure_file(&crate::core::services::app_data_dir()) {
-                    Ok(p) => {
-                        crate::shell::docs_panel::DocsState::global(cx).update(cx, |d, cx| d.open_file(p.to_string_lossy().into_owned(), cx));
-                        let _ = me.update(cx, |s, cx| {
-                            s.plugins_dirty = true;
-                            s.scope_menu = None;
-                            cx.notify();
-                        });
-                    }
-                    Err(e) => {
-                        crate::ui::Toasts::show(crate::ui::ToastInput { tone: crate::ui::ToastTone::Danger, ..crate::ui::ToastInput::new(e) }, cx);
-                    }
+                crate::ui::entry(i.t("plugins.manage"), move |_, cx| {
+                    super::super::state::AppState::global(cx).update(cx, |a, cx| a.push("/settings/plugins", cx));
+                    let _ = me.update(cx, |s, cx| {
+                        s.scope_menu = None;
+                        cx.notify();
+                    });
                 })
                 .icon("settings")
                 .description(i.t("plugins.manageDesc")),
@@ -267,11 +299,74 @@ impl ChatPanel {
         )
     }
 
+    /// Buat worktree dari dialog nama, lalu buka sebagai project.
+    pub(super) fn create_worktree(&mut self, cx: &mut Context<Self>) {
+        let Some((root, input)) = self.wt_dialog.clone() else { return };
+        let name = input.read(cx).text().to_string();
+        match crate::core::worktree::create(std::path::Path::new(&root), &name) {
+            Ok(p) => {
+                self.wt_dialog = None;
+                let path = p.to_string_lossy().into_owned();
+                self.store.update(cx, |s, cx| match s.add_project(&path, cx) {
+                    Ok(pr) => s.select(Some(pr.id), None, cx),
+                    Err(e) => {
+                        crate::ui::Toasts::show(crate::ui::ToastInput { tone: crate::ui::ToastTone::Danger, ..crate::ui::ToastInput::new(e) }, cx);
+                    }
+                });
+            }
+            Err(e) => {
+                let msg = cx.global::<I18n>().tp("worktree.error", &[("error", &e)]);
+                crate::ui::Toasts::show(crate::ui::ToastInput { tone: crate::ui::ToastTone::Danger, ..crate::ui::ToastInput::new(msg) }, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Dialog nama worktree baru.
+    pub(super) fn worktree_dialog(&mut self, t: &Theme, i: &I18n, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (_, input) = self.wt_dialog.clone()?;
+        let preview = crate::core::worktree::slug(&input.read(cx).text());
+        Some(
+            crate::ui::dialog(i.t("worktree.new"))
+                .width_rem(rem::SPACE[7] * 14.)
+                .on_dismiss(cx.listener(|s, _, _, cx| {
+                    s.wt_dialog = None;
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(t.space(2))
+                        .child(div().small(t).text_color(t.colors.fg_muted).child(i.t("worktree.newDesc")))
+                        .child(input)
+                        .child(div().small(t).text_color(t.colors.fg_muted).child(if preview.is_empty() { i.t("worktree.nameEmpty") } else { i.tp("worktree.branchPreview", &[("branch", &format!("zandor/{preview}"))]) })),
+                )
+                .footer(
+                    div()
+                        .flex()
+                        .w_full()
+                        .justify_end()
+                        .gap(t.space(2))
+                        .child(button("wt-cancel").size(ControlSize::Sm).label(i.t("ui.cancel")).on_click(cx.listener(|s, _, _, cx| {
+                            s.wt_dialog = None;
+                            cx.notify();
+                        })))
+                        .child(button("wt-create").size(ControlSize::Sm).variant(ButtonVariant::Solid).label(i.t("worktree.create")).disabled(preview.is_empty()).on_click(cx.listener(|s, _, _, cx| s.create_worktree(cx)))),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// Shift+Tab di composer: putar mode Grill me → Plan → Build.
     pub(super) fn cycle_work_mode(&mut self, cx: &mut Context<Self>) {
         let sid = self.current(cx).map(|c| c.1);
         self.chat.update(cx, |c, cx| {
-            let m = c.work_mode(sid.as_deref()).next();
+            let m = match &sid {
+                Some(id) => c.work_mode(Some(id)),
+                None => c.draft_work_mode(cx),
+            }
+            .next();
             c.set_work_mode(sid.as_deref(), m, cx);
         });
     }

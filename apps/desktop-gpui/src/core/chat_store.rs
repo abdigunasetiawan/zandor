@@ -55,7 +55,8 @@ pub struct ChatStore {
     /// Mode kerja per sesi (Grill me / Plan / Build), disimpan di prefs `zandor.workModes`.
     pub work_modes: HashMap<String, super::work_mode::WorkMode>,
     /// Mode untuk sesi baru yang belum dibuat (halaman sesi baru).
-    pub draft_mode: super::work_mode::WorkMode,
+    /// `None` = ikuti Pengaturan → Mode kerja bawaan.
+    pub draft_mode: Option<super::work_mode::WorkMode>,
     /// Override izin sesi sebelum pengaman Grill me/Plan dipasang (dikembalikan saat kembali ke Build).
     work_prev_perm: HashMap<String, Option<String>>,
     /// Antrean pesan per sesi (port queues/queuePaused di store.ts).
@@ -1183,10 +1184,15 @@ impl ChatStore {
     }
 
     /// Mode kerja sesi; `None` = sesi baru (memakai `draft_mode`).
+    /// Mode halaman sesi baru: pilihan pengguna, atau Pengaturan → Mode kerja bawaan.
+    pub fn draft_work_mode(&self, cx: &gpui::App) -> super::work_mode::WorkMode {
+        self.draft_mode.unwrap_or_else(|| super::work_mode::default_from(cx))
+    }
+
     pub fn work_mode(&self, id: Option<&str>) -> super::work_mode::WorkMode {
         match id {
             Some(id) => self.work_modes.get(id).copied().unwrap_or_default(),
-            None => self.draft_mode,
+            None => self.draft_mode.unwrap_or_default(),
         }
     }
 
@@ -1208,7 +1214,7 @@ impl ChatStore {
                 let json: serde_json::Map<String, serde_json::Value> = self.work_modes.iter().map(|(k, v)| (k.clone(), serde_json::json!(v.id()))).collect();
                 write_pref(WORK_MODES_PREF, &serde_json::Value::Object(json).to_string());
             }
-            None => self.draft_mode = mode,
+            None => self.draft_mode = Some(mode),
         }
         cx.notify();
     }
@@ -1226,7 +1232,7 @@ impl ChatStore {
 
     /// Sesi baru dari halaman sesi baru: mode draf pindah ke sesi itu, halaman baru kembali ke Build.
     pub fn adopt_draft_mode(&mut self, id: &str, cx: &mut Context<Self>) {
-        let m = std::mem::take(&mut self.draft_mode);
+        let m = self.draft_mode.take().unwrap_or_else(|| super::work_mode::default_from(cx));
         if m != super::work_mode::WorkMode::Build {
             self.set_work_mode(Some(id), m, cx);
         }

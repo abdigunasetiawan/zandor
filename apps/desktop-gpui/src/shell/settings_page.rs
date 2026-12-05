@@ -21,7 +21,7 @@ const NAV_GROUPS: [(&str, &str); 4] = [
     ("settings.nav.automation", "automation"),
 ];
 
-const SECTIONS: [(&str, &str, &str); 15] = [
+const SECTIONS: [(&str, &str, &str); 16] = [
     ("profile", "settings.profile", "user"),
     ("general", "settings.general", "settings"),
     ("appearance", "settings.appearance", "eye"),
@@ -33,6 +33,7 @@ const SECTIONS: [(&str, &str, &str); 15] = [
     ("chat", "settings.chat", "chat"),
     ("models", "settings.models", "brain"),
     ("tools", "settings.tools", "wrench"),
+    ("plugins", "settings.plugins", "server"),
     ("engines", "settings.engines", "globe"),
     ("memory", "settings.more.memory", "bookmark"),
     ("skills", "settings.skills", "hammer"),
@@ -69,6 +70,7 @@ pub struct SettingsPage {
     pstyles: Entity<super::projects_style_section::ProjectsStyleSection>,
     editor: Entity<super::editor_section::EditorSection>,
     remote: Entity<super::remote_section::RemoteSection>,
+    mcp: Entity<super::mcp_section::McpSection>,
     docs_style: Entity<super::doc_style_section::DocStyleControls>,
     browser_agent: Entity<super::browser_agent_ui::BrowserAgentSection>,
     memory: Entity<super::memory_page::MemoryPage>,
@@ -125,6 +127,7 @@ impl SettingsPage {
         let pstyles = cx.new(super::projects_style_section::ProjectsStyleSection::new);
         let editor = cx.new(super::editor_section::EditorSection::new);
         let remote = cx.new(super::remote_section::RemoteSection::new);
+        let mcp = cx.new(super::mcp_section::McpSection::new);
         let docs_style = cx.new(|cx| super::doc_style_section::DocStyleControls::new(super::doc_style_section::GROUPS.to_vec(), cx));
         let models_sec = cx.new(super::models_section::ModelsSection::new);
         let notif = cx.new(super::notification_section::NotificationSection::new);
@@ -192,7 +195,7 @@ impl SettingsPage {
             }
         })
         .detach();
-        let mut me = Self { adv_open: false, sliders, num_inputs, memory, skills, automation, app, settings, search, active: "general", ap_tab: "themes", models_tab: "agents", scroll: ScrollHandle::new(), scroll_drag: Default::default(), models: None, show_json: false, on_reset_layout: None, providers, agents, update, models_sec, notif, profile, voice, themes, typography, chat_style, keys, pstyles, editor, remote, docs_style, browser_agent };
+        let mut me = Self { adv_open: false, sliders, num_inputs, memory, skills, automation, app, settings, search, active: "general", ap_tab: "themes", models_tab: "agents", scroll: ScrollHandle::new(), scroll_drag: Default::default(), models: None, show_json: false, on_reset_layout: None, providers, agents, update, models_sec, notif, profile, voice, themes, typography, chat_style, keys, pstyles, editor, remote, mcp, docs_style, browser_agent };
         me.load_models(cx);
         me
     }
@@ -634,6 +637,9 @@ impl Render for SettingsPage {
             content = content.child(block(&t, searching.then(|| i.t("settings.models")), div().flex().flex_col().gap(t.space(4)).children(rows).into_any_element()));
         }
 
+        if show("plugins") && matches_q(&q, &[&i.t("settings.plugins"), &i.t("mcp.intro"), &i.t("mcp.add")]) {
+            content = content.child(block(&t, (!q.is_empty()).then(|| i.t("settings.plugins")), self.mcp.clone().into_any_element()));
+        }
         if show("engines") && matches_q(&q, &[&i.t("settings.engines"), &i.t("remote.intro"), &i.t("remote.add")]) {
             content = content.child(block(&t, (!q.is_empty()).then(|| i.t("settings.engines")), self.remote.clone().into_any_element()));
         }

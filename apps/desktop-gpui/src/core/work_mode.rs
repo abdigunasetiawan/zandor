@@ -10,6 +10,11 @@ pub enum WorkMode {
     Build,
 }
 
+/// Mode bawaan sesi baru dari Pengaturan → Chat (`defaultWorkMode`).
+pub fn default_from(cx: &gpui::App) -> WorkMode {
+    super::settings::SettingsStore::try_global(cx).map_or(WorkMode::Build, |s| WorkMode::parse(&s.read(cx).str("defaultWorkMode")))
+}
+
 pub const ALL: [WorkMode; 3] = [WorkMode::Grill, WorkMode::Plan, WorkMode::Build];
 
 impl WorkMode {

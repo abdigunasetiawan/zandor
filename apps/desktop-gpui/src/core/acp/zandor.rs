@@ -470,7 +470,13 @@ pub fn context_block_for(paths: &Paths, dir: &str, session: &str, tools: bool, h
             parts.push(format!("<zandor-pinned>\n{pins}\n</zandor-pinned>"));
         }
     }
-    let list = skills(paths, dir);
+    let off = crate::core::session_skills::disabled(&paths.data, session);
+    if !off.is_empty() {
+        parts.push(format!("<zandor-skill-off>
+Pengguna mematikan skill berikut untuk sesi ini. Jangan memuat atau mengikutinya walaupun tugasnya cocok: {}
+</zandor-skill-off>", off.join(", ")));
+    }
+    let list: Vec<SkillRef> = skills(paths, dir).into_iter().filter(|s| !off.contains(&s.name)).collect();
     if tools && !list.is_empty() {
         let rows: Vec<String> = list.iter().map(|s| format!("- {} ({}): {}", s.name, s.scope, if s.description.is_empty() { "-" } else { &s.description })).collect();
         parts.push(format!("<zandor-skills>\nSkill Zandor yang terpasang (muat isinya dengan tool skill_load bila tugasnya cocok):\n{}\n</zandor-skills>", rows.join("\n")));

@@ -42,6 +42,7 @@ pub mod quota;
 pub mod channel;
 pub mod v2;
 pub mod mcp_user;
+pub mod session_skills;
 pub mod work_mode;
 pub mod worktree;
 #[cfg(test)]

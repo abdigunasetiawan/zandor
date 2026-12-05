@@ -276,11 +276,15 @@ impl Server {
                 Ok(if hits.is_empty() { "Tidak ditemukan.".into() } else { hits.iter().map(|(sc, t)| format!("({sc}) {t}")).collect::<Vec<_>>().join("\n") })
             }
             "skill_list" => {
-                let list = zandor::skills(&self.paths, dir);
+                let off = crate::core::session_skills::disabled(&self.paths.data, session);
+                let list: Vec<_> = zandor::skills(&self.paths, dir).into_iter().filter(|k| !off.contains(&k.name)).collect();
                 Ok(if list.is_empty() { "Belum ada skill Zandor yang terpasang.".into() } else { list.iter().map(|k| format!("- {} ({}): {}", k.name, k.scope, k.description)).collect::<Vec<_>>().join("\n") })
             }
             "skill_load" => {
                 let want = s("name").ok_or("name wajib")?;
+                if crate::core::session_skills::disabled(&self.paths.data, session).contains(&want) {
+                    return Ok(format!("Skill \"{want}\" dimatikan pengguna untuk sesi ini; jangan dipakai."));
+                }
                 let k = zandor::skills(&self.paths, dir).into_iter().find(|k| k.name == want).ok_or_else(|| format!("Skill \"{want}\" tidak ditemukan. Pakai skill_list."))?;
                 let md = std::fs::read_to_string(&k.file).map_err(|e| format!("gagal membaca skill: {e}"))?;
                 let folder = k.file.parent().map(|p| p.display().to_string()).unwrap_or_default();

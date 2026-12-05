@@ -1355,6 +1355,27 @@
         }
       }
     },
+    "defaultWorkMode": {
+      "type": "string",
+      "title": "Mode kerja bawaan",
+      "description": "Mode kerja agent untuk sesi baru: Grill me (wawancara dulu), Plan (rencana dulu), atau Build (langsung kerjakan).",
+      "enum": [
+        "build",
+        "plan",
+        "grill"
+      ],
+      "default": "build",
+      "x-zandor": {
+        "titleKey": "settings.defaultWorkMode",
+        "descriptionKey": "settings.defaultWorkMode.desc",
+        "group": "chat",
+        "enumLabelKeys": {
+          "build": "workmode.build",
+          "plan": "workmode.plan",
+          "grill": "workmode.grill"
+        }
+      }
+    },
     "autoCompact": {
       "type": "boolean",
       "title": "Auto compact",

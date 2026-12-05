@@ -116,6 +116,8 @@ pub struct ChatPanel {
     wt_list: Vec<crate::core::worktree::Worktree>,
     /// Daftar server MCP diubah tetapi engine belum dimulai ulang.
     plugins_dirty: bool,
+    /// Dialog nama worktree baru: (folder repo, kolom nama).
+    wt_dialog: Option<(String, Entity<crate::ui::TextInput>)>,
     /// Pilihan memori/skill tertunda di halaman sesi-baru Chat: (memori, skill) — diterapkan saat sesi dibuat (ADR-060).
     pending_memory: (Option<bool>, Option<bool>),
     /// Cache pengaturan memori (memory/settings.json) untuk sakelar composer.
@@ -343,6 +345,7 @@ impl ChatPanel {
             scope_menu: None,
             wt_list: Vec::new(),
             plugins_dirty: false,
+            wt_dialog: None,
             pending_memory: (None, None),
             mem_settings: crate::core::mem::parse_settings(&super::memory_page::read(crate::core::mem::FILE_SETTINGS)),
             models: vec![],
@@ -1528,6 +1531,7 @@ impl Render for ChatPanel {
         let pv_h = window.viewport_size().height * 0.62;
         let revert_dialog = self.rewind_dialog(&t, i, cx);
         let clear_dialog = self.clear_dialog(i, cx);
+        let wt_dialog = self.worktree_dialog(&t, i, cx);
         let att_dialog = self.att_preview.clone().map(|(title, view)| {
             crate::ui::dialog(title)
                 .width_rem(rem::SPACE[7] * 20.)
@@ -1582,6 +1586,7 @@ impl Render for ChatPanel {
                         .children(chips),
                 )
                 .children(att_dialog)
+                .children(wt_dialog)
                 .children(revert_dialog)
                 .into_any_element();
         }
@@ -1747,6 +1752,7 @@ impl Render for ChatPanel {
             .child(body)
             .child(div().relative().w_full().max_w(t.rem(cw * ratio)).mx_auto().when(chat_backdrop::mascot_visible(cx), |d| d.mt(t.rem(chat_backdrop::MASCOT_PEEK_REM))).child(chat_backdrop::anchor_probe(cx)).child(composer))
             .children(att_dialog)
+            .children(wt_dialog)
             .children(revert_dialog)
             .children(clear_dialog)
             .into_any_element()

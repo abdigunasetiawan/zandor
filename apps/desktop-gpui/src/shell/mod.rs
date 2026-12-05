@@ -5,6 +5,7 @@ pub mod automation_page;
 pub mod design_system_page;
 pub mod labs_banner;
 pub mod labs_composer;
+pub mod mcp_section;
 pub mod labs_components;
 pub mod labs_notif;
 pub mod labs_page;
