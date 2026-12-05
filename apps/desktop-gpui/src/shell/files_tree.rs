@@ -256,6 +256,8 @@ impl FilesTree {
     }
 
     /// Buka semua folder (kecuali yang diabaikan git) secara bertingkat, dibatasi MAX_EXPAND.
+    /// "Buka semua" melewati folder dependensi/hasil build yang berat (node_modules, target, .git, dll.)
+    /// dan folder yang berisi sangat banyak subfolder, agar kuota MAX_EXPAND dipakai untuk kode proyek.
     fn expand_all(&mut self, cx: &mut Context<Self>) {
         let (Some(root), Some(api)) = (self.root.clone(), ProjectStore::global(cx).read(cx).api()) else { return };
         let cached: HashMap<String, Vec<FileNode>> = self.listings.iter().filter_map(|(k, l)| if let Listing::Ready(v) = l { Some((k.clone(), v.clone())) } else { None }).collect();
@@ -276,8 +278,10 @@ impl FilesTree {
                             v
                         }
                     };
+                    // Folder yang isinya terlalu banyak subfolder: tampil terbuka tapi anaknya tidak dibuka.
+                    let crowded = nodes.iter().filter(|n| n.is_dir).count() > CROWDED_DIRS;
                     for n in nodes {
-                        if !n.is_dir || n.ignored {
+                        if !n.is_dir || n.ignored || crowded || is_heavy_dir(&n.name) {
                             continue;
                         }
                         if opened.len() >= MAX_EXPAND {
@@ -1004,4 +1008,18 @@ mod tests {
         assert_eq!(parent_of("a/b/c.txt"), "a/b");
         assert_eq!(parent_of("a.txt"), "");
     }
+}
+
+/// Batas subfolder langsung; lebih dari ini isinya tidak dibuka otomatis oleh "Buka semua".
+const CROWDED_DIRS: usize = 30;
+
+/// Folder dependensi, cache, dan hasil build yang tidak berguna dibuka massal.
+fn is_heavy_dir(name: &str) -> bool {
+    const HEAVY: &[&str] = &[
+        "node_modules", "bower_components", "jspm_packages", "vendor", ".git", ".hg", ".svn", "target", "dist", "build", "out",
+        ".next", ".nuxt", ".svelte-kit", ".output", ".turbo", ".parcel-cache", ".cache", ".vite", "coverage", ".nyc_output",
+        ".venv", "venv", "env", "__pycache__", ".pytest_cache", ".mypy_cache", ".tox", "site-packages", ".gradle", "Pods",
+        ".dart_tool", ".pub-cache", "DerivedData", ".idea", ".vs", "obj", "bin", ".terraform", ".yarn", ".pnpm-store",
+    ];
+    HEAVY.iter().any(|h| h.eq_ignore_ascii_case(name))
 }
