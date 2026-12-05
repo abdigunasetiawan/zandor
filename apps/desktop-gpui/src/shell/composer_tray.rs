@@ -156,7 +156,7 @@ impl ChatPanel {
                 .child(icon("trajectory").size(IconSize::Sm))
                 .child(div().text_color(t.colors.fg).child(label))
                 .child(icon("chevron_down").size(IconSize::Sm))
-                .when(open, |d| d.relative().child(div().absolute().top_full().left_0().child(crate::ui::menu_popup("m-worktree", t, entries, gpui::Anchor::TopLeft, close))))
+                .when(open, |d| d.relative().child(div().absolute().top_0().left_0().child(crate::ui::menu_popup("m-worktree", t, entries, gpui::Anchor::BottomLeft, close))))
                 .into_any_element(),
         )
     }
@@ -293,7 +293,7 @@ impl ChatPanel {
                 .child(div().text_color(t.colors.fg).child(i.t("plugins.label")))
                 .when(self.plugins_dirty, |d| d.child(div().size(t.rem(0.375)).rounded_full().bg(t.colors.warning)))
                 .child(icon("chevron_down").size(IconSize::Sm))
-                .children(popup.map(|p| div().absolute().top_full().left_0().child(p)))
+                .children(popup.map(|p| div().absolute().top_0().left_0().child(p)))
                 .into_any_element(),
         )
     }

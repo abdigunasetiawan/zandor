@@ -137,8 +137,8 @@ pub fn picker_popup(
     }
     let close = on_close.clone();
     crate::ui::overlay_deferred(
-        anchored().anchor(Anchor::TopLeft).snap_to_window_with_margin(gpui::px(8.)).child(
-            div().mt(t.space(1)).child(body.occlude().on_mouse_down_out(move |_, w, cx| close(w, cx))),
+        anchored().anchor(Anchor::BottomLeft).snap_to_window_with_margin(gpui::px(8.)).child(
+            div().mb(t.space(1)).child(body.occlude().on_mouse_down_out(move |_, w, cx| close(w, cx))),
         ),
     )
     .with_priority(65)

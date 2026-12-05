@@ -292,7 +292,7 @@ impl ChatPanel {
             .child(icon(if project.is_some() { "folder" } else { "chat" }).size(IconSize::Sm))
             .child(div().min_w_0().truncate().text_color(t.colors.fg).child(project.as_ref().map(|p| p.0.clone()).unwrap_or_else(|| i.t("scope.chat"))))
             .child(icon("chevron_down").size(IconSize::Sm))
-            .children(folder_popup.map(|p| div().absolute().top_full().left_0().child(p)));
+            .children(folder_popup.map(|p| div().absolute().top_0().left_0().child(p)));
         let meta = |_: String| div().flex().items_center().gap(t.space(1)).min_w_0().truncate().text_color(t.colors.fg_subtle).font_family(t.font_code.clone());
         let mut pill = div()
             .flex()
@@ -327,7 +327,7 @@ impl ChatPanel {
                             .child(icon("git").size(IconSize::Sm))
                             .child(meta(String::new()).child(text))
                             .child(icon("chevron_down").size(IconSize::Sm))
-                            .children(popup.map(|p| div().absolute().top_full().left_0().child(p))),
+                            .children(popup.map(|p| div().absolute().top_0().left_0().child(p))),
                     );
                 } else {
                     pill = pill.child(meta(String::new()).pr(t.space(2)).child(icon("git").size(IconSize::Sm)).child(text));
