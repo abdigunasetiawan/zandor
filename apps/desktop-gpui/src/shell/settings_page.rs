@@ -444,6 +444,15 @@ impl Render for SettingsPage {
                                 .collect()
                         })
                         .unwrap_or_default();
+                    // Pilihan dinamis: skill terpasang (global + sumber luar), dengan "Bawaan Zandor" di atas.
+                    let items = if meta["options"].as_str() == Some("skills") {
+                        let paths = crate::core::acp::zandor::Paths::new(crate::core::services::app_data_dir());
+                        let mut v: Vec<(SharedString, SharedString)> = vec![("".into(), i.t("settings.skillBuiltin").into())];
+                        v.extend(crate::core::acp::zandor::skills(&paths, "").into_iter().map(|s| (SharedString::from(s.name.clone()), SharedString::from(s.name))));
+                        v
+                    } else {
+                        items
+                    };
                     let cur = match &value {
                         Value::String(s) => s.clone(),
                         other => other.to_string(),

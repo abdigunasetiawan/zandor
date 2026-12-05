@@ -667,6 +667,22 @@ impl EngineApi {
     }
 
     /// Pasang model sesi (v2: model disimpan di sesi, bukan per prompt).
+    /// Agent engine untuk giliran berikutnya (`build`/`plan`). Agent `plan` bawaan engine melarang mengubah berkas di
+    /// tingkat izin engine. Hanya dikirim bila berubah; kegagalan (engine lama tanpa endpoint) diabaikan.
+    pub fn set_agent(&self, dir: &str, id: &str, agent: &str) {
+        use std::sync::{Mutex, OnceLock};
+        static LAST: OnceLock<Mutex<std::collections::HashMap<String, String>>> = OnceLock::new();
+        let last = LAST.get_or_init(Default::default);
+        if last.lock().map(|m| m.get(id).map(String::as_str) == Some(agent)).unwrap_or(false) {
+            return;
+        }
+        if self.post_at(&format!("/api/session/{id}/agent"), Some(dir), json!({ "agent": agent })).is_ok() {
+            if let Ok(mut m) = last.lock() {
+                m.insert(id.to_string(), agent.to_string());
+            }
+        }
+    }
+
     fn set_model(&self, dir: &str, id: &str, model: Option<&ModelRef>, variant: Option<&str>) -> Result<()> {
         if let Some(m) = model {
             self.post_at(&format!("/api/session/{id}/model"), Some(dir), json!({ "model": model_ref(m, variant) }))?;

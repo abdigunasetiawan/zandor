@@ -55,6 +55,33 @@ impl WorkMode {
             WorkMode::Build => WorkMode::Grill,
         }
     }
+    /// Agent engine OpenCode: Grill me dan Plan memakai agent `plan` bawaan engine (edit berkas ditolak engine).
+    pub fn engine_agent(self) -> &'static str {
+        if self == WorkMode::Build { "build" } else { "plan" }
+    }
+    /// Kunci pengaturan skill pilihan pengguna untuk mode ini (`grillSkill`/`planSkill`).
+    pub fn skill_setting(self) -> Option<&'static str> {
+        match self {
+            WorkMode::Grill => Some("grillSkill"),
+            WorkMode::Plan => Some("planSkill"),
+            WorkMode::Build => None,
+        }
+    }
+    /// Instruksi giliran ini: bila pengguna memilih skill untuk mode ini dan skill itu ada, isi skill dipakai
+    /// (dengan larangan mengubah berkas tetap berlaku); bila tidak, instruksi bawaan.
+    pub fn instruction_for(self, cx: &gpui::App) -> Option<String> {
+        let base = self.instruction()?;
+        let name = self.skill_setting().and_then(|k| super::settings::SettingsStore::try_global(cx).map(|s| s.read(cx).str(k))).unwrap_or_default();
+        if name.trim().is_empty() {
+            return Some(base.to_string());
+        }
+        let paths = super::acp::zandor::Paths::new(super::services::app_data_dir());
+        let body = super::acp::zandor::skills(&paths, "").into_iter().find(|s| s.name == name).and_then(|s| std::fs::read_to_string(&s.file).ok());
+        Some(match body {
+            Some(b) => with_skill(self, &name, &b),
+            None => base.to_string(),
+        })
+    }
     /// Instruksi sintetis untuk giliran ini; `None` untuk Build (perilaku normal).
     pub fn instruction(self) -> Option<&'static str> {
         match self {
@@ -75,6 +102,17 @@ const PLAN: &str = "[Mode Zandor: PLAN] Susun rencana kerja, jangan mengerjakann
 menghapus berkas dan jangan menjalankan perintah yang mengubah apa pun; membaca dan mencari berkas boleh. Tulis rencana \
 bernomor yang konkret (berkas yang disentuh, langkah, risiko, cara verifikasi). Bila ada keputusan yang belum jelas, \
 tanyakan dulu. Akhiri dengan rencana lalu berhenti dan tunggu persetujuan pengguna.";
+
+/// Instruksi mode berbasis skill pilihan pengguna.
+pub fn with_skill(mode: WorkMode, name: &str, body: &str) -> String {
+    let tag = if mode == WorkMode::Grill { "GRILL ME" } else { "PLAN" };
+    format!(
+        "[Mode Zandor: {tag}] Untuk giliran ini ikuti skill \"{name}\" di bawah. Aturan tetap: jangan mengubah, membuat, \
+atau menghapus berkas dan jangan menjalankan perintah yang mengubah apa pun; membaca berkas boleh. Jangan mulai \
+mengerjakan sebelum pengguna menyetujui.\n\n<skill name=\"{name}\">\n{}\n</skill>",
+        body.trim()
+    )
+}
 
 /// Pesan yang dikirim tombol "Jalankan" pada kartu rencana (mode beralih ke Build).
 pub const RUN_PLAN_PROMPT: &str = "Rencana disetujui. Kerjakan rencana di atas sekarang.";

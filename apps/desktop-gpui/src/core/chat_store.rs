@@ -1240,7 +1240,7 @@ impl ChatStore {
 
     pub fn send_with(&mut self, id: &str, text: String, files: Vec<super::attachments::FileAttachment>, cx: &mut Context<Self>) {
         self.guard_work_mode(id, cx);
-        let synthetic: Vec<String> = self.work_mode(Some(id)).instruction().map(|s| vec![s.to_string()]).unwrap_or_default();
+        let synthetic: Vec<String> = self.work_mode(Some(id)).instruction_for(cx).into_iter().collect();
         if let Some(st) = self.sessions.get_mut(id) {
             st.error = None;
             st.status = super::types::SessionRunStatus::Busy;
@@ -1253,7 +1253,13 @@ impl ChatStore {
         {
             self.touch_recent(&m);
         }
-        self.bg(id, cx, move |api, dir| api.send_prompt_with(dir, &sid, &text, model.as_ref(), variant.as_deref(), &files, &synthetic));
+        let agent = self.work_mode(Some(id)).engine_agent();
+        self.bg(id, cx, move |api, dir| {
+            if !model.as_ref().is_some_and(|m| super::acp::is_acp_provider(&m.provider_id)) {
+                api.set_agent(dir, &sid, agent);
+            }
+            api.send_prompt_with(dir, &sid, &text, model.as_ref(), variant.as_deref(), &files, &synthetic)
+        });
         cx.notify();
     }
 
@@ -1276,7 +1282,11 @@ impl ChatStore {
         let (eff_model, eff_variant) = self.effective_model(id);
         let chosen_model = model.or(eff_model);
         let chosen_variant = variant.or(eff_variant);
+        let agent = self.work_mode(Some(id)).engine_agent();
         self.bg(id, cx, move |api, dir| {
+            if !chosen_model.as_ref().is_some_and(|m| super::acp::is_acp_provider(&m.provider_id)) {
+                api.set_agent(dir, &sid, agent);
+            }
             api.send_prompt_with(dir, &sid, &text, chosen_model.as_ref(), chosen_variant.as_deref(), &[], &synthetic)
         });
         cx.notify();

@@ -1376,6 +1376,30 @@
         }
       }
     },
+    "grillSkill": {
+      "type": "string",
+      "title": "Skill Grill me",
+      "description": "Skill yang dipakai mode Grill me. Kosong = instruksi bawaan Zandor.",
+      "default": "",
+      "x-zandor": {
+        "titleKey": "settings.grillSkill",
+        "descriptionKey": "settings.grillSkill.desc",
+        "group": "chat",
+        "options": "skills"
+      }
+    },
+    "planSkill": {
+      "type": "string",
+      "title": "Skill Plan",
+      "description": "Skill yang dipakai mode Plan. Kosong = instruksi bawaan Zandor.",
+      "default": "",
+      "x-zandor": {
+        "titleKey": "settings.planSkill",
+        "descriptionKey": "settings.planSkill.desc",
+        "group": "chat",
+        "options": "skills"
+      }
+    },
     "autoCompact": {
       "type": "boolean",
       "title": "Auto compact",
