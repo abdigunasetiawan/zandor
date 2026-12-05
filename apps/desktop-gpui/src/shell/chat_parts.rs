@@ -2,7 +2,6 @@
 //! (ProcessBlock, Tally, baris model). Logika data di core/tool_view.rs.
 use super::*;
 use crate::core::tool_view::{self as tv, DiffRow, RowKind, ToolKind, ToolView};
-use crate::ui::feedback::{WorkingSize, WorkingVariant};
 
 /// Batas baris yang dirender per blok (MAX_ROWS).
 const MAX_ROWS: usize = 300;
@@ -315,7 +314,7 @@ fn tool_row(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, p: &MessagePart, to
             .ok();
         })
         .when_some(finished(i, st), |d, (_, title)| d.tooltip(crate::ui::tooltip::text_tooltip(title.into())))
-        .child(div().flex_none().text_color(t.colors.fg).child(label))
+        .child(div().flex_none().text_color(t.colors.fg).child(if running && live { shimmer(t, &format!("tsh-{}", p.id), label) } else { label.into_any_element() }))
         .child(div().flex_1().min_w_0().small(t).overflow_hidden().child(target))
         .child(meta);
     if let Some(reason) = &fail {
@@ -331,8 +330,6 @@ fn tool_row(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, p: &MessagePart, to
                 .child(icon("close").size(IconSize::Sm).color(t.colors.danger))
                 .child(div().truncate().child(if reason.is_empty() { i.t("chat.tool.error") } else { reason.clone() })),
         );
-    } else if running && live {
-        row = row.child(working(SharedString::from(format!("tw-{}", p.id))).variant(WorkingVariant::Grid).size(WorkingSize::Sm));
     }
     // Aksi berkas (buka / lihat diff) muncul saat baris di-hover.
     let file = if matches!(v.kind, ToolKind::Read | ToolKind::Edit | ToolKind::Write) { v.path.as_ref().map(|x| x.full.clone()).unwrap_or_default() } else { String::new() };
@@ -477,12 +474,10 @@ fn work_group(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, parts: &[&Message
     let failed = tv::count_failed(parts);
     let counts = tv::phrase_counts(parts);
     let sentence = if counts.is_empty() { i.tp("work.steps", &[("n", &steps.to_string())]) } else { group_sentence(i, &counts) };
-    let running = live && parts.iter().any(|p| matches!(&p.kind, PartKind::Tool { state, .. } if matches!(state.status, ToolStatus::Pending | ToolStatus::Running)));
     let head = step_line(t, format!("wg-{gid}"), tv::group_icon(parts), failed > 0)
         .on_click(toggle_open(me, key, open))
         .child(div().flex_1().min_w_0().truncate().child(sentence))
         .when(failed > 0, |d| d.child(div().flex_none().small(t).text_color(t.colors.danger).child(i.tp("work.failed", &[("n", &failed.to_string())]))))
-        .when(running && !open, |d| d.child(working(SharedString::from(format!("wgw-{gid}"))).variant(WorkingVariant::Grid).size(WorkingSize::Sm)))
         .child(div().flex_none().child(icon(if open { "chevron_down" } else { "chevron_right" }).size(IconSize::Sm).color(t.colors.fg_subtle)));
     div().flex().flex_col().min_w_0().child(head).when(open, |d| d.child(div().flex().flex_col().pl(t.space(5)).children(rows))).children(pics).into_any_element()
 }
@@ -598,8 +593,7 @@ fn process_timeline(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, process: &[
         .text_color(t.colors.fg_muted);
     if live {
         col = col.child(
-            head.child(working(SharedString::from(format!("wk-{turn_id}"))).variant(WorkingVariant::Grid).size(WorkingSize::Sm))
-                .child(shimmer(t, &format!("wsh-{turn_id}"), i.tp("work.for", &[("time", &fmt_secs(i, tv::elapsed_seconds(now_ms() - info.created)))]))),
+            head.child(shimmer(t, &format!("wsh-{turn_id}"), i.tp("work.for", &[("time", &fmt_secs(i, tv::elapsed_seconds(now_ms() - info.created)))]))),
         );
     } else {
         let key = format!("proc:{turn_id}");
@@ -639,18 +633,34 @@ fn process_timeline(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, process: &[
     Some(col.child(body).into_any_element())
 }
 
-/// .work__shimmer: teks dengan kilau bergerak (gradien teks CSS) — dianimasikan sebagai pulsa warna fg_subtle↔fg.
+/// Teks berkilau ala t3code: sorotan terang menyapu teks dari kiri ke kanan (warna per huruf lewat `StyledText`,
+/// karena GPUI belum punya gradien pada teks). Tanpa animasi bila pengguna memilih gerak dikurangi.
 fn shimmer(t: &Theme, id: &str, text: String) -> AnyElement {
     use gpui::{Animation, AnimationExt};
     if crate::theme::reduced_motion() {
-        return div().text_color(t.colors.fg_subtle).child(text).into_any_element();
+        return div().text_color(t.colors.fg_muted).child(text).into_any_element();
     }
     let (a, b) = (t.colors.fg_subtle, t.colors.fg);
+    let spans: Vec<std::ops::Range<usize>> = text.char_indices().map(|(i, c)| i..i + c.len_utf8()).collect();
+    let n = spans.len().max(1) as f32;
     div()
-        .child(text)
-        .with_animation(SharedString::from(id.to_string()), Animation::new(std::time::Duration::from_millis(1800)).repeat(), move |d, k| {
-            let x = (1. - ((k * 2.) - 1.).abs()) as f32;
-            d.text_color(gpui::Hsla { h: a.h + (b.h - a.h) * x, s: a.s + (b.s - a.s) * x, l: a.l + (b.l - a.l) * x, a: a.a + (b.a - a.a) * x })
+        .text_color(a)
+        .with_animation(SharedString::from(id.to_string()), Animation::new(std::time::Duration::from_millis(2000)).repeat(), move |d, k| {
+            // pusat sorotan bergerak dari sebelum huruf pertama sampai sesudah huruf terakhir
+            const W: f32 = 0.22;
+            let center = -W + k * (1. + 2. * W);
+            let hl: Vec<(std::ops::Range<usize>, gpui::HighlightStyle)> = spans
+                .iter()
+                .enumerate()
+                .map(|(i, r)| {
+                    let x = (i as f32 + 0.5) / n;
+                    let w = (1. - ((x - center).abs() / W)).clamp(0., 1.);
+                    let w = w * w * (3. - 2. * w);
+                    let c = gpui::Hsla { h: b.h, s: a.s + (b.s - a.s) * w, l: a.l + (b.l - a.l) * w, a: a.a + (b.a - a.a) * w };
+                    (r.clone(), gpui::HighlightStyle { color: Some(c), ..Default::default() })
+                })
+                .collect();
+            d.child(gpui::StyledText::new(text.clone()).with_highlights(hl))
         })
         .into_any_element()
 }

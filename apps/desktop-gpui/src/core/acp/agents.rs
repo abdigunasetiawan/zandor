@@ -326,6 +326,17 @@ pub fn account_env(def: &AgentDef, dir: &Path) -> Vec<(String, String)> {
     v
 }
 
+/// Variabel lingkungan yang selalu dipasang saat menjalankan agent (apa pun akunnya).
+/// Claude Code: tool daftar tugas (TodoWrite / TaskCreate+TaskUpdate) hanya aktif bila
+/// `CLAUDE_CODE_ENABLE_TODO_TOOLS` benar di luar kondisi bawaan tertentu, padahal Zandor menampilkannya sebagai kartu
+/// Tugas di atas composer.
+pub fn run_env(def: &AgentDef) -> Vec<(String, String)> {
+    match def.id {
+        "claude" => vec![("CLAUDE_CODE_ENABLE_TODO_TOOLS".into(), "true".into())],
+        _ => vec![],
+    }
+}
+
 /// Siapkan folder akun: buat foldernya, tautkan folder bersama (skill dsb.), salin berkas bersama yang belum ada.
 /// Gagal menautkan tidak fatal (agent tetap jalan, hanya tanpa skill/aturan global).
 pub fn prepare_account(def: &AgentDef, dir: &Path) -> Result<(), String> {

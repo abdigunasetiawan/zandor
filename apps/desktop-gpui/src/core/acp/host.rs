@@ -731,6 +731,7 @@ impl AcpHost {
         let mut launch = agents::resolve(def, &cfg, &self.tools_dir()).map_err(|m| missing_text(def, &m))?;
         // Akun terpisah: CLI memakai folder home akun aktif (kredensial sendiri).
         launch.env_set = agents::active_env(def, &cfg, &self.0.root)?;
+        launch.env_set.extend(agents::run_env(def));
         let epoch = self.0.epoch.fetch_add(1, Ordering::Relaxed);
         let weak: Weak<Inner> = Arc::downgrade(&self.0);
         let conn = Conn::spawn(&launch, cwd, move |m| {

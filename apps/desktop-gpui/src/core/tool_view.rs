@@ -41,7 +41,7 @@ pub fn tool_kind(tool: &str) -> ToolKind {
         "task" => ToolKind::Task,
         "skill" => ToolKind::Skill,
         // update_steps/update_plan: nama tool daftar tugas di agent ACP (Antigravity, Codex)
-        "todowrite" | "todoread" | "todo_write" | "update_steps" | "update_plan" => ToolKind::Plan,
+        "todowrite" | "todoread" | "todo_write" | "update_steps" | "update_plan" | "taskcreate" | "taskupdate" | "tasklist" => ToolKind::Plan,
         "question" => ToolKind::Ask,
         _ if t.contains("memory") => ToolKind::Memory,
         _ => ToolKind::Generic,
@@ -514,7 +514,7 @@ pub fn step_of_in(p: &MessagePart, base_dir: &str) -> Option<Step> {
                     "edit" | "multiedit" | "patch" | "apply_patch" => "step.edit",
                     "bash" => "step.shell",
                     "grep" | "glob" | "list" => "step.search",
-                    "todowrite" | "todoread" | "todo_write" | "update_steps" | "update_plan" => "step.plan",
+                    "todowrite" | "todoread" | "todo_write" | "update_steps" | "update_plan" | "taskcreate" | "taskupdate" | "tasklist" => "step.plan",
                     "question" => "step.ask",
                     "task" => "step.task",
                     _ => "step.tool",
