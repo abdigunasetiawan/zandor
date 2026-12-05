@@ -13,6 +13,7 @@ pub mod mascot;
 pub mod text_select;
 pub mod math;
 pub mod menu;
+pub mod picker;
 pub mod mermaid;
 pub mod rich;
 pub mod scrollbar;
@@ -40,6 +41,7 @@ pub use surface::{
 pub use toast::{ToastAction, ToastInput, ToastTone, Toasts};
 pub use typo::TypeExt;
 pub use menu::{entry, menu_popup, MenuEntry};
+pub use picker::{picker_popup, PickGroup, PickerState};
 pub use markdown::{markdown, markdown_selectable};
 pub use select::{select, Select};
 pub use scrollbar::{capped_list, vscrollbar, ScrollDrag};

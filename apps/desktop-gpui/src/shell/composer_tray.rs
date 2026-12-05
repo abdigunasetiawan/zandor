@@ -167,16 +167,6 @@ impl ChatPanel {
         let open = self.scope_menu == Some(4);
         let servers = if open { mcp_user::load(&data) } else { Vec::new() };
         let me = cx.entity().downgrade();
-        let close = {
-            let me = me.clone();
-            move |_: &mut gpui::Window, cx: &mut gpui::App| {
-                me.update(cx, |s, cx| {
-                    s.scope_menu = None;
-                    cx.notify();
-                })
-                .ok();
-            }
-        };
         let mut entries = vec![crate::ui::entry("Zandor", |_, _| {}).icon("app_logo").description(i.t("plugins.zandorDesc")).checked(true).disabled(true)];
         for (ix, sv) in servers.iter().enumerate() {
             let valid = mcp_user::valid(sv);
@@ -208,20 +198,21 @@ impl ChatPanel {
             entries.push(crate::ui::entry(i.t("plugins.empty"), |_, _| {}).disabled(true));
         }
         // Skill per sesi: dimatikan lewat `session_skills` (berlaku langsung di giliran berikutnya).
+        let mut skills: Vec<crate::ui::MenuEntry> = Vec::new();
         if open {
-            entries.push(crate::ui::MenuEntry::Separator);
+            // (grup Skill)
             match self.current(cx) {
                 Some((_, sid, dir, _)) => {
                     let paths = crate::core::acp::zandor::Paths::new(data.clone());
                     let off = crate::core::session_skills::disabled(&data, &sid);
                     let list = crate::core::acp::zandor::skills(&paths, &dir);
                     if list.is_empty() {
-                        entries.push(crate::ui::entry(i.t("plugins.noSkills"), |_, _| {}).icon("bookmark").disabled(true));
+                        skills.push(crate::ui::entry(i.t("plugins.noSkills"), |_, _| {}).icon("bookmark").disabled(true));
                     }
                     for sk in list {
                         let on = !off.contains(&sk.name);
                         let (data, sid, name, me) = (data.clone(), sid.clone(), sk.name.clone(), me.clone());
-                        entries.push(
+                        skills.push(
                             crate::ui::entry(sk.name.clone(), move |_, cx| {
                                 if let Err(e) = crate::core::session_skills::set(&data, &sid, &name, on) {
                                     crate::ui::Toasts::show(crate::ui::ToastInput { tone: crate::ui::ToastTone::Danger, ..crate::ui::ToastInput::new(e) }, cx);
@@ -237,13 +228,13 @@ impl ChatPanel {
                         );
                     }
                 }
-                None => entries.push(crate::ui::entry(i.t("plugins.skillsNeedSession"), |_, _| {}).icon("bookmark").disabled(true)),
+                None => skills.push(crate::ui::entry(i.t("plugins.skillsNeedSession"), |_, _| {}).icon("bookmark").disabled(true)),
             }
         }
-        entries.push(crate::ui::MenuEntry::Separator);
+        let mut footer: Vec<crate::ui::MenuEntry> = Vec::new();
         if self.plugins_dirty {
             let me = me.clone();
-            entries.push(
+            footer.push(
                 crate::ui::entry(i.t("plugins.apply"), move |_, cx| {
                     crate::core::services::EngineStatus::global(cx).read(cx).restart();
                     me.update(cx, |s, cx| {
@@ -258,7 +249,7 @@ impl ChatPanel {
         }
         {
             let me = me.clone();
-            entries.push(
+            footer.push(
                 crate::ui::entry(i.t("plugins.manage"), move |_, cx| {
                     super::super::state::AppState::global(cx).update(cx, |a, cx| a.push("/settings/plugins", cx));
                     let _ = me.update(cx, |s, cx| {
@@ -270,6 +261,13 @@ impl ChatPanel {
                 .description(i.t("plugins.manageDesc")),
             );
         }
+        let popup = open.then(|| {
+            let groups = vec![
+                crate::ui::PickGroup::new("servers", i.t("plugins.groupServers"), entries).icon("server"),
+                crate::ui::PickGroup::new("skills", i.t("plugins.groupSkills"), skills).icon("bookmark"),
+            ];
+            self.pick_popup("m-plugins", t, i, groups, footer, cx)
+        });
         Some(
             div()
                 .id("tray-plugins")
@@ -286,15 +284,12 @@ impl ChatPanel {
                 .text_color(t.colors.fg_muted)
                 .bg(t.colors.hover).hover(|s| s.bg(t.colors.active))
                 .tooltip(crate::ui::tooltip::text_tooltip(i.t("plugins.tip").into()))
-                .on_click(cx.listener(|s, _, _, cx| {
-                    s.scope_menu = if s.scope_menu == Some(4) { None } else { Some(4) };
-                    cx.notify();
-                }))
+                .on_click(cx.listener(|s, _, w, cx| s.open_pick(4, w, cx)))
                 .child(icon("wrench").size(IconSize::Sm))
                 .child(div().text_color(t.colors.fg).child(i.t("plugins.label")))
                 .when(self.plugins_dirty, |d| d.child(div().size(t.rem(0.375)).rounded_full().bg(t.colors.warning)))
                 .child(icon("chevron_down").size(IconSize::Sm))
-                .when(open, |d| d.relative().child(div().absolute().top_full().left_0().child(crate::ui::menu_popup("m-plugins", t, entries, gpui::Anchor::TopLeft, close))))
+                .children(popup.map(|p| div().absolute().top_full().left_0().child(p)))
                 .into_any_element(),
         )
     }

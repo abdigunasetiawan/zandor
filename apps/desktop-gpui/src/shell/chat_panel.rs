@@ -121,6 +121,8 @@ pub struct ChatPanel {
     sugg_loading: Option<String>,
     /// Menu pil lingkup terbuka: 1 = folder, 2 = cabang git.
     scope_menu: Option<u8>,
+    /// Status popup picker (cari/lipat/gulir) untuk folder, branch, plugins.
+    scope_pick: Option<crate::ui::PickerState>,
     /// Daftar worktree repo project (dimuat saat menu Worktree dibuka).
     wt_list: Vec<crate::core::worktree::Worktree>,
     /// Daftar server MCP diubah tetapi engine belum dimulai ulang.
@@ -362,6 +364,7 @@ impl ChatPanel {
             sugg_ctx: None,
             sugg_loading: None,
             scope_menu: None,
+            scope_pick: None,
             wt_list: Vec::new(),
             plugins_dirty: false,
             greet_seed: greet_seed_now(),

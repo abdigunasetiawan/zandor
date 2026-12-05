@@ -5,8 +5,8 @@ use crate::core::projects::CHAT_KEY;
 use crate::core::suggestions::{suggest_prompts, SuggestionContext};
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
-use crate::ui::{chip, entry, icon, menu_popup, ChipTone, IconSize, TypeExt};
-use gpui::{div, prelude::*, AnyElement, Anchor, App, Context, SharedString};
+use crate::ui::{chip, entry, icon, ChipTone, IconSize, TypeExt};
+use gpui::{div, prelude::*, AnyElement, App, Context, Focusable, SharedString};
 
 /// Konteks halaman sambutan per folder project: saran + status git (dibaca di thread latar).
 #[derive(Clone, Debug, Default)]
@@ -18,6 +18,56 @@ pub struct WelcomeCtx {
     pub branches: Vec<(String, bool)>,
     /// Folder induk (monorepo/multi-repo) yang bukan repo git sendiri: sub-repo di dalamnya (nama folder, cabang).
     pub sub_repos: Vec<(String, Option<String>)>,
+    /// Semua repo yang bisa diganti branch-nya: repo akar (bila ada) lalu sub-repo, masing-masing dengan branch lokalnya.
+    pub repos: Vec<RepoBranches>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct RepoBranches {
+    pub name: String,
+    pub path: String,
+    pub root: bool,
+    pub branches: Vec<(String, bool)>,
+}
+
+/// Branch bawaan repo (label "Bawaan").
+pub fn is_default_branch(name: &str) -> bool {
+    matches!(name, "main" | "master")
+}
+
+/// Urutan branch: bawaan, aktif, lalu abjad.
+pub fn sort_branches(v: &mut [(String, bool)]) {
+    v.sort_by(|a, b| (!is_default_branch(&a.0), !a.1, a.0.to_lowercase()).cmp(&(!is_default_branch(&b.0), !b.1, b.0.to_lowercase())));
+}
+
+/// Kelompokkan branch satu repo menurut awalan (`fitur/x` → `fitur`); branch tanpa awalan masuk grup kosong.
+pub fn branch_prefix_groups(v: &[(String, bool)]) -> Vec<(String, Vec<(String, bool)>)> {
+    let mut out: Vec<(String, Vec<(String, bool)>)> = Vec::new();
+    for b in v {
+        let p = b.0.split_once('/').map(|(p, _)| p.to_string()).unwrap_or_default();
+        match out.iter_mut().find(|(k, _)| *k == p) {
+            Some((_, l)) => l.push(b.clone()),
+            None => out.push((p, vec![b.clone()])),
+        }
+    }
+    out.sort_by(|a, b| (!a.0.is_empty(), a.0.to_lowercase()).cmp(&(!b.0.is_empty(), b.0.to_lowercase())));
+    out
+}
+
+#[cfg(test)]
+mod branch_tests {
+    use super::*;
+    #[test]
+    fn urut_dan_grup() {
+        let mut v = vec![("zeta".into(), false), ("fitur/b".into(), true), ("main".into(), false), ("fitur/a".into(), false)];
+        sort_branches(&mut v);
+        assert_eq!(v[0].0, "main");
+        assert_eq!(v[1].0, "fitur/b");
+        let g = branch_prefix_groups(&v);
+        assert_eq!(g[0].0, "");
+        assert_eq!(g[1].0, "fitur");
+        assert_eq!(g[1].1.len(), 2);
+    }
 }
 
 /// Port dayPart (use-os-user.ts).
@@ -116,17 +166,26 @@ fn load_ctx(root: &str) -> WelcomeCtx {
     let changed: Vec<String> = st.as_ref().map(|s| s.files.iter().map(|f| f.path.clone()).collect()).unwrap_or_default();
     let staged = st.as_ref().map(|s| s.files.iter().filter(|f| f.index != ' ' && f.index != '?').count()).unwrap_or(0);
     let branches = if is_repo { crate::git::branches(path).unwrap_or_default().into_iter().map(|b| (b.name, b.current)).collect() } else { vec![] };
+    // Monorepo/multi-repo: repo git di anak folder (dibatasi agar tetap cepat).
+    let found: Vec<String> = crate::git::find_repos(path).into_iter().take(40).collect();
+    let mut repos: Vec<RepoBranches> = Vec::new();
+    if is_repo {
+        let mut b = branches.clone();
+        sort_branches(&mut b);
+        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| root.to_string());
+        repos.push(RepoBranches { name, path: root.to_string(), root: true, branches: b });
+    }
+    for r in &found {
+        let p = std::path::Path::new(r);
+        let mut b: Vec<(String, bool)> = crate::git::branches(p).unwrap_or_default().into_iter().map(|b| (b.name, b.current)).collect();
+        sort_branches(&mut b);
+        let name = p.strip_prefix(path).ok().map(|x| x.to_string_lossy().replace('\\', "/")).filter(|s| !s.is_empty()).unwrap_or_else(|| r.clone());
+        repos.push(RepoBranches { name, path: r.clone(), root: false, branches: b });
+    }
     let sub_repos = if is_repo {
         vec![]
     } else {
-        crate::git::find_repos(path)
-            .into_iter()
-            .map(|r| {
-                let name = std::path::Path::new(&r).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| r.clone());
-                let branch = crate::git::status(std::path::Path::new(&r)).ok().and_then(|s| s.branch);
-                (name, branch)
-            })
-            .collect()
+        repos.iter().map(|r| (r.name.clone(), r.branches.iter().find(|b| b.1).map(|b| b.0.clone()))).collect()
     };
     WelcomeCtx {
         ctx: SuggestionContext { has_project: true, root_files, changed, staged, active_doc: None },
@@ -135,6 +194,7 @@ fn load_ctx(root: &str) -> WelcomeCtx {
         detached: st.as_ref().is_some_and(|s| s.detached),
         branches,
         sub_repos,
+        repos,
     }
 }
 
@@ -178,7 +238,6 @@ impl ChatPanel {
     /// Pil lingkup sesi baru (port SessionScope).
     /// `bare`: tanpa bingkai pil (dipakai di baki bawah composer).
     pub(super) fn session_scope(&mut self, t: &Theme, i: &I18n, bare: bool, cx: &mut Context<Self>) -> AnyElement {
-        let anchor = Anchor::TopLeft;
         let project = self.welcome_root(cx);
         let wctx = self.welcome_ctx(cx);
         let me = cx.entity().downgrade();
@@ -188,10 +247,6 @@ impl ChatPanel {
             let store = self.store.clone();
             move |_: &mut gpui::Window, cx: &mut App| store.update(cx, |s, cx| s.select(Some(key.clone()), None, cx))
         };
-        let mut folder_entries = vec![entry(i.t("scope.chat"), pick(CHAT_KEY.into())).checked(project.is_none())];
-        for (id, name) in &projects {
-            folder_entries.push(entry(name.clone(), pick(id.clone())).checked(*id == sel_key));
-        }
         let pill_btn = |id: &'static str, which: u8| {
             let me = me.clone();
             div()
@@ -205,31 +260,35 @@ impl ChatPanel {
                 .px(t.space(2))
                 .rounded_full()
                 .cursor_pointer()
-                .bg(t.colors.hover).hover(|s| s.bg(t.colors.active))
-                .on_click(move |_, _, cx| {
-                    me.update(cx, |s, cx| {
-                        s.scope_menu = if s.scope_menu == Some(which) { None } else { Some(which) };
-                        cx.notify();
-                    })
-                    .ok();
+                .bg(t.colors.hover)
+                .hover(|s| s.bg(t.colors.active))
+                .on_click(move |_, w, cx| {
+                    me.update(cx, |s, cx| s.open_pick(which, w, cx)).ok();
                 })
         };
-        let close = {
-            let me = me.clone();
-            move |_: &mut gpui::Window, cx: &mut App| {
-                me.update(cx, |s, cx| {
-                    s.scope_menu = None;
-                    cx.notify();
-                })
-                .ok();
+        // Folder: Chat biasa + project (bisa dicari) + tambah project.
+        let folder_popup = (self.scope_menu == Some(1)).then(|| {
+            let mut items = vec![entry(i.t("scope.chat"), pick(CHAT_KEY.into())).icon("chat").checked(project.is_none())];
+            for (id, name) in &projects {
+                items.push(entry(name.clone(), pick(id.clone())).icon("folder").checked(*id == sel_key));
             }
-        };
+            let groups = vec![crate::ui::PickGroup::new("", "", items)];
+            let add = {
+                let me = me.clone();
+                entry(i.t("scope.addProject"), move |_, cx| {
+                    me.update(cx, |s, cx| s.add_project_folder(cx)).ok();
+                })
+                .icon("plus")
+                .description(i.t("scope.addProjectDesc"))
+            };
+            self.pick_popup("m-scope-folder", t, i, groups, vec![add], cx)
+        });
         let folder = pill_btn("scope-folder", 1)
             .tooltip(crate::ui::tooltip::text_tooltip(project.as_ref().map(|p| p.1.clone()).unwrap_or_else(|| i.t("scope.chatHint")).into()))
             .child(icon(if project.is_some() { "folder" } else { "chat" }).size(IconSize::Sm))
             .child(div().min_w_0().truncate().text_color(t.colors.fg).child(project.as_ref().map(|p| p.0.clone()).unwrap_or_else(|| i.t("scope.chat"))))
             .child(icon("chevron_down").size(IconSize::Sm))
-            .when(self.scope_menu == Some(1), |d| d.relative().child(div().absolute().top_full().left_0().child(menu_popup("m-scope-folder", t, folder_entries, anchor, close.clone()))));
+            .children(folder_popup.map(|p| div().absolute().top_full().left_0().child(p)));
         let meta = |_: String| div().flex().items_center().gap(t.space(1)).min_w_0().truncate().text_color(t.colors.fg_subtle).font_family(t.font_code.clone());
         let mut pill = div()
             .flex()
@@ -244,7 +303,7 @@ impl ChatPanel {
         match (&project, &wctx) {
             (None, _) => pill = pill.child(meta(String::new()).pr(t.space(2)).child(i.t("scope.chatHint"))),
             (Some(_), None) => pill = pill.child(meta(String::new()).pr(t.space(2)).child(icon("git").size(IconSize::Sm)).child(i.t("scope.gitLoading"))),
-            (Some((_, root)), Some(w)) => {
+            (Some(_), Some(w)) => {
                 let text = if !w.is_repo && !w.sub_repos.is_empty() {
                     i.tp("scope.subRepos", &[("n", &w.sub_repos.len().to_string())])
                 } else if !w.is_repo {
@@ -254,57 +313,153 @@ impl ChatPanel {
                 } else {
                     w.branch.clone().unwrap_or_else(|| i.t("scope.detached"))
                 };
-                if w.is_repo && !w.branches.is_empty() {
-                    let entries = w
-                        .branches
-                        .iter()
-                        .map(|(name, current)| {
-                            let (root, name2, cur, me) = (root.clone(), name.clone(), *current, me.clone());
-                            entry(name.clone(), move |_, cx| {
-                                if cur {
-                                    return;
-                                }
-                                if let Err(e) = crate::git::switch(std::path::Path::new(&root), &name2) {
-                                    let msg = cx.global::<I18n>().tp("sb.error", &[("error", &e)]);
-                                    crate::ui::Toasts::show(crate::ui::ToastInput { tone: crate::ui::ToastTone::Danger, ..crate::ui::ToastInput::new(msg) }, cx);
-                                }
-                                me.update(cx, |s, cx| {
-                                    s.sugg_ctx = None;
-                                    cx.notify();
-                                })
-                                .ok();
-                            })
-                            .checked(*current)
-                        })
-                        .collect();
+                if w.repos.iter().any(|r| !r.branches.is_empty()) {
+                    let popup = (self.scope_menu == Some(2)).then(|| {
+                        let groups = self.branch_groups(&w.repos, i, cx);
+                        self.pick_popup("m-scope-branch", t, i, groups, vec![], cx)
+                    });
                     pill = pill.child(
                         pill_btn("scope-branch", 2)
                             .child(icon("git").size(IconSize::Sm))
                             .child(meta(String::new()).child(text))
                             .child(icon("chevron_down").size(IconSize::Sm))
-                            .when(self.scope_menu == Some(2), |d| d.relative().child(div().absolute().top_full().left_0().child(menu_popup("m-scope-branch", t, entries, anchor, close.clone())))),
-                    );
-                } else if !w.sub_repos.is_empty() {
-                    // daftar informatif: tiap sub-repo dengan cabang aktifnya
-                    let entries = w
-                        .sub_repos
-                        .iter()
-                        .map(|(name, branch)| entry(format!("{name} · {}", branch.clone().unwrap_or_else(|| i.t("scope.detached"))), |_, _| {}))
-                        .collect();
-                    pill = pill.child(
-                        pill_btn("scope-subrepos", 2)
-                            .child(icon("git").size(IconSize::Sm))
-                            .child(meta(String::new()).child(text))
-                            .child(icon("chevron_down").size(IconSize::Sm))
-                            .when(self.scope_menu == Some(2), |d| d.relative().child(div().absolute().top_full().left_0().child(menu_popup("m-scope-subrepos", t, entries, anchor, close.clone())))),
+                            .children(popup.map(|p| div().absolute().top_full().left_0().child(p))),
                     );
                 } else {
                     pill = pill.child(meta(String::new()).pr(t.space(2)).child(icon("git").size(IconSize::Sm)).child(text));
                 }
             }
         }
-        let _ = SharedString::default();
         pill.into_any_element()
+    }
+
+    /// Grup popup branch. Satu repo: dikelompokkan menurut awalan branch (`fitur/…`). Banyak repo (monorepo): satu
+    /// grup per repo; repo akar dan repo yang branch-nya bukan bawaan terbuka, sisanya terlipat.
+    fn branch_groups(&self, repos: &[RepoBranches], i: &I18n, cx: &mut Context<Self>) -> Vec<crate::ui::PickGroup> {
+        let me = cx.entity().downgrade();
+        let item = |path: &str, name: &str, cur: bool| {
+            let (root, name2, me) = (path.to_string(), name.to_string(), me.clone());
+            let mut e = entry(name.to_string(), move |_, cx| {
+                if cur {
+                    return;
+                }
+                if let Err(e) = crate::git::switch(std::path::Path::new(&root), &name2) {
+                    let msg = cx.global::<I18n>().tp("sb.error", &[("error", &e)]);
+                    crate::ui::Toasts::show(crate::ui::ToastInput { tone: crate::ui::ToastTone::Danger, ..crate::ui::ToastInput::new(msg) }, cx);
+                }
+                me.update(cx, |s, cx| {
+                    s.sugg_ctx = None;
+                    cx.notify();
+                })
+                .ok();
+            })
+            .icon("git")
+            .checked(cur);
+            if is_default_branch(name) {
+                e = e.tag(i.t("scope.default"));
+            }
+            e
+        };
+        let repos: Vec<&RepoBranches> = repos.iter().filter(|r| !r.branches.is_empty()).collect();
+        if repos.len() == 1 {
+            let r = repos[0];
+            return branch_prefix_groups(&r.branches)
+                .into_iter()
+                .map(|(p, list)| {
+                    let has_cur = list.iter().any(|b| b.1);
+                    let items = list.iter().map(|(n, c)| item(&r.path, n, *c)).collect();
+                    let g = crate::ui::PickGroup::new(format!("p:{p}"), p.clone(), items);
+                    if p.is_empty() { g } else { g.icon("folder").open(has_cur || list.len() <= 3) }
+                })
+                .collect();
+        }
+        repos
+            .into_iter()
+            .map(|r| {
+                let cur = r.branches.iter().find(|b| b.1).map(|b| b.0.clone()).unwrap_or_default();
+                let label = if cur.is_empty() { r.name.clone() } else { format!("{} · {cur}", r.name) };
+                let items = r.branches.iter().map(|(n, c)| item(&r.path, n, *c)).collect();
+                crate::ui::PickGroup::new(format!("r:{}", r.path), label, items).icon(if r.root { "folder" } else { "git" }).open(r.root)
+            })
+            .collect()
+    }
+
+    /// Buka/tutup popup picker `which` (1 folder, 2 branch, 4 plugins); kolom cari baru dan langsung terfokus.
+    pub(super) fn open_pick(&mut self, which: u8, w: &mut gpui::Window, cx: &mut Context<Self>) {
+        if self.scope_menu == Some(which) {
+            self.scope_menu = None;
+            self.scope_pick = None;
+            cx.notify();
+            return;
+        }
+        let ph = cx.global::<I18n>().t("scope.search");
+        let input = cx.new(|cx| {
+            let mut ti = crate::ui::TextInput::new(cx, ph);
+            ti.bare = true;
+            ti.size = crate::ui::ControlSize::Sm;
+            ti
+        });
+        cx.subscribe(&input, |_, _, _: &crate::ui::InputChanged, cx| cx.notify()).detach();
+        let fh = input.read(cx).focus_handle(cx);
+        w.focus(&fh, cx);
+        self.scope_pick = Some(crate::ui::PickerState::new(input));
+        self.scope_menu = Some(which);
+        cx.notify();
+    }
+
+    /// Popup picker untuk `scope_menu` yang terbuka (status cari/lipat dari `scope_pick`).
+    pub(super) fn pick_popup(&self, id: &'static str, t: &Theme, i: &I18n, groups: Vec<crate::ui::PickGroup>, footer: Vec<crate::ui::MenuEntry>, cx: &mut Context<Self>) -> AnyElement {
+        let Some(st) = &self.scope_pick else { return div().into_any_element() };
+        let q = st.query.read(cx).text().to_string();
+        let me = cx.entity().downgrade();
+        let me2 = me.clone();
+        crate::ui::picker_popup(
+            id,
+            t,
+            st,
+            &q,
+            groups,
+            footer,
+            i.t("scope.noMatch").into(),
+            move |key, _, cx| {
+                me.update(cx, |s, cx| {
+                    if let Some(p) = &mut s.scope_pick {
+                        p.toggle(key);
+                    }
+                    cx.notify();
+                })
+                .ok();
+            },
+            move |_, cx| {
+                me2.update(cx, |s, cx| {
+                    s.scope_menu = None;
+                    cx.notify();
+                })
+                .ok();
+            },
+        )
+    }
+
+    /// Tambah project dari folder (pemilih folder bawaan bisa membuat folder baru), lalu pilih project itu.
+    pub(super) fn add_project_folder(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: None });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await {
+                if let Some(p) = paths.first() {
+                    let p = p.to_string_lossy().to_string();
+                    this.update(cx, |s, cx| {
+                        s.store.update(cx, |st, cx| match st.add_project(&p, cx) {
+                            Ok(pr) => st.select(Some(pr.id), None, cx),
+                            Err(e) => {
+                                crate::ui::Toasts::show(crate::ui::ToastInput { tone: crate::ui::ToastTone::Danger, ..crate::ui::ToastInput::new(e) }, cx);
+                            }
+                        });
+                    })
+                    .ok();
+                }
+            }
+        })
+        .detach();
     }
 
     /// Chip saran di bawah composer (port `.suggest`): disembunyikan tanpa melepas ruang saat mengetik.
