@@ -122,6 +122,8 @@ pub struct ChatPanel {
     plugins_dirty: bool,
     /// Benih variasi sapaan halaman sesi baru (diacak ulang setiap kali pesan pertama dikirim).
     greet_seed: u64,
+    /// Render sebelumnya menampilkan halaman sesi baru (untuk mengacak sapaan saat halaman itu dibuka lagi).
+    was_welcome: bool,
     /// Dialog nama worktree baru: (folder repo, kolom nama).
     wt_dialog: Option<(String, Entity<crate::ui::TextInput>)>,
     /// Pilihan memori/skill tertunda di halaman sesi-baru Chat: (memori, skill) — diterapkan saat sesi dibuat (ADR-060).
@@ -352,6 +354,7 @@ impl ChatPanel {
             wt_list: Vec::new(),
             plugins_dirty: false,
             greet_seed: greet_seed_now(),
+            was_welcome: false,
             wt_dialog: None,
             pending_memory: (None, None),
             mem_settings: crate::core::mem::parse_settings(&super::memory_page::read(crate::core::mem::FILE_SETTINGS)),
@@ -1498,6 +1501,17 @@ impl Render for ChatPanel {
                         .min_w_0()
                         .gap(if self.composer_compact { t.space(1) } else { t.space(2) })
                         .child(attach_btn)
+                        .when(welcome_layout, |d| {
+                            d.child(
+                                icon_button("greet-shuffle", "shuffle", i.t("chat.greet.shuffle"))
+                                    .size(ControlSize::Sm)
+                                    .variant(ButtonVariant::Ghost)
+                                    .on_click(cx.listener(|s, _, _, cx| {
+                                        s.greet_seed = s.greet_seed.wrapping_add(1);
+                                        cx.notify();
+                                    })),
+                            )
+                        })
                         .child(mode_sel)
                         .when(!hide_secondary, |d| d.child(mem_toggles))
                         .child(div().flex_1().min_w_0())
@@ -1568,6 +1582,10 @@ impl Render for ChatPanel {
                     row.child(crate::ui::button("att-pv-close").size(ControlSize::Sm).label(i.t("ui.close")).on_click(cx.listener(|s, _, _, cx| s.close_preview(cx))))
                 })
         });
+        if welcome && !self.was_welcome {
+            self.greet_seed = greet_seed_now();
+        }
+        self.was_welcome = welcome;
         if welcome {
             // ---- halaman sesi baru (port DraftChat/Greeting/SessionScope + saran) ----
             let chips = self.suggestion_chips(&t, i, cx);
