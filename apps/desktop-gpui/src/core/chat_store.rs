@@ -61,6 +61,8 @@ pub struct ChatStore {
     work_prev_perm: HashMap<String, Option<String>>,
     /// Mode kerja saat giliran terakhir dikirim (kartu tindak lanjut mengikuti giliran, bukan tab yang sedang dipilih).
     turn_modes: HashMap<String, super::work_mode::WorkMode>,
+    /// Opsi tambahan model ACP pilihan pengguna (`provider/model` → id opsi → nilai), prefs `zandor.modelExtras`.
+    pub model_extras: HashMap<String, HashMap<String, String>>,
     /// Antrean pesan per sesi (port queues/queuePaused di store.ts).
     pub queues: HashMap<String, Vec<QueuedMessage>>,
     pub queue_paused: std::collections::HashSet<String>,
@@ -154,6 +156,7 @@ pub fn write_pref(key: &str, val: &str) {
 }
 
 const PINNED_MSG_PREF: &str = "zandor.pinnedMessages";
+const MODEL_EXTRAS_PREF: &str = "zandor.modelExtras";
 
 /// Port parsePinnedMessages: objek sesi → daftar id pesan (string saja).
 pub fn parse_pinned(raw: Option<&str>) -> HashMap<String, Vec<String>> {
@@ -199,9 +202,10 @@ impl Global for ChatHandle {}
 impl ChatStore {
     pub fn init(cx: &mut App) -> Entity<ChatStore> {
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<Msg>();
-        let e = cx.new(|_| ChatStore { delta_pending: false, api: None, sessions: HashMap::new(), dirs: HashMap::new(), subs: HashMap::new(), seen: HashMap::new(), released: Default::default(), tx, model: None, activity: Default::default(), permission_mode: read_pref("zandor.permissionMode").filter(|m| super::composer::PERMISSION_MODES.contains(&m.as_str())).unwrap_or_else(|| super::composer::DEFAULT_PERMISSION_MODE.into()), variant: read_pref("zandor.variant").filter(|v| !v.is_empty()), session_models: HashMap::new(), session_permission: HashMap::new(), work_modes: parse_work_modes(read_pref(WORK_MODES_PREF).as_deref()), draft_mode: Default::default(), work_prev_perm: HashMap::new(), turn_modes: HashMap::new(), queues: HashMap::new(), queue_paused: Default::default(), force_next: Default::default(), q_seq: 0, pinned_messages: parse_pinned(read_pref(PINNED_MSG_PREF).as_deref()), pinned_models: parse_keys(read_pref("zandor.pinnedModels").as_deref()), recent_models: parse_keys(read_pref("zandor.recentModels").as_deref()).into_iter().take(MAX_RECENT).collect(), retitled_at: HashMap::new(), next_steps: HashMap::new(), ns_for: HashMap::new(), ctx: ContextState::default() });
+        let e = cx.new(|_| ChatStore { delta_pending: false, api: None, sessions: HashMap::new(), dirs: HashMap::new(), subs: HashMap::new(), seen: HashMap::new(), released: Default::default(), tx, model: None, activity: Default::default(), permission_mode: read_pref("zandor.permissionMode").filter(|m| super::composer::PERMISSION_MODES.contains(&m.as_str())).unwrap_or_else(|| super::composer::DEFAULT_PERMISSION_MODE.into()), variant: read_pref("zandor.variant").filter(|v| !v.is_empty()), session_models: HashMap::new(), session_permission: HashMap::new(), work_modes: parse_work_modes(read_pref(WORK_MODES_PREF).as_deref()), draft_mode: Default::default(), work_prev_perm: HashMap::new(), turn_modes: HashMap::new(), model_extras: read_pref(MODEL_EXTRAS_PREF).and_then(|r| serde_json::from_str(&r).ok()).unwrap_or_default(), queues: HashMap::new(), queue_paused: Default::default(), force_next: Default::default(), q_seq: 0, pinned_messages: parse_pinned(read_pref(PINNED_MSG_PREF).as_deref()), pinned_models: parse_keys(read_pref("zandor.pinnedModels").as_deref()), recent_models: parse_keys(read_pref("zandor.recentModels").as_deref()).into_iter().take(MAX_RECENT).collect(), retitled_at: HashMap::new(), next_steps: HashMap::new(), ns_for: HashMap::new(), ctx: ContextState::default() });
         cx.set_global(ChatHandle(e.clone()));
         super::acp::host().set_permission_mode(&e.read(cx).permission_mode);
+        super::acp::host().set_model_extras(e.read(cx).model_extras.clone());
         // Agent CLI aktif yang daftar modelnya belum pernah diambil: ambil di latar sekali saat mulai.
         let pending = super::acp::host().agents_needing_models();
         if !pending.is_empty() {
@@ -301,6 +305,10 @@ impl ChatStore {
                             if matches!(ev, EngineEvent::SessionStatus { status: super::types::SessionRunStatus::Idle, .. }) {
                                 s.maybe_next_steps(&sid, cx);
                                 s.maybe_auto_compact(&sid, cx);
+                                // Agent ACP baru melaporkan opsi model (Fast mode, Ultracode): muat ulang daftar model.
+                                if super::acp::host().take_models_dirty() {
+                                    cx.defer(super::services::EngineStatus::models_changed);
+                                }
                             }
                             if matches!(ev, EngineEvent::SessionReload { .. }) && s.sessions.get(&sid).is_some_and(|st| st.loaded) {
                                 s.load(&sid, cx);
@@ -889,6 +897,19 @@ impl ChatStore {
         self.compact(sid, cx);
         let i = cx.global::<crate::i18n::I18n>().clone();
         notify(cx, i.tp("context.autoCompacted", &[("pct", &format!("{pct:.0}"))]), crate::ui::ToastTone::Info);
+    }
+
+    /// Pilihan opsi tambahan model ACP (Fast mode, Ultracode) yang tersimpan; `None` = ikut nilai agent.
+    pub fn model_extra(&self, m: &ModelRef, id: &str) -> Option<&str> {
+        self.model_extras.get(&model_key(m))?.get(id).map(String::as_str)
+    }
+
+    /// Simpan pilihan opsi tambahan untuk model `m`; berlaku di giliran berikutnya.
+    pub fn set_model_extra(&mut self, m: &ModelRef, id: &str, value: &str, cx: &mut Context<Self>) {
+        self.model_extras.entry(model_key(m)).or_default().insert(id.to_string(), value.to_string());
+        write_pref(MODEL_EXTRAS_PREF, &serde_json::to_string(&self.model_extras).unwrap_or_default());
+        super::acp::host().set_model_extras(self.model_extras.clone());
+        cx.notify();
     }
 
     pub fn set_permission_mode(&mut self, mode: &str, cx: &mut Context<Self>) {

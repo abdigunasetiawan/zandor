@@ -726,12 +726,8 @@ impl ChatPanel {
         } else {
             let def_tag = i.t("chat.variant.default");
             div()
-                .id("mp-reasoning-list")
                 .flex()
                 .flex_col()
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
                 .gap(t.space(1))
                 .pt(t.space(2))
                 .children(vars.into_iter().map(|val| {
@@ -776,18 +772,119 @@ impl ChatPanel {
                 .into_any_element()
         };
 
+        let extras = self.picker_extras(t, i, current, cx);
+        let compact = self.picker_auto_compact(t, i, current, cx);
         div()
             .flex()
             .flex_col()
             .flex_none()
-            .w(t.rem(11.))
+            .w(t.rem(13.))
             .h_full()
             .pl(t.space(2))
             .border_l_1()
             .border_color(t.colors.border)
             .child(header)
-            .child(body)
+            .child(div().id("mp-reasoning-list").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().child(body).children(extras).children(compact))
             .into_any_element()
+    }
+
+    /// Kepala bagian di kolom kanan (Kecepatan, Ultracode, Auto compact): label kecil + garis pemisah di atas.
+    fn picker_section(t: &Theme, title: String, note: Option<String>) -> gpui::Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap(t.space(1))
+            .mt(t.space(2))
+            .pt(t.space(2))
+            .border_t_1()
+            .border_color(t.colors.border)
+            .child(div().px(t.space(1)).typo(t, crate::theme::LABEL).text_color(t.colors.fg_muted).child(title))
+            .children(note.map(|n| div().px(t.space(1)).small(t).text_color(t.colors.fg_subtle).child(n)))
+    }
+
+    /// Baris pilihan di kolom kanan (gaya sama dengan baris penalaran).
+    fn picker_opt_row(t: &Theme, id: String, label: String, selected: bool, cx: &mut Context<Self>, on: impl Fn(&mut Self, &mut Context<Self>) + 'static) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id(SharedString::from(id))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(t.space(2))
+            .px(t.space(2))
+            .py(t.space(1))
+            .rounded(t.rem(rem::RADIUS_MD))
+            .cursor_pointer()
+            .hover(|s| s.bg(t.colors.hover))
+            .when(selected, |d| d.bg(t.colors.active))
+            .on_click(cx.listener(move |s, _, _, cx| on(s, cx)))
+            .child(div().min_w_0().truncate().child(label))
+            .when(selected, |d| d.child(icon("check").size(IconSize::Sm).color(t.colors.focus)))
+    }
+
+    /// Opsi tambahan yang dilaporkan agent ACP untuk model ini (Fast mode, Ultracode). Tidak tampil bila agent tidak
+    /// pernah melaporkannya untuk model tersebut.
+    fn picker_extras(&self, t: &Theme, i: &I18n, current: Option<&ModelOption>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let (Some(m), Some(r)) = (current, self.picker_model(cx).0) else { return vec![] };
+        let mut out = vec![];
+        for ex in m.extras.clone() {
+            let speed = ex.category == "speed";
+            let ultra = ex.id == "ultracode";
+            let title = if speed { i.t("mp.speed") } else if ultra { i.t("mp.ultracode") } else { ex.name.clone() };
+            let note = if speed { i.t("mp.speed.desc") } else if ultra { i.t("mp.ultracode.desc") } else { ex.description.clone() };
+            let chosen = self.chat.read(cx).model_extra(&r, &ex.id).map(str::to_string).unwrap_or_else(|| ex.current.clone());
+            let mut sec = Self::picker_section(t, title, Some(note).filter(|n| !n.is_empty()));
+            for (val, name) in ex.values.clone() {
+                let label = match (speed || ultra, val.as_str()) {
+                    (true, "off") if speed => i.t("mp.speed.off"),
+                    (true, "on") if speed => i.t("mp.speed.on"),
+                    (true, "off") => i.t("mp.off"),
+                    (true, "on") => i.t("mp.on"),
+                    _ => name.clone(),
+                };
+                let (r2, id2, v2) = (r.clone(), ex.id.clone(), val.clone());
+                sec = sec.child(Self::picker_opt_row(t, format!("mpx-{}-{val}", ex.id), label, chosen == val, cx, move |s, cx| {
+                    s.chat.update(cx, |c, cx| c.set_model_extra(&r2, &id2, &v2, cx));
+                }));
+            }
+            out.push(sec.into_any_element());
+        }
+        out
+    }
+
+    /// Auto compact untuk model terpilih. Model engine: ambang dari Pengaturan (berlaku untuk semua model engine) dengan
+    /// jumlah token dihitung dari batas konteks model ini. Agent ACP meringkas konteksnya sendiri, jadi hanya diberi keterangan.
+    fn picker_auto_compact(&self, t: &Theme, i: &I18n, current: Option<&ModelOption>, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let m = current?;
+        if crate::core::acp::is_acp_provider(&m.provider_id) {
+            return Some(Self::picker_section(t, i.t("mp.autoCompact"), Some(i.tp("mp.autoCompact.agent", &[("agent", &m.provider_name)]))).into_any_element());
+        }
+        let st = crate::core::settings::SettingsStore::global(cx);
+        let (on, at, max) = {
+            let s = st.read(cx);
+            (s.bool("autoCompact"), s.num("autoCompactAt"), s.num("contextMax").max(0.) as u64)
+        };
+        let limit = crate::core::context_policy::effective_limit(m.context_limit, max);
+        let id_loc = i.locale == crate::i18n::Locale::Id;
+        let note = if limit.is_some() { i.t("mp.autoCompact.global") } else { i.t("mp.autoCompact.noLimit") };
+        let mut sec = Self::picker_section(t, i.t("mp.autoCompact"), Some(note));
+        let st_off = st.clone();
+        sec = sec.child(Self::picker_opt_row(t, "mpc-off".into(), i.t("mp.off"), !on, cx, move |_, cx| {
+            let _ = st_off.update(cx, |s, cx| s.set("autoCompact", serde_json::json!(false), cx));
+        }));
+        for pct in [70., 80., 90., 95.] {
+            let label = match limit {
+                Some(l) => i.tp("mp.autoCompact.at", &[("pct", &format!("{pct}")), ("tokens", &crate::core::usage::format_tokens(l as f64 * pct / 100., id_loc))]),
+                None => format!("{pct}%"),
+            };
+            let st2 = st.clone();
+            sec = sec.child(Self::picker_opt_row(t, format!("mpc-{pct}"), label, on && (at - pct).abs() < 0.5, cx, move |_, cx| {
+                st2.update(cx, |s, cx| {
+                    let _ = s.set("autoCompact", serde_json::json!(true), cx);
+                    let _ = s.set("autoCompactAt", serde_json::json!(pct as u64), cx);
+                });
+            }));
+        }
+        Some(sec.into_any_element())
     }
 
     /// Pemicu + popover pemilih model.
@@ -959,7 +1056,7 @@ mod picker_tests {
     use super::*;
     use crate::netprobe::ProbeResult;
     fn m(p: &str, id: &str, name: &str) -> ModelOption {
-        ModelOption { provider_id: p.into(), provider_name: p.to_uppercase(), model_id: id.into(), name: name.into(), variants: vec![], default_variant: None, context_limit: None, output_limit: None, reasoning: None, tool_call: None, attachment: None, inputs: vec![], price: None }
+        ModelOption { provider_id: p.into(), provider_name: p.to_uppercase(), model_id: id.into(), name: name.into(), variants: vec![], default_variant: None, context_limit: None, output_limit: None, reasoning: None, tool_call: None, attachment: None, inputs: vec![], price: None, extras: vec![] }
     }
     fn done(ok: bool, kind: &str, ms: u64) -> Option<PingState> {
         Some(PingState::Done(ProbeResult { ok, status: Some(200), latency_ms: ms, models: vec![], info: Default::default(), kind: kind.into(), error: None }))

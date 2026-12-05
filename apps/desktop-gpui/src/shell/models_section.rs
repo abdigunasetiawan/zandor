@@ -98,7 +98,7 @@ fn models_of(row: &ProviderRow) -> Vec<ModelOption> {
             tool_call: m.tool_call,
             attachment: m.attachment,
             inputs: vec![],
-            price: None,
+            price: None, extras: Default::default()
         })
         .collect()
 }
@@ -790,7 +790,7 @@ mod tests {
         assert_eq!(compact_tokens(1_000_000), "1M");
         assert_eq!(compact_tokens(1_500_000), "1.5M");
         assert_eq!(compact_tokens(512), "512");
-        let mut m = ModelOption { provider_id: "p".into(), provider_name: "P".into(), model_id: "m".into(), name: "M".into(), variants: vec![], default_variant: None, context_limit: None, output_limit: None, reasoning: None, tool_call: Some(true), attachment: None, inputs: vec![], price: None };
+        let mut m = ModelOption { provider_id: "p".into(), provider_name: "P".into(), model_id: "m".into(), name: "M".into(), variants: vec![], default_variant: None, context_limit: None, output_limit: None, reasoning: None, tool_call: Some(true), attachment: None, inputs: vec![], price: None, extras: Default::default() };
         assert_eq!(capability_group(&m), "tools");
         m.reasoning = Some(true);
         assert_eq!(capability_group(&m), "reasoning");

@@ -49,6 +49,9 @@ pub struct CachedModel {
     pub default_variant: Option<String>,
     pub context: Option<u64>,
     pub image: bool,
+    /// Opsi tambahan yang dilaporkan agent untuk model ini (Fast mode, Ultracode); lihat [`extract_extras`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extras: Vec<crate::core::engine::ModelExtra>,
 }
 
 /// Status satu agent untuk Pengaturan/Onboarding.
@@ -190,6 +193,10 @@ struct State {
     questions: HashMap<String, QuestionRequest>,
     /// Perintah garis miring per agent (`available_commands_update`), di-cache di `acp/commands.json`.
     commands: BTreeMap<String, Vec<Value>>,
+    /// Pilihan opsi tambahan pengguna per model (`provider/model` → id opsi → nilai), dari ChatStore.
+    model_extras: HashMap<String, HashMap<String, String>>,
+    /// Opsi tambahan model berubah sejak terakhir dibaca UI (lihat `take_models_dirty`).
+    models_dirty: bool,
 }
 
 struct Inner {
@@ -282,6 +289,25 @@ fn config_values(opt: &Value) -> Vec<(String, String)> {
     out
 }
 
+/// Opsi tambahan yang ditampilkan Zandor bila agent melaporkannya: kategori `speed` (Fast mode Claude Code/Codex)
+/// dan `ultracode` (Claude Code). Opsi lain (model, penalaran, mode, agent) sudah punya kontrol sendiri.
+pub fn extract_extras(config: &Value) -> Vec<crate::core::engine::ModelExtra> {
+    config
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|o| o.get("category").and_then(Value::as_str) == Some("speed") || o.get("id").and_then(Value::as_str) == Some("ultracode"))
+        .filter_map(|o| {
+            let values = config_values(o);
+            if values.is_empty() {
+                return None;
+            }
+            let s = |k: &str| o.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+            Some(crate::core::engine::ModelExtra { id: s("id"), name: s("name"), category: s("category"), description: s("description"), current: s("currentValue"), values })
+        })
+        .collect()
+}
+
 fn config_by_category<'a>(config: &'a Value, cat: &str) -> Option<&'a Value> {
     config.as_array()?.iter().find(|o| o.get("category").and_then(Value::as_str) == Some(cat))
 }
@@ -296,12 +322,16 @@ pub fn extract_models(result: &Value) -> Vec<CachedModel> {
         .filter(|s| !s.is_empty() && *s != "default")
         .map(String::from);
     let variants: Vec<String> = thought.map(config_values).unwrap_or_default().into_iter().map(|(v, _)| v).filter(|v| v != "default").collect();
+    let extras = extract_extras(&config);
     if let Some(m) = config_by_category(&config, "model") {
+        let cur_model = m.get("currentValue").and_then(Value::as_str).unwrap_or("").to_string();
         let list = config_values(m);
         if !list.is_empty() {
             return list
                 .into_iter()
                 .map(|(id, name)| CachedModel {
+                    // Opsi tambahan hanya berlaku pasti untuk model yang sedang aktif saat dilaporkan.
+                    extras: if id == cur_model { extras.clone() } else { vec![] },
                     id,
                     name,
                     variants: variants.clone(),
@@ -604,6 +634,16 @@ impl AcpHost {
         Some(s)
     }
 
+    /// `true` sekali bila opsi tambahan model berubah (UI perlu memuat ulang daftar model).
+    pub fn take_models_dirty(&self) -> bool {
+        std::mem::take(&mut lock(&self.0.st).models_dirty)
+    }
+
+    /// Pilihan opsi tambahan per model dari pengguna; diterapkan di giliran berikutnya (`apply_settings`).
+    pub fn set_model_extras(&self, map: HashMap<String, HashMap<String, String>>) {
+        lock(&self.0.st).model_extras = map;
+    }
+
     pub fn set_permission_mode(&self, mode: &str) {
         lock(&self.0.st).permission_mode = mode.to_string();
     }
@@ -651,6 +691,7 @@ impl AcpHost {
                     attachment: Some(m.image),
                     inputs: if m.image { vec!["text".into(), "image".into()] } else { vec!["text".into()] },
                     price: None,
+                    extras: m.extras.clone(),
                 });
             }
         }
@@ -1466,6 +1507,32 @@ impl AcpHost {
                 }
             }
         }
+        // opsi tambahan (Fast mode, Ultracode): catat yang dilaporkan agent untuk model ini, lalu terapkan pilihan pengguna.
+        let config = lock(&self.0.st).sessions.get(zsid).map(|s| s.config.clone()).unwrap_or(config);
+        let reported = extract_extras(&config);
+        let wanted = {
+            let mut st = lock(&self.0.st);
+            let mut changed = false;
+            if let Some(m) = st.models.get_mut(def.id).and_then(|l| l.iter_mut().find(|m| m.id == model_id)) {
+                if m.extras != reported {
+                    m.extras = reported.clone();
+                    changed = true;
+                }
+            }
+            if changed {
+                st.models_dirty = true;
+                let _ = std::fs::create_dir_all(&self.0.root);
+                let _ = std::fs::write(self.0.root.join("models.json"), serde_json::to_string(&st.models).unwrap_or_default());
+            }
+            st.model_extras.get(&format!("{}/{model_id}", def.provider_id)).cloned().unwrap_or_default()
+        };
+        for (id, v) in wanted {
+            if let Some(opt) = config.as_array().and_then(|a| a.iter().find(|o| o.get("id").and_then(Value::as_str) == Some(id.as_str()))) {
+                if current(opt) != v && config_values(opt).iter().any(|(x, _)| *x == v) {
+                    let _ = set_opt(opt, &v);
+                }
+            }
+        }
         // mode izin
         let config = lock(&self.0.st).sessions.get(zsid).map(|s| s.config.clone()).unwrap_or(config);
         if let Some(opt) = config_by_category(&config, "mode") {
@@ -2015,6 +2082,23 @@ mod tests {
         let p = std::env::temp_dir().join(format!("zandor-acp-{name}-{}-{}", std::process::id(), now() as u64));
         let _ = std::fs::remove_dir_all(&p);
         p
+    }
+
+    #[test]
+    fn opsi_tambahan_hanya_speed_dan_ultracode() {
+        let cfg = json!([
+            {"id":"model","category":"model","currentValue":"opus","options":[{"value":"opus","name":"Opus"},{"value":"sonnet","name":"Sonnet"}]},
+            {"id":"fast","name":"Fast mode","category":"speed","type":"select","currentValue":"off","options":[{"value":"off","name":"Off"},{"value":"on","name":"On"}]},
+            {"id":"ultracode","name":"Ultracode","category":"model_config","type":"select","currentValue":"off","options":[{"value":"on","name":"On"},{"value":"off","name":"Off"}]},
+            {"id":"agent","name":"Agent","category":"model_config","options":[{"value":"x","name":"X"}]}
+        ]);
+        let ex = extract_extras(&cfg);
+        assert_eq!(ex.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), vec!["fast", "ultracode"]);
+        assert_eq!(ex[0].current, "off");
+        // hanya model aktif yang mendapat opsi tambahan
+        let models = extract_models(&json!({"configOptions": cfg}));
+        assert_eq!(models.iter().find(|m| m.id == "opus").unwrap().extras.len(), 2);
+        assert!(models.iter().find(|m| m.id == "sonnet").unwrap().extras.is_empty());
     }
 
     #[test]

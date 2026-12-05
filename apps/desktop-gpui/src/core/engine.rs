@@ -45,6 +45,22 @@ pub struct FileNode {
     pub ignored: bool,
 }
 
+/// Opsi tambahan model yang dilaporkan agent ACP sendiri (mis. Fast mode kategori `speed`, Ultracode Claude Code).
+/// Hanya diisi dari `configOptions` agent untuk model yang pernah dipakai, jadi tidak pernah dikarang.
+#[derive(Clone, Debug, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+pub struct ModelExtra {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    #[serde(default)]
+    pub description: String,
+    /// Nilai yang sedang aktif di agent saat terakhir dilaporkan.
+    #[serde(default)]
+    pub current: String,
+    /// (nilai, label) dari agent.
+    pub values: Vec<(String, String)>,
+}
+
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct ModelOption {
     pub provider_id: String,
@@ -61,6 +77,8 @@ pub struct ModelOption {
     pub inputs: Vec<String>,
     /// Tarif API model dari katalog engine (USD per 1 juta token), bila tersedia.
     pub price: Option<super::pricing::ModelPrice>,
+    /// Opsi tambahan dari agent ACP (lihat [`ModelExtra`]).
+    pub extras: Vec<ModelExtra>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -544,6 +562,7 @@ impl EngineApi {
                 attachment: Some(inputs.iter().any(|i| i != "text")),
                 inputs,
                 price: super::pricing::model_price(&id, m.get("cost")),
+                extras: vec![],
                 model_id: id,
             });
         }
