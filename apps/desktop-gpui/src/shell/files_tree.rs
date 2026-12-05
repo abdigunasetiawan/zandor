@@ -835,7 +835,7 @@ impl Render for FilesTree {
         let head = div()
             .flex()
             .items_center()
-            .gap(t.space(1))
+            .gap(t.space(0))
             .px(t.space(3))
             .py(t.space(1))
             .child(
@@ -866,13 +866,20 @@ impl Render for FilesTree {
                     })))
                     .children(umenu),
             )
-            .child(div().w(gpui::px(1.)).h(t.rem(1.)).mx(t.space(1)).bg(t.colors.border))
-            .child(icon_button("ftree-collapse", "collapse_all", i.t("files.collapseAll")).size(ControlSize::Sm).disabled(!has || self.open.is_empty()).on_click(cx.listener(|s, _, _, cx| {
-                s.open.clear();
-                s.capped = false;
-                cx.notify();
-            })))
-            .child(icon_button("ftree-expand", "expand_all", i.t("files.expandAll")).size(ControlSize::Sm).disabled(!has).on_click(cx.listener(|s, _, _, cx| s.expand_all(cx))))
+            .child({
+                // Satu tombol: ciutkan semua bila ada folder terbuka, selain itu bentangkan semua.
+                let any_open = !self.open.is_empty();
+                let (ic, tip) = if any_open { ("collapse_all", i.t("files.collapseAll")) } else { ("expand_all", i.t("files.expandAll")) };
+                icon_button("ftree-toggle", ic, tip).size(ControlSize::Sm).disabled(!has).on_click(cx.listener(move |s, _, _, cx| {
+                    if any_open {
+                        s.open.clear();
+                        s.capped = false;
+                        cx.notify();
+                    } else {
+                        s.expand_all(cx);
+                    }
+                }))
+            })
             .child(icon_button("ftree-refresh", "refresh", i.t("files.refresh")).size(ControlSize::Sm).disabled(!has).on_click(cx.listener(|s, _, _, cx| s.refresh(cx))));
 
         let mut col = div().flex().flex_col().gap(t.space(1)).size_full().min_h_0().child(head);
