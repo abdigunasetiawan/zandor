@@ -1221,7 +1221,16 @@ impl ChatStore {
 
     /// Pengaman Grill me/Plan: selama mode itu aktif, izin sesi dipaksa "ask" agar setiap perubahan berkas atau
     /// perintah meminta persetujuan pengguna. Override sebelumnya disimpan untuk dikembalikan saat ke Build.
+    /// Model engine (OpenCode) tidak dipaksa "ask": larangan edit sudah dijaga agent `plan` engine, jadi perintah baca
+    /// tidak perlu izin. Bila sesi pindah ke model engine, izin asli dikembalikan.
     fn guard_work_mode(&mut self, id: &str, cx: &mut Context<Self>) {
+        let acp = self.effective_model(id).0.is_some_and(|m| super::acp::is_acp_provider(&m.provider_id));
+        if !acp {
+            if let Some(prev) = self.work_prev_perm.remove(id) {
+                self.set_session_permission(id, prev, cx);
+            }
+            return;
+        }
         if self.work_mode(Some(id)) == super::work_mode::WorkMode::Build || self.effective_permission_mode(id) == "ask" {
             return;
         }

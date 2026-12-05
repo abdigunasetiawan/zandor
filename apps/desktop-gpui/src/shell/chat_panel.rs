@@ -961,7 +961,9 @@ impl ChatPanel {
                 if c.loaded && c.turns.get(k + 1).is_none_or(|n| n.message.info.role == Role::User) {
                     let owner = c.turns[..k].iter().rev().find(|x| x.message.info.role == Role::User).map(|x| x.message.info.id.clone());
                     let found = owner.and_then(|uid| self.chat.read(cx).next_steps.get(&c.sid).and_then(|v| v.iter().find(|n| n.for_msg == uid)).cloned());
-                    if let Some(ns) = found {
+                    // Grill me/Plan punya kartu lanjutan sendiri di atas composer; kartu saran di jawaban terakhir disembunyikan.
+                    let mode_card = is_last && self.chat.read(cx).work_mode(Some(&c.sid)) != crate::core::work_mode::WorkMode::Build;
+                    if let Some(ns) = found.filter(|_| !mode_card) {
                         let active = is_last && ns.chosen.is_none();
                         extra = Some(self.render_next_steps(&t, i, &c.sid, &ns, active, cx));
                     }

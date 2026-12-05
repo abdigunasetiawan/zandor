@@ -38,14 +38,20 @@ pub struct PickGroup {
     pub icon: Option<&'static str>,
     pub open_default: bool,
     pub items: Vec<MenuEntry>,
+    /// Angka di kepala grup; `None` = jumlah item yang tampil (baris petunjuk/kosong ikut terhitung).
+    pub count: Option<usize>,
 }
 
 impl PickGroup {
     pub fn new(key: impl Into<SharedString>, label: impl Into<SharedString>, items: Vec<MenuEntry>) -> Self {
-        Self { key: key.into(), label: label.into(), icon: None, open_default: true, items }
+        Self { key: key.into(), label: label.into(), icon: None, open_default: true, items, count: None }
     }
     pub fn icon(mut self, name: &'static str) -> Self {
         self.icon = Some(name);
+        self
+    }
+    pub fn count(mut self, n: usize) -> Self {
+        self.count = Some(n);
         self
     }
     pub fn open(mut self, v: bool) -> Self {
@@ -79,7 +85,7 @@ fn flatten(groups: Vec<PickGroup>, q: &str, toggled: &HashSet<SharedString>) -> 
             continue;
         }
         let open = !q.is_empty() || (g.open_default != toggled.contains(&g.key));
-        let count = items.len();
+        let count = if q.is_empty() { g.count.unwrap_or(items.len()) } else { items.len() };
         rows.push(Row::Head { key: g.key, label: g.label, icon: g.icon, count, open });
         if open {
             rows.extend(items.into_iter().map(Row::Item));
@@ -118,7 +124,7 @@ pub fn picker_popup(
         .into_any_element()
     };
     let mut body = popup(t)
-        .w(t.rem(rem::SPACE[7] * 6.))
+        .w(t.rem(rem::SPACE[7] * 7.))
         .gap(t.space(1))
         .child(super::search_box(st.query.clone()).compact(true).bg(t.colors.hover))
         .child(list);
@@ -147,6 +153,8 @@ fn render_row(t: &Theme, id: &SharedString, ix: usize, row: &Row, h: gpui::Pixel
         .items_center()
         .gap(t.space(2))
         .h(h)
+        .w_full()
+        .overflow_hidden()
         .px(t.space(2))
         .rounded(t.inner_radius(rem::RADIUS_LG, rem::SPACE[1]))
         .min_w_0();
@@ -171,7 +179,7 @@ fn render_row(t: &Theme, id: &SharedString, ix: usize, row: &Row, h: gpui::Pixel
                 .text_size(t.rem(t.ty(crate::theme::P).size))
                 .text_color(fg)
                 .children(ic.map(|n| icon(n).size(IconSize::Sm).color(if *danger { c.danger } else { c.fg_muted })))
-                .child(div().flex_none().max_w(t.rem(rem::SPACE[7] * 3.5)).truncate().child(label.clone()))
+                .child(div().flex_shrink_0().max_w(gpui::relative(if description.is_some() { 0.6 } else { 0.9 })).truncate().child(label.clone()))
                 .children(tag.clone().map(|s| super::badge(s)))
                 .child(div().flex_1().min_w_0().truncate().text_size(t.rem(t.ty(crate::theme::SMALL).size)).text_color(c.fg_muted).children(description.clone()))
                 .when(*checked, |d| d.child(icon("check").size(IconSize::Sm).color(c.focus)));

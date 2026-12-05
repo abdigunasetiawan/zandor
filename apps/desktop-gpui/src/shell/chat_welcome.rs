@@ -283,8 +283,12 @@ impl ChatPanel {
             };
             self.pick_popup("m-scope-folder", t, i, groups, vec![add], cx)
         });
+        let folder_open = self.scope_menu == Some(1);
+        // Chip folder tidak ikut menyusut: di panel sempit teks keterangan/branch yang terpotong lebih dulu.
         let folder = pill_btn("scope-folder", 1)
-            .tooltip(crate::ui::tooltip::text_tooltip(project.as_ref().map(|p| p.1.clone()).unwrap_or_else(|| i.t("scope.chatHint")).into()))
+            .flex_shrink_0()
+            .max_w(t.rem(12.))
+            .when(!folder_open, |d| d.tooltip(crate::ui::tooltip::text_tooltip(project.as_ref().map(|p| p.1.clone()).unwrap_or_else(|| i.t("scope.chatHint")).into())))
             .child(icon(if project.is_some() { "folder" } else { "chat" }).size(IconSize::Sm))
             .child(div().min_w_0().truncate().text_color(t.colors.fg).child(project.as_ref().map(|p| p.0.clone()).unwrap_or_else(|| i.t("scope.chat"))))
             .child(icon("chevron_down").size(IconSize::Sm))

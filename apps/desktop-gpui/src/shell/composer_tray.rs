@@ -41,8 +41,10 @@ impl ChatPanel {
             .border_t_0()
             .border_color(t.colors.border_soft)
             .rounded_b(t.rem(rem::RADIUS_LG))
-            .child(div().flex().items_center().gap(t.space(1)).flex_1().min_w_0().child(div().min_w_0().overflow_hidden().child(scope)).children(worktree).children(plugins))
-            .child(mode_tabs)
+            // Panel sempit: isi membungkus ke baris berikutnya (tab mode pindah ke bawah), tidak ada chip yang hilang.
+            .flex_wrap()
+            .child(div().flex().flex_wrap().items_center().gap(t.space(1)).flex_1().min_w(t.rem(14.)).child(div().min_w_0().max_w_full().child(scope)).children(worktree).children(plugins))
+            .child(div().ml_auto().child(mode_tabs))
             .into_any_element()
     }
 
@@ -141,7 +143,7 @@ impl ChatPanel {
                 .small(t)
                 .text_color(t.colors.fg_muted)
                 .bg(t.colors.hover).hover(|s| s.bg(t.colors.active))
-                .tooltip(crate::ui::tooltip::text_tooltip(i.t("worktree.tip").into()))
+                .when(!open, |d| d.tooltip(crate::ui::tooltip::text_tooltip(i.t("worktree.tip").into())))
                 .on_click(cx.listener(move |s, _, _, cx| {
                     if s.scope_menu == Some(3) {
                         s.scope_menu = None;
@@ -262,9 +264,11 @@ impl ChatPanel {
             );
         }
         let popup = open.then(|| {
+            // angka grup = isi nyata (Zandor + server; skill sungguhan), bukan baris petunjuk/kosong
+            let n_skills = skills.iter().filter(|e| matches!(e, crate::ui::MenuEntry::Item { disabled: false, .. })).count();
             let groups = vec![
-                crate::ui::PickGroup::new("servers", i.t("plugins.groupServers"), entries).icon("server"),
-                crate::ui::PickGroup::new("skills", i.t("plugins.groupSkills"), skills).icon("bookmark"),
+                crate::ui::PickGroup::new("servers", i.t("plugins.groupServers"), entries).icon("server").count(servers.len() + 1),
+                crate::ui::PickGroup::new("skills", i.t("plugins.groupSkills"), skills).icon("bookmark").count(n_skills),
             ];
             self.pick_popup("m-plugins", t, i, groups, footer, cx)
         });
@@ -283,7 +287,7 @@ impl ChatPanel {
                 .small(t)
                 .text_color(t.colors.fg_muted)
                 .bg(t.colors.hover).hover(|s| s.bg(t.colors.active))
-                .tooltip(crate::ui::tooltip::text_tooltip(i.t("plugins.tip").into()))
+                .when(!open, |d| d.tooltip(crate::ui::tooltip::text_tooltip(i.t("plugins.tip").into())))
                 .on_click(cx.listener(|s, _, w, cx| s.open_pick(4, w, cx)))
                 .child(icon("wrench").size(IconSize::Sm))
                 .child(div().text_color(t.colors.fg).child(i.t("plugins.label")))
