@@ -1304,6 +1304,27 @@
         }
       }
     },
+    "webSearch": {
+      "type": "string",
+      "title": "Pencarian web",
+      "description": "Cara agent opencode mencari di internet. Izinkan memakai layanan pencarian gratis secara bergiliran (Exa, TinyFish, dan lainnya); kata kunci pencarian dikirim ke layanan itu. Berlaku saat engine dimulai berikutnya.",
+      "enum": [
+        "allow",
+        "ask",
+        "off"
+      ],
+      "default": "allow",
+      "x-zandor": {
+        "titleKey": "settings.webSearch",
+        "descriptionKey": "settings.webSearch.desc",
+        "group": "chat",
+        "enumLabelKeys": {
+          "allow": "settings.webSearch.allow",
+          "ask": "settings.webSearch.ask",
+          "off": "settings.webSearch.off"
+        }
+      }
+    },
     "nextSteps": {
       "type": "boolean",
       "title": "Kesimpulan dan saran aksi",

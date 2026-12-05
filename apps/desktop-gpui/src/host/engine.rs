@@ -208,6 +208,28 @@ pub fn read_auto_compact(path: &Path) -> bool {
         .unwrap_or(true)
 }
 
+/// Pengaturan `webSearch` dari settings.json: "allow" (bawaan), "ask", atau "off".
+pub fn read_web_search(path: &Path) -> String {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v.get("webSearch")?.as_str().map(str::to_string))
+        .filter(|m| matches!(m.as_str(), "allow" | "ask" | "off"))
+        .unwrap_or_else(|| "allow".into())
+}
+
+/// Pilihan pencarian web opencode (tool `websearch`). "allow" = layanan pencarian gratis bergiliran (Exa, TinyFish, …)
+/// tanpa kartu izin berbahasa Inggris dari engine; "off" = dimatikan; "ask" = biarkan engine bertanya sekali.
+pub fn with_web_search(content: &str, mode: &str) -> String {
+    let Ok(mut cfg) = serde_json::from_str::<serde_json::Value>(content) else { return content.to_string() };
+    match mode {
+        "allow" => cfg["websearch"] = serde_json::json!({ "provider": "random" }),
+        "off" => cfg["websearch"] = serde_json::Value::Bool(false),
+        _ => return content.to_string(),
+    }
+    cfg.to_string()
+}
+
 /// Isi `OPENCODE_CONFIG_CONTENT`: plugin guard + provider kustom. Tidak pernah memuat nilai secret: kunci API
 /// hanya berupa rujukan `{env:...}` yang nilainya dikirim lewat environment proses engine.
 pub fn config_content(
@@ -300,6 +322,7 @@ fn engine_config(paths: &EnginePaths) -> EngineConfig {
     // Nama env rahasia dikosongkan di PTY engine v2 (engine menggabungkan env prosesnya ke terminal).
     crate::core::engine::set_scrub_env(secret_env.iter().map(|(k, _)| k.clone()).collect());
     cfg.env.extend(secret_env.iter().cloned());
+    let content = with_web_search(&content, &read_web_search(&crate::core::services::app_data_dir().join("settings.json")));
     cfg.env.push(("OPENCODE_CONFIG_CONTENT".into(), content));
     // Tool `question`: agent bisa bertanya lewat formulir di chat (Fase 12). Tanpa ini engine hanya mengaktifkannya untuk
     // klien resmi (app/cli/desktop).
@@ -581,6 +604,25 @@ fn launch(paths: &EnginePaths, tx: Sender<Msg>, logs_out: &Mutex<Option<LogHandl
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pencarian_web_mengikuti_pengaturan() {
+        let base = r#"{"autoupdate":false}"#;
+        let allow: serde_json::Value = serde_json::from_str(&with_web_search(base, "allow")).unwrap();
+        assert_eq!(allow["websearch"]["provider"], "random");
+        let off: serde_json::Value = serde_json::from_str(&with_web_search(base, "off")).unwrap();
+        assert_eq!(off["websearch"], false);
+        assert_eq!(with_web_search(base, "ask"), base);
+        let dir = std::env::temp_dir().join(format!("zandor-ws-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let f = dir.join("settings.json");
+        assert_eq!(read_web_search(&f), "allow");
+        std::fs::write(&f, r#"{"webSearch":"off"}"#).unwrap();
+        assert_eq!(read_web_search(&f), "off");
+        std::fs::write(&f, r#"{"webSearch":"x"}"#).unwrap();
+        assert_eq!(read_web_search(&f), "allow");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn seed_engine_deps_copies_once_and_skips_when_present() {
