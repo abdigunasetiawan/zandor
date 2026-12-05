@@ -77,6 +77,9 @@ const SPECS: [Spec; 20] = [
     s("20 · Laci sempit ikon + tab besar", "Inset 2rem, ikon saja, tab besar.", 2.0, Bg::Hover, true, Tabs::RightLarge, true, false, false),
 ];
 
+/// Pilihan pemilik: variasi 05 (chrome, bergaris), padding tab dilonggarkan.
+const CHOSEN: Spec = s("Terpilih · 05 Baki chrome", "Baki chrome bergaris, menjorok 1rem; tab mode diberi ruang dari tepi baki.", 1.0, Bg::Chrome, true, Tabs::Right, false, true, false);
+
 fn bg_of(t: &Theme, b: Bg) -> Hsla {
     let c = &t.colors;
     match b {
@@ -173,8 +176,9 @@ fn variant(t: &Theme, n: usize, sp: &Spec, mode: &str, on: OnMode) -> AnyElement
     };
     let mut tray = div()
         .mx(t.rem(sp.inset))
-        .px(t.space(2))
-        .py(t.space(1))
+        .pl(t.space(2))
+        .pr(t.space(3))
+        .py(t.space(2))
         .bg(bg_of(t, sp.bg))
         .child(inner);
     tray = if sp.attached { tray.rounded_b(r) } else { tray.mt(t.space(2)).rounded(r) };
@@ -195,6 +199,9 @@ pub fn view(t: &Theme, i: &I18n, mode: &str, on_mode: OnMode) -> AnyElement {
         .max_w(t.rem(52.))
         .child(div().typo(t, H2).child(i.t("labs.page.composer")))
         .child(div().small(t).text_color(t.colors.fg_muted).child(i.t("labs.composer.desc")))
+        .child(div().typo(t, LABEL).child("Terpilih"))
+        .child(variant(t, 100, &CHOSEN, mode, on_mode.clone()))
+        .child(div().typo(t, LABEL).child("Semua variasi"))
         .children(SPECS.iter().enumerate().map(|(n, sp)| variant(t, n, sp, mode, on_mode.clone())))
         .into_any_element()
 }
