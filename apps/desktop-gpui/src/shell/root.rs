@@ -414,6 +414,16 @@ impl Root {
                 );
                 Toasts::show(crate::ui::ToastInput { timeout_ms: Some(2600), ..crate::ui::ToastInput::new(msg) }, cx);
             }
+            "mood.off" => {
+                super::chat_panel::chat_backdrop::turn_off_mood(cx);
+                let msg = cx.global::<I18n>().t("toast.mood.off");
+                Toasts::show(crate::ui::ToastInput { timeout_ms: Some(2200), ..crate::ui::ToastInput::new(msg) }, cx);
+            }
+            "mood.auto" => {
+                super::chat_panel::chat_backdrop::turn_auto_mood(cx);
+                let msg = cx.global::<I18n>().t("toast.mood.auto");
+                Toasts::show(crate::ui::ToastInput { timeout_ms: Some(2200), ..crate::ui::ToastInput::new(msg) }, cx);
+            }
             "backdrop.random" => {
                 let sc = super::chat_panel::chat_backdrop::randomize_backdrop(cx);
                 let i = cx.global::<I18n>();
@@ -425,6 +435,32 @@ impl Root {
                 let i = cx.global::<I18n>();
                 let msg = i.tp("toast.mascot.randomized", &[("mascot", &i.t(&format!("mascot.{}", mc.id())))]);
                 Toasts::show(crate::ui::ToastInput { timeout_ms: Some(2600), ..crate::ui::ToastInput::new(msg) }, cx);
+            }
+            "mascot.invite" => {
+                let invited = super::chat_panel::chat_backdrop::invite_mascot_friend(cx);
+                let i = cx.global::<I18n>();
+                let msg = match invited {
+                    Some(mc) => i.tp("toast.mascot.invited", &[("mascot", &i.t(&format!("mascot.{}", mc.id())))]),
+                    None => i.t("toast.mascot.full"),
+                };
+                Toasts::show(crate::ui::ToastInput { timeout_ms: Some(2400), ..crate::ui::ToastInput::new(msg) }, cx);
+            }
+            "mascot.party" => {
+                let _ = super::chat_panel::chat_backdrop::start_mascot_party(cx);
+                let msg = cx.global::<I18n>().t("toast.mascot.party");
+                Toasts::show(crate::ui::ToastInput { timeout_ms: Some(2400), ..crate::ui::ToastInput::new(msg) }, cx);
+            }
+            "mascot.toss" => {
+                super::chat_panel::chat_backdrop::toss_mascot_prop(cx);
+                let msg = cx.global::<I18n>().t("toast.mascot.tossed");
+                Toasts::show(crate::ui::ToastInput { timeout_ms: Some(2200), ..crate::ui::ToastInput::new(msg) }, cx);
+            }
+            m if m.starts_with("mascot.crowd.") => {
+                let mode = &m["mascot.crowd.".len()..];
+                super::chat_panel::chat_backdrop::set_mascot_crowd(mode, cx);
+                let i = cx.global::<I18n>();
+                let msg = i.tp("toast.mascot.crowd", &[("mode", &i.t(&format!("mascot.crowd.{mode}")))]);
+                Toasts::show(crate::ui::ToastInput { timeout_ms: Some(2400), ..crate::ui::ToastInput::new(msg) }, cx);
             }
             m if m.starts_with("mascot.") => set_setting("chatMascot", serde_json::json!(&m["mascot.".len()..]), cx),
             b if b.starts_with("backdrop.") => {

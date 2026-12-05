@@ -4,8 +4,8 @@
 use crate::core::settings::SettingsStore;
 use crate::theme::Theme;
 use crate::ui::backdrop::{self, Scene};
-use crate::ui::mascot::{self, Mascot};
-use gpui::{canvas, div, point, prelude::*, AnyView, App, Bounds, ContentMask, Context, Entity, Pixels, Window};
+use crate::ui::mascot::{self, ChatSignal, CrowdPreset, Mascot};
+use gpui::{canvas, div, point, prelude::*, AnyView, App, Bounds, ContentMask, Context, Entity, MouseButton, Pixels, Window};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -33,7 +33,7 @@ impl ChatBackdrop {
         Self { layer, clock: 0., last: Instant::now(), pending: false, troupe: mascot::MascotTroupe::new(fresh_seed()) }
     }
 
-    fn resolve(cx: &gpui::App) -> (Option<Scene>, Option<Mascot>, u32) {
+    fn resolve(cx: &gpui::App) -> (Option<Scene>, Option<Mascot>, u32, CrowdPreset) {
         use chrono::{Datelike, Timelike};
         let st = SettingsStore::global(cx).read(cx);
         let now = chrono::Local::now();
@@ -44,7 +44,87 @@ impl ChatBackdrop {
                 scene = Some(sh.scene);
             }
         }
-        (scene, Mascot::resolve(&st.str("chatMascot"), scene), st.num("chatBackdropFps").max(0.) as u32)
+        let crowd = CrowdPreset::from_setting(&st.str("chatMascotCrowd"));
+        (scene, Mascot::resolve(&st.str("chatMascot"), scene), st.num("chatBackdropFps").max(0.) as u32, crowd)
+    }
+}
+
+/// Status sinyal aktivitas chat/AI terkini agar rombongan maskot bisa bereaksi hidup.
+struct LiveChatSignal {
+    busy: bool,
+    needs_attention: bool,
+    has_error: bool,
+    last_interaction: Instant,
+    last_typing: Option<Instant>,
+    celebrate_until: Option<Instant>,
+}
+impl gpui::Global for LiveChatSignal {}
+
+fn read_chat_signal(cx: &gpui::App) -> ChatSignal {
+    let now = Instant::now();
+    let Some(s) = cx.try_global::<LiveChatSignal>() else {
+        return ChatSignal::default();
+    };
+    let typing = s.last_typing.is_some_and(|t| now.saturating_duration_since(t) < Duration::from_millis(2400));
+    let celebrate_secs = s
+        .celebrate_until
+        .and_then(|u| u.checked_duration_since(now))
+        .map(|d| d.as_secs_f32())
+        .unwrap_or(0.);
+    ChatSignal {
+        busy: s.busy,
+        typing,
+        needs_attention: s.needs_attention,
+        has_error: s.has_error,
+        idle_secs: now.saturating_duration_since(s.last_interaction).as_secs_f32(),
+        celebrate_secs,
+    }
+}
+
+/// Laporkan kondisi sesi chat & ketikan pengguna (dipanggil panel chat; ringan tanpa memicu render ulang panel chat).
+pub fn report_chat_activity(
+    busy: bool,
+    typing_changed: bool,
+    needs_attention: bool,
+    has_error: bool,
+    just_finished: bool,
+    cx: &mut gpui::App,
+) {
+    let now = Instant::now();
+    let (mut last_interaction, mut last_typing, mut celebrate_until) = match cx.try_global::<LiveChatSignal>() {
+        Some(prev) => (prev.last_interaction, prev.last_typing, prev.celebrate_until),
+        None => (now, None, None),
+    };
+    if busy || typing_changed || just_finished || needs_attention {
+        last_interaction = now;
+    }
+    if typing_changed {
+        last_typing = Some(now);
+    }
+    if just_finished {
+        celebrate_until = Some(now + Duration::from_millis(3200));
+    }
+    cx.set_global(LiveChatSignal {
+        busy,
+        needs_attention,
+        has_error,
+        last_interaction,
+        last_typing,
+        celebrate_until,
+    });
+}
+
+fn touch_mascot_interaction(cx: &mut gpui::App) {
+    if let Some(prev) = cx.try_global::<LiveChatSignal>() {
+        let next = LiveChatSignal {
+            busy: prev.busy,
+            needs_attention: prev.needs_attention,
+            has_error: prev.has_error,
+            last_interaction: Instant::now(),
+            last_typing: prev.last_typing,
+            celebrate_until: prev.celebrate_until,
+        };
+        cx.set_global(next);
     }
 }
 
@@ -103,7 +183,7 @@ pub fn sync_scene(scene: Scene, cx: &mut gpui::App) {
 
 /// Acak suasana (latar acak beserta maskot pasangannya yang sepaket dengan latar tersebut).
 pub fn randomize_mood(cx: &mut gpui::App) -> (Scene, Mascot) {
-    let (cur_scene, _, _) = ChatBackdrop::resolve(cx);
+    let (cur_scene, _, _, _) = ChatBackdrop::resolve(cx);
     let next_scene = backdrop::pick_other(fresh_seed(), cur_scene);
     let next_mascot = Mascot::for_scene(next_scene);
     SettingsStore::global(cx).update(cx, |s, cx| {
@@ -114,9 +194,26 @@ pub fn randomize_mood(cx: &mut gpui::App) -> (Scene, Mascot) {
     (next_scene, next_mascot)
 }
 
+/// Matikan latar chat dan maskot sekaligus dalam satu perintah.
+pub fn turn_off_mood(cx: &mut gpui::App) {
+    SettingsStore::global(cx).update(cx, |s, cx| {
+        let _ = s.set("chatBackdrop", serde_json::json!("off"), cx);
+        let _ = s.set("chatMascot", serde_json::json!("off"), cx);
+    });
+}
+
+/// Nyalakan kembali latar chat & maskot ke mode otomatis sekaligus.
+pub fn turn_auto_mood(cx: &mut gpui::App) {
+    bump_troupe_generation(cx);
+    SettingsStore::global(cx).update(cx, |s, cx| {
+        let _ = s.set("chatBackdrop", serde_json::json!("auto"), cx);
+        let _ = s.set("chatMascot", serde_json::json!("auto"), cx);
+    });
+}
+
 /// Acak latar chat saja tanpa mengubah maskot yang sedang tampil (bila `chatMascot` = "auto", kunci ke maskot kini).
 pub fn randomize_backdrop(cx: &mut gpui::App) -> Scene {
-    let (cur_scene, cur_mascot, _) = ChatBackdrop::resolve(cx);
+    let (cur_scene, cur_mascot, _, _) = ChatBackdrop::resolve(cx);
     let mascot_is_auto = SettingsStore::global(cx).read(cx).str("chatMascot") == "auto";
     let next_scene = backdrop::pick_other(fresh_seed(), cur_scene);
     SettingsStore::global(cx).update(cx, |s, cx| {
@@ -132,13 +229,67 @@ pub fn randomize_backdrop(cx: &mut gpui::App) -> Scene {
 
 /// Acak maskot saja tanpa mengubah latar chat.
 pub fn randomize_mascot(cx: &mut gpui::App) -> Mascot {
-    let (_, cur_mascot, _) = ChatBackdrop::resolve(cx);
+    let (_, cur_mascot, _, _) = ChatBackdrop::resolve(cx);
     let next_mascot = mascot::pick_other(fresh_seed(), cur_mascot);
     bump_troupe_generation(cx);
     SettingsStore::global(cx).update(cx, |s, cx| {
         let _ = s.set("chatMascot", serde_json::json!(next_mascot.id()), cx);
     });
     next_mascot
+}
+
+/// Panggil 1 teman maskot baru segera (muncul dari balik composer / tanah).
+pub fn invite_mascot_friend(cx: &mut gpui::App) -> Option<Mascot> {
+    let (scene, _, _, crowd) = ChatBackdrop::resolve(cx);
+    touch_mascot_interaction(cx);
+    let mascot_ent = decor(cx).mascot.clone();
+    mascot_ent.update(cx, |cb, cx| {
+        let res = cb.troupe.invite_now(scene, crowd);
+        cx.notify();
+        res
+    })
+}
+
+/// Mulai event sosial ramai bareng sekarang juga!
+pub fn start_mascot_party(cx: &mut gpui::App) -> bool {
+    let (scene, _, _, crowd) = ChatBackdrop::resolve(cx);
+    touch_mascot_interaction(cx);
+    let mascot_ent = decor(cx).mascot.clone();
+    mascot_ent.update(cx, |cb, cx| {
+        let ok = cb.troupe.start_party_now(scene, crowd);
+        cx.notify();
+        ok
+    })
+}
+
+/// Lempar camilan atau bola mainan ke tengah tepi atas composer agar dikejar maskot!
+pub fn toss_mascot_prop(cx: &mut gpui::App) {
+    touch_mascot_interaction(cx);
+    let mascot_ent = decor(cx).mascot.clone();
+    mascot_ent.update(cx, |cb, cx| {
+        let _ = cb.troupe.toss_prop_at(0.5, None);
+        cx.notify();
+    });
+}
+
+/// Ubah preset keramaian rombongan (`solo`, `calm`, `lively`, `party`).
+pub fn set_mascot_crowd(mode: &str, cx: &mut gpui::App) {
+    let mode_s = mode.to_string();
+    SettingsStore::global(cx).update(cx, |s, cx| {
+        let _ = s.set("chatMascotCrowd", serde_json::json!(mode_s), cx);
+    });
+    if let Some(d) = cx.try_global::<Decor>() {
+        let b = d.mascot.clone();
+        cx.defer(move |cx| {
+            b.update(cx, |_, cx| cx.notify());
+        });
+    }
+}
+
+fn norm_x_from_anchor(pos_x: Pixels, anchor: &Rc<Cell<Option<Bounds<Pixels>>>>) -> Option<f32> {
+    let a = anchor.get()?;
+    let w = f32::from(a.size.width).max(1.);
+    Some(((f32::from(pos_x) - f32::from(a.origin.x)) / w).clamp(0.02, 0.98))
 }
 
 /// Dipanggil panel chat tiap render: bila sesi aktif berganti (sesi baru dibuat/dibuka), undi rombongan maskot baru
@@ -210,10 +361,66 @@ pub fn layers(cx: &mut App) -> (AnyView, AnyView) {
     (d.scene.clone().into(), d.mascot.clone().into())
 }
 
-/// Penanda tak kasatmata di pembungkus composer: mencatat posisinya agar maskot bisa mengintip tepat di atasnya.
+/// Penanda tak kasatmata di pembungkus composer: mencatat posisinya agar maskot bisa mengintip tepat di atasnya,
+/// sekaligus menyediakan pita interaksi mouse/klik/lempar camilan khusus di margin `MASCOT_PEEK_REM` di atas composer
+/// (tidak pernah menutupi isi chat maupun kolom ketik).
 pub fn anchor_probe(cx: &mut App) -> impl IntoElement {
-    let anchor = decor(cx).anchor.clone();
-    canvas(move |b, _, _| anchor.set(Some(b)), |_, _, _, _| {}).absolute().top_0().left_0().size_full()
+    let d = decor(cx);
+    let anchor = d.anchor.clone();
+    let mascot_ent = d.mascot.clone();
+    let visible = mascot_visible(cx);
+    let peek = cx.global::<Theme>().rem(MASCOT_PEEK_REM);
+
+    let a_move = anchor.clone();
+    let m_move = mascot_ent.clone();
+    let a_left = anchor.clone();
+    let m_left = mascot_ent.clone();
+    let a_right = anchor.clone();
+    let m_right = mascot_ent;
+
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .child(canvas(move |b, _, _| anchor.set(Some(b)), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
+        .when(visible, move |el| {
+            el.child(
+                div()
+                    .id("mascot-hit-strip")
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .top(-peek)
+                    .h(peek)
+                    .on_mouse_move(move |e, _, cx| {
+                        if let Some(xn) = norm_x_from_anchor(e.position.x, &a_move) {
+                            touch_mascot_interaction(cx);
+                            m_move.update(cx, |cb, _| cb.troupe.on_hover(xn));
+                        }
+                    })
+                    .on_mouse_down(MouseButton::Left, move |e, _, cx| {
+                        if let Some(xn) = norm_x_from_anchor(e.position.x, &a_left) {
+                            let (scene, _, _, crowd) = ChatBackdrop::resolve(cx);
+                            touch_mascot_interaction(cx);
+                            m_left.update(cx, |cb, cx| {
+                                let _ = cb.troupe.on_click(xn, false, scene, crowd);
+                                cx.notify();
+                            });
+                        }
+                    })
+                    .on_mouse_down(MouseButton::Right, move |e, _, cx| {
+                        if let Some(xn) = norm_x_from_anchor(e.position.x, &a_right) {
+                            let (scene, _, _, crowd) = ChatBackdrop::resolve(cx);
+                            touch_mascot_interaction(cx);
+                            m_right.update(cx, |cb, cx| {
+                                let _ = cb.troupe.on_click(xn, true, scene, crowd);
+                                cx.notify();
+                            });
+                        }
+                    }),
+            )
+        })
 }
 
 /// Tinggi bagian maskot yang tampak di atas composer (rem); sisanya tersembunyi di balik composer.
@@ -226,7 +433,7 @@ pub fn mascot_visible(cx: &gpui::App) -> bool {
 
 impl Render for ChatBackdrop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (scene, mascot, fps) = Self::resolve(cx);
+        let (scene, mascot, fps, crowd) = Self::resolve(cx);
         let t = cx.global::<Theme>().clone();
         let dark = t.dark;
         let animate = match (self.layer, scene, mascot) {
@@ -275,10 +482,10 @@ impl Render for ChatBackdrop {
             }
             (Layer::Mascot, _, Some(m)) => {
                 // Rombongan 1–8 maskot yang mengintip & hidup bebas di sepanjang tepi atas composer:
-                // bermain bersama, berkelompok, sendirian, saling usil, rebutan makanan, kejar kupu-kupu,
-                // hingga bola jatuh ke ujung composer!
+                // selaras latar/cuaca, punya sifat khas, teman mungil, balon obrolan, bereaksi ke chat/AI & mouse!
                 let generation = current_troupe_generation(cx);
-                let frame = self.troupe.advance(dt, m, generation, animate);
+                let signal = read_chat_signal(cx);
+                let frame = self.troupe.advance(dt, m, generation, scene, crowd, signal, animate);
                 let (mw, mh) = (f32::from(t.rem(4.)), f32::from(t.rem(3.5)));
                 let (peek, pad) = (f32::from(t.rem(MASCOT_PEEK_REM)), f32::from(t.rem(0.9)));
                 let anchor = cx.try_global::<Decor>().map(|d| d.anchor.clone());

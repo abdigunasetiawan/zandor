@@ -7,13 +7,297 @@
 //!   bingung, usil, pusing, netral) yang berubah dinamis baik saat solo maupun selama event sosial.
 //! - Gerak bebas kontinyu di seluruh lebar composer (bukan titik tetap).
 //! - 28 adegan sosial bersama (berkelompok kecil maupun ramai-ramai) + 59 aktivitas solo.
-use super::super::backdrop::{arc_stroke, dot, ellipse, poly, rnd};
+use super::super::backdrop::{arc_stroke, dot, ellipse, poly, rnd, Scene};
 use super::activities::{Diet, EyeMode, MascotActivity, MascotLife, MascotMood, MascotPose};
 use super::{paint_animated, Mascot};
 use gpui::{fill, hsla, point, px, size, Bounds, Hsla, PathBuilder, Window};
 
 pub const MIN_MASCOTS: usize = 1;
 pub const MAX_MASCOTS: usize = 8;
+
+/// Preset keramaian rombongan maskot (`chatMascotCrowd`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum CrowdPreset {
+    /// Hanya 1 maskot utama.
+    Solo,
+    /// Santai: 1–3 maskot.
+    Calm,
+    /// Ramai (bawaan): 1–8 maskot.
+    #[default]
+    Lively,
+    /// Pesta meriah: 5–8 maskot.
+    Party,
+}
+
+impl CrowdPreset {
+    pub fn from_setting(s: &str) -> Self {
+        match s {
+            "solo" => Self::Solo,
+            "calm" => Self::Calm,
+            "party" => Self::Party,
+            _ => Self::Lively,
+        }
+    }
+
+    pub fn bounds(self) -> (usize, usize) {
+        match self {
+            Self::Solo => (1, 1),
+            Self::Calm => (1, 3),
+            Self::Lively => (1, MAX_MASCOTS),
+            Self::Party => (5, MAX_MASCOTS),
+        }
+    }
+}
+
+/// Sinyal aktivitas chat & AI agar maskot bisa bereaksi alami (mengetik, AI bekerja, selesai, butuh izin/error, lama diam).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ChatSignal {
+    pub busy: bool,
+    pub typing: bool,
+    pub needs_attention: bool,
+    pub has_error: bool,
+    pub idle_secs: f32,
+    pub celebrate_secs: f32,
+}
+
+/// Arketipe sifat khas setiap maskot untuk memengaruhi mood & kecenderungan event sosial.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MascotTrait {
+    Playful,
+    Mischievous,
+    Chill,
+    Brainy,
+    Showoff,
+}
+
+impl MascotTrait {
+    pub fn of(m: Mascot) -> Self {
+        let id = m.id();
+        if id.contains("cat")
+            || id.contains("fox")
+            || id.contains("raccoon")
+            || id.contains("tanuki")
+            || id.contains("monkey")
+            || id.contains("pirate")
+            || id.contains("witch")
+            || id.contains("crow")
+            || id.contains("raven")
+            || id.contains("ferret")
+            || id.contains("bat")
+        {
+            Self::Mischievous
+        } else if id.contains("capybara")
+            || id.contains("koala")
+            || id.contains("sloth")
+            || id.contains("panda")
+            || id.contains("turtle")
+            || id.contains("snail")
+            || id.contains("sheep")
+            || id.contains("lamb")
+            || id.contains("bear")
+            || id.contains("whale")
+            || id.contains("cow")
+            || id.contains("hippo")
+            || id.contains("manatee")
+            || id.contains("cloud")
+        {
+            Self::Chill
+        } else if id.contains("owl")
+            || id.contains("robot")
+            || id.contains("rover")
+            || id.contains("pixel")
+            || id.contains("mecha")
+            || id.contains("tv")
+            || id.contains("astro")
+            || id.contains("alien")
+            || id.contains("ufo")
+            || id.contains("wizard")
+            || id.contains("octopus")
+            || id.contains("beaver")
+            || id.contains("coffee")
+        {
+            Self::Brainy
+        } else if id.contains("peacock")
+            || id.contains("dragon")
+            || id.contains("phoenix")
+            || id.contains("unicorn")
+            || id.contains("pegasus")
+            || id.contains("flamingo")
+            || id.contains("garuda")
+            || id.contains("cendrawasih")
+            || id.contains("lion")
+            || id.contains("star")
+            || id.contains("hero")
+            || id.contains("samurai")
+            || id.contains("party")
+        {
+            Self::Showoff
+        } else {
+            Self::Playful
+        }
+    }
+
+    fn prefers_event(self, kind: GroupEventKind) -> bool {
+        match self {
+            Self::Playful => matches!(
+                kind,
+                GroupEventKind::FootRace
+                    | GroupEventKind::CarRace
+                    | GroupEventKind::SoccerMatch
+                    | GroupEventKind::BallRollEdge
+                    | GroupEventKind::TagChase
+                    | GroupEventKind::ChaseButterfly
+                    | GroupEventKind::JumpRopeTogether
+                    | GroupEventKind::SnowballFight
+            ),
+            Self::Mischievous => matches!(
+                kind,
+                GroupEventKind::PrankTickle
+                    | GroupEventKind::FoodTugOfWar
+                    | GroupEventKind::CartoonFight
+                    | GroupEventKind::HideAndSeek
+                    | GroupEventKind::SnowballFight
+                    | GroupEventKind::TagChase
+            ),
+            Self::Chill => matches!(
+                kind,
+                GroupEventKind::GroupNapPile
+                    | GroupEventKind::SharePicnic
+                    | GroupEventKind::SwimmingPool
+                    | GroupEventKind::FishingTogether
+                    | GroupEventKind::CampfireStory
+                    | GroupEventKind::ComfortHug
+                    | GroupEventKind::RainUmbrellaShare
+            ),
+            Self::Brainy => matches!(
+                kind,
+                GroupEventKind::PlayVideoGame
+                    | GroupEventKind::StarWatchTogether
+                    | GroupEventKind::PaperPlaneFleet
+                    | GroupEventKind::BubblePopParty
+                    | GroupEventKind::CampfireStory
+            ),
+            Self::Showoff => matches!(
+                kind,
+                GroupEventKind::DanceParty
+                    | GroupEventKind::MusicBand
+                    | GroupEventKind::CongaParade
+                    | GroupEventKind::BalloonFlight
+                    | GroupEventKind::TowerBounce
+                    | GroupEventKind::CarRace
+            ),
+        }
+    }
+}
+
+/// Bioma/suasana latar untuk menyelaraskan teman & event sosial (`Scene`-Aware).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SceneBiome {
+    Rainy,
+    Snowy,
+    Coastal,
+    Cosmic,
+    Forest,
+    General,
+}
+
+impl SceneBiome {
+    fn of(scene: Option<Scene>) -> Self {
+        let Some(sc) = scene else { return Self::General };
+        let id = sc.id();
+        if id.contains("rain") || id.contains("storm") || id.contains("thunder") || id.contains("drizzle") || id.contains("monsoon") || id.contains("mist") || id.contains("fog") {
+            Self::Rainy
+        } else if id.contains("snow") || id.contains("arctic") || id.contains("glacier") || id.contains("winter") || id.contains("ice") || id.contains("alps") || id.contains("christmas") || id.contains("aurora") || id.contains("fjord") {
+            Self::Snowy
+        } else if id.contains("beach") || id.contains("reef") || id.contains("ocean") || id.contains("sea") || id.contains("kelp") || id.contains("lake") || id.contains("river") || id.contains("water") || id.contains("lagoon") || id.contains("island") || id.contains("harbor") || id.contains("coral") || id.contains("bikini") {
+            Self::Coastal
+        } else if id.contains("star") || id.contains("space") || id.contains("galaxy") || id.contains("nebula") || id.contains("moon") || id.contains("comet") || id.contains("planet") || id.contains("cyber") || id.contains("neon") || id.contains("night") || id.contains("midnight") || id.contains("nyepi") || id.contains("ramadan") || id.contains("fireworks") || id.contains("lantern") || id.contains("city") {
+            Self::Cosmic
+        } else if id.contains("forest") || id.contains("woods") || id.contains("bamboo") || id.contains("meadow") || id.contains("sakura") || id.contains("cherry") || id.contains("lavender") || id.contains("sunflower") || id.contains("garden") || id.contains("savanna") || id.contains("valley") || id.contains("farm") || id.contains("wheat") || id.contains("earth") {
+            Self::Forest
+        } else {
+            Self::General
+        }
+    }
+
+    fn themed_friends(self) -> &'static [Mascot] {
+        match self {
+            Self::Rainy => &[Mascot::Frog, Mascot::Duck, Mascot::Axolotl, Mascot::Snail, Mascot::Otter, Mascot::Swan, Mascot::Kingfisher, Mascot::CloudSpirit],
+            Self::Snowy => &[Mascot::Penguin, Mascot::PolarBear, Mascot::ArcticFox, Mascot::Seal, Mascot::Husky, Mascot::Reindeer, Mascot::WhiteOwl, Mascot::Narwhal, Mascot::AlpineCow],
+            Self::Coastal => &[Mascot::Crab, Mascot::Turtle, Mascot::Dolphin, Mascot::Whale, Mascot::Otter, Mascot::Seagull, Mascot::Puffin, Mascot::Clownfish, Mascot::Octopus, Mascot::Starfish, Mascot::Koi, Mascot::Flamingo],
+            Self::Cosmic => &[Mascot::Owl, Mascot::Astronaut, Mascot::Alien, Mascot::MoonCat, Mascot::MoonRabbit, Mascot::StarSpirit, Mascot::Robot, Mascot::Ufo, Mascot::AstroDog, Mascot::Firefly, Mascot::Moth, Mascot::Bat],
+            Self::Forest => &[Mascot::Fox, Mascot::Bunny, Mascot::Deer, Mascot::Squirrel, Mascot::Panda, Mascot::RedPanda, Mascot::Bee, Mascot::Butterfly, Mascot::Ladybug, Mascot::Capybara, Mascot::Hedgehog, Mascot::Koala, Mascot::Quokka, Mascot::MochiBunny],
+            Self::General => &[],
+        }
+    }
+
+    fn favors_event(self, kind: GroupEventKind) -> bool {
+        match self {
+            Self::Rainy => matches!(kind, GroupEventKind::RainUmbrellaShare | GroupEventKind::SwimmingPool | GroupEventKind::ComfortHug | GroupEventKind::PlayVideoGame),
+            Self::Snowy => matches!(kind, GroupEventKind::SnowballFight | GroupEventKind::CampfireStory | GroupEventKind::GroupNapPile | GroupEventKind::ComfortHug),
+            Self::Coastal => matches!(kind, GroupEventKind::SwimmingPool | GroupEventKind::FishingTogether | GroupEventKind::BallRollEdge | GroupEventKind::SharePicnic | GroupEventKind::BubblePopParty),
+            Self::Cosmic => matches!(kind, GroupEventKind::StarWatchTogether | GroupEventKind::BalloonFlight | GroupEventKind::CampfireStory | GroupEventKind::DanceParty | GroupEventKind::MusicBand),
+            Self::Forest => matches!(kind, GroupEventKind::ChaseButterfly | GroupEventKind::SharePicnic | GroupEventKind::HideAndSeek | GroupEventKind::FootRace | GroupEventKind::BubblePopParty | GroupEventKind::PaperPlaneFleet),
+            Self::General => false,
+        }
+    }
+}
+
+/// Camilan atau bola mainan yang dilempar pengguna ke tepi atas composer!
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TossedPropKind {
+    Snack,
+    Ball,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct TossedProp {
+    pub pos_x: f32,
+    pub y_above: f32,
+    vx: f32,
+    vy: f32,
+    pub kind: TossedPropKind,
+    pub ttl: f32,
+    pub spin: f32,
+}
+
+/// Ikon di dalam balon obrolan kartun mini di atas maskot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BubbleIcon {
+    Heart,
+    Snack,
+    Music,
+    Bolt,
+    Star,
+    Ball,
+    Question,
+    Exclaim,
+    Sleep,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ChatBubble {
+    pub pos_x: f32,
+    pub y_offset: f32,
+    pub icon: BubbleIcon,
+    pub alpha: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ActiveBubble {
+    member_id: u32,
+    icon: BubbleIcon,
+    elapsed: f32,
+    dur: f32,
+}
+
+/// Hasil klik pengguna di pita maskot atas composer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClickResult {
+    Petted(Mascot),
+    InvitedFriend(Mascot),
+    Tossed(TossedPropKind),
+}
 
 /// Adegan sosial bersama (berkelompok 2–4 maskot atau ramai-ramai seluruh rombongan): 28 variasi lucu & hidup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -201,6 +485,8 @@ struct Member {
     id: u32,
     mascot: Mascot,
     is_lead: bool,
+    /// Skala ukuran maskot (`1.0` normal, `0.80` untuk teman mungil / mini buddy!).
+    scale: f32,
     pos_x: f32,
     facing_left: bool,
     life: MascotLife,
@@ -208,6 +494,10 @@ struct Member {
     phase: f32,
     mood: MascotMood,
     mood_timer: f32,
+    /// Sisa durasi reaksi langsung ketika diklik/dielus pengguna.
+    pet_react: f32,
+    pet_combo: u8,
+    pet_combo_window: f32,
     pose: MascotPose,
 }
 
@@ -227,6 +517,7 @@ struct GroupEvent {
 pub struct RenderMember {
     pub mascot: Mascot,
     pub pos_x: f32,
+    pub scale: f32,
     pub pose: MascotPose,
     pub phase: f32,
 }
@@ -251,6 +542,8 @@ pub struct TroupeFrame {
     pub members: Vec<RenderMember>,
     pub events: Vec<EventSnapshot>,
     pub fx: Vec<TransitionFx>,
+    pub props: Vec<TossedProp>,
+    pub bubbles: Vec<ChatBubble>,
 }
 
 /// Orkestrator kehidupan 1–8 maskot di sepanjang tepi atas composer.
@@ -258,6 +551,12 @@ pub struct TroupeFrame {
 pub struct MascotTroupe {
     members: Vec<Member>,
     events: Vec<GroupEvent>,
+    props: Vec<TossedProp>,
+    bubbles: Vec<ActiveBubble>,
+    cursor_x: Option<f32>,
+    cursor_ttl: f32,
+    bubble_timer: f32,
+    signal_react_timer: f32,
     seed: u32,
     step: u32,
     next_id: u32,
@@ -272,6 +571,12 @@ impl MascotTroupe {
         Self {
             members: Vec::new(),
             events: Vec::new(),
+            props: Vec::new(),
+            bubbles: Vec::new(),
+            cursor_x: None,
+            cursor_ttl: 0.,
+            bubble_timer: 3.5,
+            signal_react_timer: 0.,
             seed,
             step: 0,
             next_id: 1,
@@ -306,21 +611,47 @@ impl MascotTroupe {
         self.members.iter().map(|m| m.pos_x).collect()
     }
 
-    /// Pilih teman baru yang berbeda dari semua maskot yang sedang hadir.
-    fn pick_friend(&mut self) -> Mascot {
+    /// Pilih teman baru yang berbeda dari semua maskot yang sedang hadir — ~58% selaras ekosistem latar!
+    fn pick_friend(&mut self, scene: Option<Scene>) -> Mascot {
         let taken: Vec<Mascot> = self.members.iter().map(|m| m.mascot).collect();
+        let biome = SceneBiome::of(scene);
+        let themed: Vec<Mascot> = biome
+            .themed_friends()
+            .iter()
+            .copied()
+            .filter(|m| !taken.contains(m))
+            .collect();
+        if !themed.is_empty() && self.next_rand(499) < 0.58 {
+            let r = self.next_rand(503);
+            return themed[((r * themed.len() as f32) as usize) % themed.len()];
+        }
         let pool: Vec<Mascot> = Mascot::ALL.into_iter().filter(|m| !taken.contains(m)).collect();
         if pool.is_empty() {
             return Mascot::ALL[0];
         }
-        let r = self.next_rand(503);
+        let r = self.next_rand(509);
         pool[((r * pool.len() as f32) as usize) % pool.len()]
     }
 
-    /// Pilih mood acak yang ekspresif (termasuk ceria, sedih, nangis, marah, geram, malu, usil, dll.).
-    fn pick_mood(&mut self, prev: MascotMood) -> MascotMood {
-        let r = self.next_rand(547);
-        let mut next = MascotMood::ALL[((r * MascotMood::ALL.len() as f32) as usize) % MascotMood::ALL.len()];
+    /// Pilih mood acak yang ekspresif dengan bias halus dari sifat maskot (`MascotTrait`) dan kondisi diam (`idle`).
+    fn pick_mood(&mut self, mascot: Mascot, prev: MascotMood, sleepy_bias: bool) -> MascotMood {
+        if sleepy_bias && self.next_rand(541) < 0.52 {
+            return MascotMood::Sleepy;
+        }
+        let tr = MascotTrait::of(mascot);
+        let r_trait = self.next_rand(543);
+        let mut next = if r_trait < 0.34 {
+            match tr {
+                MascotTrait::Mischievous => if r_trait < 0.18 { MascotMood::Smug } else { MascotMood::Excited },
+                MascotTrait::Chill => if r_trait < 0.18 { MascotMood::Sleepy } else { MascotMood::Love },
+                MascotTrait::Brainy => if r_trait < 0.18 { MascotMood::Confused } else { MascotMood::Cheerful },
+                MascotTrait::Showoff => if r_trait < 0.18 { MascotMood::Excited } else { MascotMood::Cheerful },
+                MascotTrait::Playful => if r_trait < 0.18 { MascotMood::Cheerful } else { MascotMood::Excited },
+            }
+        } else {
+            let r = self.next_rand(547);
+            MascotMood::ALL[((r * MascotMood::ALL.len() as f32) as usize) % MascotMood::ALL.len()]
+        };
         if next == prev {
             let idx = MascotMood::ALL.iter().position(|m| *m == next).unwrap_or(0);
             next = MascotMood::ALL[(idx + 1) % MascotMood::ALL.len()];
@@ -351,32 +682,43 @@ impl MascotTroupe {
     }
 
     /// Inisialisasi ulang rombongan saat sesi baru dibuat atau suasana/maskot diganti.
-    /// Langsung memunculkan jumlah acak (1..=5) di posisi acak bebas DI ATAS composer.
-    pub fn reset_for_mood(&mut self, primary: Mascot, seed: u32) {
+    /// Langsung memunculkan jumlah acak sesuai `CrowdPreset` di posisi acak bebas DI ATAS composer.
+    pub fn reset_for_mood(&mut self, primary: Mascot, seed: u32, scene: Option<Scene>, crowd: CrowdPreset) {
         self.seed = seed;
         self.step = 0;
         self.members.clear();
         self.events.clear();
+        self.props.clear();
+        self.bubbles.clear();
         self.last_primary = Some(primary);
 
+        let (lo, hi) = crowd.bounds();
         let r_cnt = self.next_rand(313);
-        let initial_count = if r_cnt < 0.16 {
-            1
-        } else if r_cnt < 0.42 {
-            2
-        } else if r_cnt < 0.68 {
-            3
-        } else if r_cnt < 0.88 {
-            4
-        } else {
-            5
+        let raw_init = match crowd {
+            CrowdPreset::Solo => 1,
+            CrowdPreset::Calm => if r_cnt < 0.35 { 1 } else if r_cnt < 0.72 { 2 } else { 3 },
+            CrowdPreset::Party => 5 + ((r_cnt * 3.0) as usize).min(2),
+            CrowdPreset::Lively => {
+                if r_cnt < 0.16 {
+                    1
+                } else if r_cnt < 0.42 {
+                    2
+                } else if r_cnt < 0.68 {
+                    3
+                } else if r_cnt < 0.88 {
+                    4
+                } else {
+                    5
+                }
+            }
         };
+        let initial_count = raw_init.clamp(lo, hi);
 
         let lead_x = 0.10 + self.next_rand(359) * 0.80;
         self.spawn_member(primary, true, lead_x, Presence::Active);
 
         for i in 1..initial_count {
-            let friend = self.pick_friend();
+            let friend = self.pick_friend(scene);
             let fx = self.pick_free_x();
             let r_ent = self.next_rand(389 + i as u32 * 17);
             let presence = if i >= 2 && r_ent < 0.25 {
@@ -402,12 +744,21 @@ impl MascotTroupe {
         let mut life = MascotLife::new_at(m_seed, x);
         life.sync_pos(x, facing_left);
         let phase = rnd(m_seed, 173) * 5.0;
-        let mood = self.pick_mood(MascotMood::Neutral);
+        let mood = self.pick_mood(mascot, MascotMood::Neutral, false);
         let mood_timer = 5.5 + self.next_rand(563) * 7.5;
+        // ~28% teman baru adalah "mini buddy" mungil (skala 0.80) seperti adik kecil imut!
+        let scale = if is_lead {
+            1.0
+        } else if self.next_rand(593) < 0.28 {
+            0.80
+        } else {
+            1.0
+        };
         self.members.push(Member {
             id,
             mascot,
             is_lead,
+            scale,
             pos_x: x,
             facing_left,
             life,
@@ -415,6 +766,9 @@ impl MascotTroupe {
             phase,
             mood,
             mood_timer,
+            pet_react: 0.,
+            pet_combo: 0,
+            pet_combo_window: 0.,
             pose: MascotPose::idle(),
         });
     }
@@ -423,15 +777,130 @@ impl MascotTroupe {
         self.events.iter().any(|e| e.members.contains(&member_id))
     }
 
-    /// Tambah 1 teman baru DI ATAS / DI BALIK composer (intip naik, muncul dari tanah, atau poof — tak pernah dari luar samping).
-    fn invite_friend(&mut self) {
-        if self.members.len() >= MAX_MASCOTS {
-            return;
+    fn push_bubble(&mut self, member_id: u32, icon: BubbleIcon, dur: f32) {
+        self.bubbles.retain(|b| b.member_id != member_id);
+        if self.bubbles.len() >= 4 {
+            self.bubbles.remove(0);
         }
-        let friend = self.pick_friend();
-        let target_x = self.pick_free_x();
+        self.bubbles.push(ActiveBubble { member_id, icon, elapsed: 0., dur: dur.max(1.0) });
+    }
+
+    /// Catat posisi kursor saat mendekati pita maskot di atas composer.
+    pub fn on_hover(&mut self, x_norm: f32) {
+        self.cursor_x = Some(x_norm.clamp(0.02, 0.98));
+        self.cursor_ttl = 1.6;
+    }
+
+    /// Lempar camilan atau bola mainan ke posisi `x_norm` di tepi atas composer!
+    pub fn toss_prop_at(&mut self, x_norm: f32, kind: Option<TossedPropKind>) -> TossedPropKind {
+        let chosen = kind.unwrap_or_else(|| {
+            if self.next_rand(1301) < 0.55 { TossedPropKind::Snack } else { TossedPropKind::Ball }
+        });
+        let x = x_norm.clamp(0.07, 0.93);
+        let vx = (self.next_rand(1319) - 0.5) * 0.14;
+        if self.props.len() >= 3 {
+            self.props.remove(0);
+        }
+        self.props.push(TossedProp {
+            pos_x: x,
+            y_above: 0.95,
+            vx,
+            vy: 0.25,
+            kind: chosen,
+            ttl: 7.5,
+            spin: 0.,
+        });
+        chosen
+    }
+
+    /// Tangani klik kiri/kanan pada pita maskot di atas composer:
+    /// - Klik kanan: selalu lempar camilan/bola di titik klik.
+    /// - Klik kiri mengenai maskot: elus/loncat senang (hati!), klik 2× bisa panggil teman, klik 3× bikin kaget/pusing!
+    /// - Klik kiri di ruang kosong: lempar camilan/bola agar maskot terdekat berlari rebutan!
+    pub fn on_click(&mut self, x_norm: f32, right_click: bool, scene: Option<Scene>, crowd: CrowdPreset) -> ClickResult {
+        let x = x_norm.clamp(0.04, 0.96);
+        if right_click {
+            return ClickResult::Tossed(self.toss_prop_at(x, None));
+        }
+        // Cari maskot aktif terdekat dari titik klik
+        let hit = self
+            .members
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.presence.is_active())
+            .min_by(|(_, a), (_, b)| (a.pos_x - x).abs().total_cmp(&(b.pos_x - x).abs()))
+            .filter(|(_, m)| (m.pos_x - x).abs() < 0.072)
+            .map(|(idx, _)| idx);
+
+        if let Some(idx) = hit {
+            let (mid, mascot) = (self.members[idx].id, self.members[idx].mascot);
+            let m = &mut self.members[idx];
+            if m.pet_combo_window > 0. {
+                m.pet_combo = m.pet_combo.saturating_add(1);
+            } else {
+                m.pet_combo = 1;
+            }
+            m.pet_combo_window = 1.65;
+            m.pet_react = 1.35;
+            let combo = m.pet_combo;
+            if combo >= 3 {
+                m.mood = MascotMood::Dizzy;
+                m.mood_timer = 4.5;
+                self.push_bubble(mid, BubbleIcon::Exclaim, 1.8);
+            } else if combo == 2 {
+                m.mood = MascotMood::Excited;
+                m.mood_timer = 5.0;
+                self.push_bubble(mid, BubbleIcon::Star, 1.8);
+                let (_, hi) = crowd.bounds();
+                if self.members.len() < hi {
+                    if let Some(f) = self.invite_friend_near(scene, (x + 0.12).clamp(0.08, 0.92), hi) {
+                        return ClickResult::InvitedFriend(f);
+                    }
+                }
+            } else {
+                m.mood = MascotMood::Love;
+                m.mood_timer = 5.0;
+                self.push_bubble(mid, BubbleIcon::Heart, 1.9);
+            }
+            return ClickResult::Petted(mascot);
+        }
+
+        ClickResult::Tossed(self.toss_prop_at(x, None))
+    }
+
+    /// Panggil 1 teman baru segera (dari Command Palette atau klik ganda).
+    pub fn invite_now(&mut self, scene: Option<Scene>, crowd: CrowdPreset) -> Option<Mascot> {
+        let (_, hi) = crowd.bounds();
+        let cap = hi.max(MIN_MASCOTS);
+        let x = self.pick_free_x();
+        self.invite_friend_near(scene, x, cap)
+    }
+
+    /// Mulai acara sosial bareng sekarang (dari Command Palette). Jika baru 1 maskot, otomatis panggil teman dulu!
+    pub fn start_party_now(&mut self, scene: Option<Scene>, crowd: CrowdPreset) -> bool {
+        let (_, hi) = crowd.bounds();
+        if hi < 2 {
+            return false;
+        }
+        // Bila kurang dari 2 maskot aktif, panggil teman langsung muncul aktif agar bisa langsung mulai acara!
+        while self.members.iter().filter(|m| m.presence.is_active()).count() < 2 && self.members.len() < hi {
+            let friend = self.pick_friend(scene);
+            let fx = self.pick_free_x();
+            self.spawn_member(friend, false, fx, Presence::Active);
+        }
+        // Akhiri event lama bila semua sibuk supaya event baru langsung meriah
+        self.events.clear();
+        self.event_timer = 0.;
+        self.spawn_group_event(scene, true, false)
+    }
+
+    fn invite_friend_near(&mut self, scene: Option<Scene>, target_x: f32, max_cap: usize) -> Option<Mascot> {
+        if self.members.len() >= max_cap.min(MAX_MASCOTS) {
+            return None;
+        }
+        let friend = self.pick_friend(scene);
         let r_mode = self.next_rand(701);
-        let presence = if r_mode < 0.40 {
+        let presence = if r_mode < 0.44 {
             Presence::EnterBurrow { elapsed: 0., dur: 1.15 }
         } else if r_mode < 0.78 {
             Presence::EnterPeek { elapsed: 0., dur: 1.00 }
@@ -439,19 +908,26 @@ impl MascotTroupe {
             Presence::EnterPoof { elapsed: 0., dur: 0.95 }
         };
         self.spawn_member(friend, false, target_x, presence);
+        Some(friend)
+    }
+
+    /// Tambah 1 teman baru DI ATAS / DI BALIK composer (intip naik, muncul dari tanah, atau poof — tak pernah dari luar samping).
+    fn invite_friend(&mut self, scene: Option<Scene>, max_cap: usize) {
+        let target_x = self.pick_free_x();
+        let _ = self.invite_friend_near(scene, target_x, max_cap);
     }
 
     /// Minta 1 teman non-lead untuk pamit melambai lalu turun ke balik composer atau menyelam masuk ke dalam tanah.
-    fn dismiss_friend(&mut self) {
+    fn dismiss_friend(&mut self, min_cap: usize, allow_in_event: bool) {
         let non_leaving = self.members.iter().filter(|m| !m.presence.is_leaving()).count();
-        if non_leaving <= MIN_MASCOTS {
+        if non_leaving <= min_cap.max(MIN_MASCOTS) {
             return;
         }
         let candidates: Vec<usize> = self
             .members
             .iter()
             .enumerate()
-            .filter(|(_, m)| !m.is_lead && m.presence.is_active() && !self.is_in_event(m.id))
+            .filter(|(_, m)| !m.is_lead && m.presence.is_active() && (allow_in_event || !self.is_in_event(m.id)))
             .map(|(idx, _)| idx)
             .collect();
         if candidates.is_empty() {
@@ -459,7 +935,11 @@ impl MascotTroupe {
         }
         let r = self.next_rand(751);
         let idx = candidates[((r * candidates.len() as f32) as usize) % candidates.len()];
-        let use_burrow = self.next_rand(769) < 0.55;
+        let mid = self.members[idx].id;
+        for ev in &mut self.events {
+            ev.members.retain(|id| *id != mid);
+        }
+        let use_burrow = self.next_rand(769) < 0.58;
         let m = &mut self.members[idx];
         m.pos_x = m.pos_x.clamp(0.05, 0.95);
         m.presence = if use_burrow {
@@ -469,8 +949,21 @@ impl MascotTroupe {
         };
     }
 
-    /// Atur dinamika bertambah/berkurangnya jumlah maskot (1..=8) secara bertahap dan alami.
-    fn step_population(&mut self, dt: f32) {
+    /// Atur dinamika bertambah/berkurangnya jumlah maskot sesuai `CrowdPreset` secara bertahap dan alami.
+    fn step_population(&mut self, dt: f32, scene: Option<Scene>, crowd: CrowdPreset) {
+        let (min_cap, max_cap) = crowd.bounds();
+        let non_leaving = self.members.iter().filter(|m| !m.presence.is_leaving()).count();
+
+        // Penyesuaian cepat ketika pengguna mengganti preset keramaian (mis. pindah ke Solo atau Party)
+        if non_leaving > max_cap {
+            self.dismiss_friend(min_cap, true);
+            return;
+        }
+        if non_leaving < min_cap && self.members.len() < max_cap {
+            self.invite_friend(scene, max_cap);
+            return;
+        }
+
         self.pop_timer -= dt;
         if self.pop_timer > 0. {
             return;
@@ -478,37 +971,33 @@ impl MascotTroupe {
         let r_next = self.next_rand(811);
         self.pop_timer = 10.5 + r_next * 13.5;
 
-        let active_count = self.members.iter().filter(|m| !m.presence.is_leaving()).count();
+        if min_cap == max_cap {
+            return;
+        }
         let r = self.next_rand(827);
-        if active_count <= MIN_MASCOTS {
+        if non_leaving <= min_cap {
             if r < 0.84 {
-                self.invite_friend();
+                self.invite_friend(scene, max_cap);
             }
-        } else if active_count >= MAX_MASCOTS {
+        } else if non_leaving >= max_cap {
             if r < 0.72 {
-                self.dismiss_friend();
+                self.dismiss_friend(min_cap, false);
             }
         } else {
-            let grow_chance = if active_count <= 3 { 0.65 } else if active_count <= 5 { 0.50 } else { 0.35 };
+            let grow_chance = if non_leaving <= 3 { 0.65 } else if non_leaving <= 5 { 0.50 } else { 0.35 };
             if r < grow_chance {
-                self.invite_friend();
-                if active_count <= 5 && self.next_rand(853) < 0.28 {
-                    self.invite_friend();
+                self.invite_friend(scene, max_cap);
+                if non_leaving + 1 < max_cap && non_leaving <= 5 && self.next_rand(853) < 0.28 {
+                    self.invite_friend(scene, max_cap);
                 }
             } else if r < grow_chance + 0.36 {
-                self.dismiss_friend();
+                self.dismiss_friend(min_cap, false);
             }
         }
     }
 
-    /// Bentuk event sosial baru: bisa semua bersama, kelompok kecil (2–4), atau biarkan solo!
-    fn step_event_spawner(&mut self, dt: f32) {
-        self.event_timer -= dt;
-        if self.event_timer > 0. {
-            return;
-        }
-        self.event_timer = 3.4 + self.next_rand(907) * 4.2;
-
+    /// Bentuk event sosial baru dengan bobot Scene-Aware + Trait + kondisi diam (`sleepy_bias`).
+    fn spawn_group_event(&mut self, scene: Option<Scene>, force_all: bool, sleepy_bias: bool) -> bool {
         let free_ids: Vec<u32> = self
             .members
             .iter()
@@ -516,30 +1005,56 @@ impl MascotTroupe {
             .map(|m| m.id)
             .collect();
         if free_ids.len() < 2 || self.events.len() >= 3 {
-            return;
+            return false;
         }
 
         let r_mode = self.next_rand(941);
-        if r_mode < 0.16 {
-            return;
+        if !force_all && r_mode < 0.16 {
+            return false;
         }
 
         let total_active = self.members.iter().filter(|m| m.presence.is_active()).count();
-        let want_all = free_ids.len() == total_active && total_active >= 2 && r_mode >= 0.66;
+        let want_all = force_all || (free_ids.len() == total_active && total_active >= 2 && r_mode >= 0.66);
+        let biome = SceneBiome::of(scene);
 
-        let pool: Vec<GroupEventKind> = GroupEventKind::ALL
-            .into_iter()
-            .filter(|k| {
-                let (lo, _) = k.participants_range();
-                lo <= free_ids.len()
-                    && (!want_all || k.suits_all())
-                    && !self.events.iter().any(|e| e.kind == *k)
-            })
+        // Hitung daftar kandidat berbobot (SceneBiome 3×, Trait peserta 2×, Sleepy idle 4× untuk tidur bareng!)
+        let free_traits: Vec<MascotTrait> = free_ids
+            .iter()
+            .filter_map(|id| self.members.iter().find(|m| m.id == *id).map(|m| MascotTrait::of(m.mascot)))
             .collect();
-        if pool.is_empty() {
-            return;
+        let mut weighted: Vec<(GroupEventKind, u32)> = Vec::new();
+        let mut total_w = 0u32;
+        for k in GroupEventKind::ALL {
+            let (lo, _) = k.participants_range();
+            if lo > free_ids.len() || (want_all && !k.suits_all()) || self.events.iter().any(|e| e.kind == k) {
+                continue;
+            }
+            let mut w = 2u32;
+            if biome.favors_event(k) {
+                w += 4;
+            }
+            if free_traits.iter().any(|tr| tr.prefers_event(k)) {
+                w += 2;
+            }
+            if sleepy_bias && matches!(k, GroupEventKind::GroupNapPile | GroupEventKind::StarWatchTogether | GroupEventKind::CampfireStory) {
+                w += 6;
+            }
+            total_w += w;
+            weighted.push((k, w));
         }
-        let kind = pool[((self.next_rand(971) * pool.len() as f32) as usize) % pool.len()];
+        if weighted.is_empty() || total_w == 0 {
+            return false;
+        }
+        let mut pick = ((self.next_rand(971) * total_w as f32) as u32).min(total_w - 1);
+        let mut kind = weighted[0].0;
+        for (k, w) in weighted {
+            if pick < w {
+                kind = k;
+                break;
+            }
+            pick -= w;
+        }
+
         let (lo, hi) = kind.participants_range();
         let max_take = hi.min(free_ids.len());
         let count = if want_all {
@@ -569,6 +1084,21 @@ impl MascotTroupe {
         let duration = kind.base_duration(self.next_rand(1087));
         let ev_seed = self.seed.wrapping_add(self.step.wrapping_mul(2693));
 
+        // Munculkan balon obrolan kartun mini di salah satu peserta saat acara dimulai!
+        if let Some(&first_id) = chosen.first() {
+            let icon = match kind {
+                GroupEventKind::SharePicnic | GroupEventKind::FoodTugOfWar => BubbleIcon::Snack,
+                GroupEventKind::DanceParty | GroupEventKind::MusicBand => BubbleIcon::Music,
+                GroupEventKind::CartoonFight | GroupEventKind::PrankTickle => BubbleIcon::Bolt,
+                GroupEventKind::SoccerMatch | GroupEventKind::BallRollEdge => BubbleIcon::Ball,
+                GroupEventKind::GroupNapPile => BubbleIcon::Sleep,
+                GroupEventKind::ComfortHug => BubbleIcon::Heart,
+                GroupEventKind::HideAndSeek => BubbleIcon::Question,
+                _ => BubbleIcon::Star,
+            };
+            self.push_bubble(first_id, icon, 2.3);
+        }
+
         self.events.push(GroupEvent {
             kind,
             members: chosen,
@@ -578,14 +1108,33 @@ impl MascotTroupe {
             dir_right,
             seed: ev_seed,
         });
+        true
+    }
+
+    fn step_event_spawner(&mut self, dt: f32, scene: Option<Scene>, sleepy_bias: bool) {
+        self.event_timer -= dt;
+        if self.event_timer > 0. {
+            return;
+        }
+        self.event_timer = 3.4 + self.next_rand(907) * 4.2;
+        let _ = self.spawn_group_event(scene, false, sleepy_bias);
     }
 
     /// Majukan seluruh simulasi rombongan sebesar `dt` detik dan kembalikan snapshot frame siap gambar.
-    pub fn advance(&mut self, dt: f32, primary: Mascot, generation: u64, animate: bool) -> TroupeFrame {
+    pub fn advance(
+        &mut self,
+        dt: f32,
+        primary: Mascot,
+        generation: u64,
+        scene: Option<Scene>,
+        crowd: CrowdPreset,
+        signal: ChatSignal,
+        animate: bool,
+    ) -> TroupeFrame {
         if self.members.is_empty() || self.last_generation != generation {
             self.last_generation = generation;
             let new_seed = self.seed.wrapping_add((generation as u32).wrapping_mul(0x9E37_79B9)).wrapping_add(13);
-            self.reset_for_mood(primary, new_seed);
+            self.reset_for_mood(primary, new_seed, scene, crowd);
         } else if self.last_primary != Some(primary) {
             self.last_primary = Some(primary);
             if let Some(lead) = self.members.iter_mut().find(|m| m.is_lead) {
@@ -593,7 +1142,7 @@ impl MascotTroupe {
             }
             for idx in 0..self.members.len() {
                 if !self.members[idx].is_lead && self.members[idx].mascot == primary {
-                    let replacement = self.pick_friend();
+                    let replacement = self.pick_friend(scene);
                     self.members[idx].mascot = replacement;
                 }
             }
@@ -601,10 +1150,17 @@ impl MascotTroupe {
 
         let dt = if animate { dt.clamp(0., 0.25) } else { 0. };
         let mut fx_list = Vec::new();
+        let sleepy_bias = signal.idle_secs > 150.0 && !signal.busy && !signal.typing;
 
         if animate {
-            self.step_population(dt);
-            self.step_event_spawner(dt);
+            if self.cursor_ttl > 0. {
+                self.cursor_ttl = (self.cursor_ttl - dt).max(0.);
+                if self.cursor_ttl <= 0. {
+                    self.cursor_x = None;
+                }
+            }
+            self.step_population(dt, scene, crowd);
+            self.step_event_spawner(dt, scene, sleepy_bias);
 
             // 1) Update fase masuk/keluar anggota (seluruhnya DI ATAS / DI BALIK composer, pos_x selalu 0.04..=0.96!)
             let mut finished_leaving = Vec::new();
@@ -811,18 +1367,53 @@ impl MascotTroupe {
 
             let in_event_ids: Vec<u32> = self.events.iter().flat_map(|e| e.members.iter().copied()).collect();
 
-            // 3) Majukan anggota solo + evolusi mood dinamis (ceria, sedih, nangis, marah, geram, malu, dll.)
+            // 3) Majukan anggota solo + evolusi mood dinamis + reaksi terhadap sinyal Chat/AI!
+            self.signal_react_timer = (self.signal_react_timer - dt).max(0.);
+            let should_nudge_signal = self.signal_react_timer <= 0.;
+            if should_nudge_signal {
+                self.signal_react_timer = 3.2;
+            }
             for idx in 0..self.members.len() {
+                if self.members[idx].pet_combo_window > 0. {
+                    self.members[idx].pet_combo_window = (self.members[idx].pet_combo_window - dt).max(0.);
+                }
+                if self.members[idx].pet_react > 0. {
+                    self.members[idx].pet_react = (self.members[idx].pet_react - dt).max(0.);
+                }
                 let is_solo = self.members[idx].presence.is_active() && !in_event_ids.contains(&self.members[idx].id);
                 if is_solo {
                     self.members[idx].mood_timer -= dt;
                     if self.members[idx].mood_timer <= 0. {
+                        let mascot_k = self.members[idx].mascot;
                         let prev = self.members[idx].mood;
-                        let next = self.pick_mood(prev);
+                        let next = self.pick_mood(mascot_k, prev, sleepy_bias);
                         let next_t = 5.5 + self.next_rand(577) * 8.5;
                         self.members[idx].mood = next;
                         self.members[idx].mood_timer = next_t;
                     }
+                    // Arahkan aktivitas solo berdasarkan sinyal AI/Chat (bekerja, mengetik, lama diam)
+                    if should_nudge_signal {
+                        let r_sig = self.next_rand(1409 + idx as u32);
+                        let m = &mut self.members[idx];
+                        if signal.busy && r_sig < 0.55 {
+                            let focus_acts = [
+                                MascotActivity::Read,
+                                MascotActivity::UseMagnifier,
+                                MascotActivity::ScienceLab,
+                                MascotActivity::TypeLaptop,
+                                MascotActivity::WriteNote,
+                                MascotActivity::SolvePuzzle,
+                                MascotActivity::Cheer,
+                            ];
+                            let pick = focus_acts[(idx + (r_sig * 17.0) as usize) % focus_acts.len()];
+                            m.life.set_activity(pick, 4.8);
+                        } else if signal.typing && idx < 2 && r_sig < 0.55 {
+                            m.life.set_activity(MascotActivity::TypeLaptop, 3.2);
+                        } else if sleepy_bias && r_sig < 0.45 {
+                            m.life.set_activity(MascotActivity::Sleep, 7.5);
+                        }
+                    }
+
                     let m = &mut self.members[idx];
                     let (nx, mut pose) = m.life.advance(dt, m.mascot, true);
                     m.pos_x = nx.clamp(0.04, 0.96);
@@ -863,6 +1454,195 @@ impl MascotTroupe {
             for ev in &events_clone {
                 apply_event_choreography(ev, &mut self.members, dt);
             }
+
+            // 5) Fisika camilan / bola yang dilempar pengguna + pengejaran oleh maskot terdekat!
+            let mut consumed_props = Vec::new();
+            for (pi, prop) in self.props.iter_mut().enumerate() {
+                prop.ttl -= dt;
+                prop.vy -= 3.2 * dt;
+                prop.y_above += prop.vy * dt;
+                prop.pos_x += prop.vx * dt;
+                prop.spin += prop.vx * dt * 24.0;
+                if prop.pos_x < 0.05 {
+                    prop.pos_x = 0.05;
+                    prop.vx = prop.vx.abs() * 0.72;
+                } else if prop.pos_x > 0.95 {
+                    prop.pos_x = 0.95;
+                    prop.vx = -prop.vx.abs() * 0.72;
+                }
+                if prop.y_above <= 0. {
+                    prop.y_above = 0.;
+                    if prop.vy.abs() > 0.28 {
+                        prop.vy = prop.vy.abs() * if prop.kind == TossedPropKind::Ball { 0.62 } else { 0.35 };
+                    } else {
+                        prop.vy = 0.;
+                    }
+                    prop.vx *= (1.0 - 2.2 * dt).max(0.);
+                }
+                if prop.ttl <= 0. {
+                    consumed_props.push(pi);
+                }
+            }
+            // Arahkan 1–3 maskot solo terdekat untuk mengejar camilan/bola yang dilempar!
+            let mut eaten_bubbles: Vec<(u32, BubbleIcon)> = Vec::new();
+            for (pi, prop) in self.props.iter_mut().enumerate() {
+                if consumed_props.contains(&pi) {
+                    continue;
+                }
+                let mut chasers: Vec<(usize, f32)> = self
+                    .members
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| m.presence.is_active() && !in_event_ids.contains(&m.id))
+                    .map(|(i, m)| (i, (m.pos_x - prop.pos_x).abs()))
+                    .collect();
+                chasers.sort_by(|a, b| a.1.total_cmp(&b.1));
+                for (mi, dist) in chasers.into_iter().take(3) {
+                    let m = &mut self.members[mi];
+                    let prev = m.pos_x;
+                    m.pos_x = steer(m.pos_x, prop.pos_x, 0.36, dt);
+                    m.life.sync_pos(m.pos_x, m.facing_left);
+                    m.facing_left = prop.pos_x < prev - 0.002;
+                    let stride = ((m.pose.act_secs + m.phase) * 12.0).sin().abs();
+                    m.pose = mk_pose(
+                        MascotActivity::Idle,
+                        0.5,
+                        m.pose.act_secs + dt,
+                        m.facing_left,
+                        -0.08 * stride,
+                        1.03,
+                        0.97,
+                        if m.facing_left { -0.14 } else { 0.14 },
+                        EyeMode::Sparkle,
+                        0.,
+                        MascotMood::Excited,
+                    );
+                    if dist < 0.042 && prop.y_above < 0.18 {
+                        match prop.kind {
+                            TossedPropKind::Snack => {
+                                m.mood = MascotMood::Love;
+                                m.mood_timer = 5.0;
+                                m.pet_react = 1.1;
+                                eaten_bubbles.push((m.id, BubbleIcon::Heart));
+                                consumed_props.push(pi);
+                                break;
+                            }
+                            TossedPropKind::Ball => {
+                                // Tendang bola memantul seru ke arah lain di sepanjang composer!
+                                let kick_dir = if m.pos_x < 0.5 { 1.0 } else { -1.0 };
+                                prop.vx = kick_dir * 0.42;
+                                prop.vy = 1.15;
+                                prop.y_above = 0.08;
+                                m.mood = MascotMood::Cheerful;
+                                eaten_bubbles.push((m.id, BubbleIcon::Ball));
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            consumed_props.sort_unstable();
+            consumed_props.dedup();
+            for &pi in consumed_props.iter().rev() {
+                if pi < self.props.len() {
+                    self.props.remove(pi);
+                }
+            }
+            for (mid, icon) in eaten_bubbles {
+                self.push_bubble(mid, icon, 1.8);
+            }
+
+            // 6) Lapisan reaksi cepat (sinyal chat prioritas tinggi, kursor mouse, & elus/klik pengguna!)
+            for (idx, m) in self.members.iter_mut().enumerate() {
+                if !m.presence.is_active() {
+                    continue;
+                }
+                let in_ev = in_event_ids.contains(&m.id);
+                // a) Reaksi langsung saat diklik/dielus pengguna (prioritas tertinggi!)
+                if m.pet_react > 0. {
+                    let p_r = (1.0 - (m.pet_react / 1.35)).clamp(0., 1.);
+                    let hop = (p_r * std::f32::consts::PI * 2.0).sin().abs();
+                    let dizzy = m.pet_combo >= 3;
+                    m.pose.dy = -0.18 * hop;
+                    m.pose.tilt = if dizzy { (p_r * 24.0).sin() * 0.22 } else { (p_r * 12.0).sin() * 0.12 };
+                    m.pose.eye_mode = if dizzy { EyeMode::Dizzy } else { EyeMode::Sparkle };
+                    m.pose.mood = if dizzy { MascotMood::Dizzy } else { MascotMood::Love };
+                    continue;
+                }
+                // b) Reaksi butuh perhatian (izin/pertanyaan/error AI) untuk lead & 1 teman bebas
+                if (signal.needs_attention || signal.has_error) && (m.is_lead || (!in_ev && idx == 1)) {
+                    let t_r = m.pose.act_secs + m.phase;
+                    m.pose.activity = MascotActivity::WaveHello;
+                    m.pose.dy = -0.09 * (t_r * 9.0).sin().abs();
+                    m.pose.eye_mode = EyeMode::Surprised;
+                    m.pose.mood = if signal.has_error { MascotMood::Surprised } else { MascotMood::Confused };
+                    continue;
+                }
+                // c) Selebrasi singkat begitu AI selesai menjawab!
+                if signal.celebrate_secs > 0. && !in_ev {
+                    let t_r = m.pose.act_secs + m.phase;
+                    m.pose.activity = MascotActivity::Cheer;
+                    m.pose.dy = -0.14 * (t_r * 10.5).sin().abs();
+                    m.pose.eye_mode = EyeMode::Sparkle;
+                    m.pose.mood = MascotMood::Excited;
+                    continue;
+                }
+                // d) Mengintip ke bawah saat pengguna sedang mengetik di composer
+                if signal.typing && !in_ev && idx < 2 && !matches!(m.pose.eye_mode, EyeMode::Sleep) {
+                    m.pose.eye_mode = EyeMode::Look(0., 1.0);
+                    m.pose.tilt = if m.facing_left { -0.08 } else { 0.08 };
+                }
+                // e) Melirik ke arah kursor mouse saat mendekati pita maskot!
+                if let Some(cx) = self.cursor_x {
+                    let dist = cx - m.pos_x;
+                    if dist.abs() < 0.16 && !in_ev && !matches!(m.pose.eye_mode, EyeMode::Sleep) {
+                        m.facing_left = dist < 0.;
+                        m.pose.flip_x = m.facing_left;
+                        m.pose.eye_mode = EyeMode::Look(dist.signum() * 0.9, -0.35);
+                        if dist.abs() < 0.055 {
+                            m.pose.mood = MascotMood::Shy;
+                            m.pose.dy -= 0.03;
+                        }
+                    }
+                }
+            }
+
+            // 7) Balon obrolan kartun mini antar maskot yang berdekatan!
+            self.bubble_timer -= dt;
+            if self.bubble_timer <= 0. && self.members.len() >= 2 {
+                self.bubble_timer = 4.2 + self.next_rand(1511) * 4.5;
+                // Cari sepasang maskot aktif yang dekat untuk memunculkan balon obrolan imut
+                let mut pair: Option<(u32, Mascot)> = None;
+                for a in 0..self.members.len() {
+                    for b in (a + 1)..self.members.len() {
+                        if self.members[a].presence.is_active()
+                            && self.members[b].presence.is_active()
+                            && (self.members[a].pos_x - self.members[b].pos_x).abs() < 0.19
+                        {
+                            pair = Some((self.members[a].id, self.members[a].mascot));
+                            break;
+                        }
+                    }
+                    if pair.is_some() {
+                        break;
+                    }
+                }
+                if let Some((mid, mc)) = pair {
+                    let icons = match MascotTrait::of(mc) {
+                        MascotTrait::Mischievous => [BubbleIcon::Bolt, BubbleIcon::Snack, BubbleIcon::Exclaim],
+                        MascotTrait::Chill => [BubbleIcon::Heart, BubbleIcon::Sleep, BubbleIcon::Snack],
+                        MascotTrait::Brainy => [BubbleIcon::Question, BubbleIcon::Star, BubbleIcon::Music],
+                        MascotTrait::Showoff => [BubbleIcon::Music, BubbleIcon::Star, BubbleIcon::Heart],
+                        MascotTrait::Playful => [BubbleIcon::Ball, BubbleIcon::Star, BubbleIcon::Heart],
+                    };
+                    let ic = icons[((self.next_rand(1531) * icons.len() as f32) as usize) % icons.len()];
+                    self.push_bubble(mid, ic, 2.4);
+                }
+            }
+            for b in &mut self.bubbles {
+                b.elapsed += dt;
+            }
+            self.bubbles.retain(|b| b.elapsed < b.dur);
         } else {
             for m in &mut self.members {
                 m.pose = MascotPose { flip_x: m.facing_left, mood: m.mood, ..MascotPose::idle() };
@@ -878,6 +1658,7 @@ impl MascotTroupe {
             .map(|m| RenderMember {
                 mascot: m.mascot,
                 pos_x: m.pos_x.clamp(0.04, 0.96),
+                scale: m.scale,
                 pose: m.pose,
                 phase: m.phase,
             })
@@ -910,7 +1691,30 @@ impl MascotTroupe {
             })
             .collect();
 
-        TroupeFrame { members: render_members, events: event_snapshots, fx: fx_list }
+        let chat_bubbles: Vec<ChatBubble> = self
+            .bubbles
+            .iter()
+            .filter_map(|b| {
+                let m = self.members.iter().find(|m| m.id == b.member_id)?;
+                let p = (b.elapsed / b.dur.max(0.1)).clamp(0., 1.);
+                let fade_in = (p / 0.15).clamp(0., 1.);
+                let fade_out = ((1.0 - p) / 0.22).clamp(0., 1.);
+                Some(ChatBubble {
+                    pos_x: m.pos_x.clamp(0.04, 0.96),
+                    y_offset: m.pose.dy.min(0.) - (1.0 - m.scale) * 0.25,
+                    icon: b.icon,
+                    alpha: fade_in.min(fade_out),
+                })
+            })
+            .collect();
+
+        TroupeFrame {
+            members: render_members,
+            events: event_snapshots,
+            fx: fx_list,
+            props: self.props.clone(),
+            bubbles: chat_bubbles,
+        }
     }
 }
 
@@ -1788,19 +2592,23 @@ impl ComposerLedge {
     }
 }
 
-/// Gambar seluruh rombongan maskot + prop event + efek tanah/poof di dalam area terpotong `ay0`.
+/// Gambar seluruh rombongan maskot + prop event + efek tanah/poof + camilan/bola lempar + balon obrolan!
 pub fn paint_troupe(frame: &TroupeFrame, ledge: ComposerLedge, dark: bool, secs: f32, w: &mut Window) {
     // 1) Prop latar belakang event (tikar piknik, kolam renang belakang, bintang jatuh, gawang, dll.)
     for ev in &frame.events {
         paint_event_underlay(ev, ledge, dark, w);
     }
 
-    // 2) Gambar seluruh maskot (1..=8) dengan animasi, ekspresi mata, & mood masing-masing
+    // 2) Gambar seluruh maskot (1..=8) dengan animasi, skala (termasuk mini buddy!), ekspresi mata, & mood masing-masing
     for m in &frame.members {
-        let mx = ledge.min_x + (ledge.max_x - ledge.min_x) * m.pos_x;
+        let sc = m.scale.clamp(0.75, 1.05);
+        let mw = ledge.mw * sc;
+        let mh = ledge.mh * sc;
+        let peek = ledge.peek * sc;
+        let center_x = ledge.cx(m.pos_x);
         let mb = Bounds::new(
-            point(px(mx), px(ledge.ay0 - ledge.peek)),
-            size(px(ledge.mw), px(ledge.mh)),
+            point(px(center_x - mw * 0.5), px(ledge.ay0 - peek)),
+            size(px(mw), px(mh)),
         );
         paint_animated(m.mascot, mb, m.pose, dark, secs + m.phase, w);
     }
@@ -1810,9 +2618,126 @@ pub fn paint_troupe(frame: &TroupeFrame, ledge: ComposerLedge, dark: bool, secs:
         paint_event_overlay(ev, ledge, dark, w);
     }
 
-    // 4) Efek muncul/menyelam ke dalam tanah & asap poof di tepi composer!
+    // 4) Camilan & bola mainan yang dilempar pengguna ke tepi atas composer!
+    for prop in &frame.props {
+        paint_tossed_prop(*prop, ledge, dark, w);
+    }
+
+    // 5) Balon obrolan kartun mini di atas kepala maskot!
+    for b in &frame.bubbles {
+        paint_chat_bubble(*b, ledge, dark, w);
+    }
+
+    // 6) Efek muncul/menyelam ke dalam tanah & asap poof di tepi composer!
     for fx in &frame.fx {
         paint_transition_fx(*fx, ledge, dark, w);
+    }
+}
+
+fn paint_tossed_prop(prop: TossedProp, ledge: ComposerLedge, dark: bool, w: &mut Window) {
+    let s = ledge.mw / 56.0;
+    let cx = ledge.cx(prop.pos_x);
+    let cy = ledge.ay0 - 6.0 * s - prop.y_above * 44.0 * s;
+    let alpha = (prop.ttl / 0.8).clamp(0., 1.);
+    match prop.kind {
+        TossedPropKind::Ball => paint_toy_ball(w, cx, cy, 5.8 * s, prop.spin, alpha, dark),
+        TossedPropKind::Snack => {
+            // Bungkus snack keripik kecil berkilau!
+            let bag = hsla(0.04, 0.88, 0.56, alpha);
+            let band = hsla(0.13, 0.96, 0.65, alpha);
+            w.paint_quad(fill(Bounds::new(point(px(cx - 5.5 * s), px(cy - 5.0 * s)), size(px(11.0 * s), px(10.0 * s))), bag).corner_radii(px(2.5 * s)));
+            w.paint_quad(fill(Bounds::new(point(px(cx - 5.5 * s), px(cy - 1.5 * s)), size(px(11.0 * s), px(3.0 * s))), band));
+            dot(w, point(px(cx), px(cy - 5.8 * s)), 2.2 * s, hsla(0.12, 0.94, 0.68, alpha));
+        }
+    }
+}
+
+fn paint_chat_bubble(b: ChatBubble, ledge: ComposerLedge, dark: bool, w: &mut Window) {
+    if b.alpha < 0.05 {
+        return;
+    }
+    let s = ledge.mw / 56.0;
+    let cx = ledge.cx(b.pos_x) + 12.0 * s;
+    let cy = ledge.ay0 - ledge.peek - 16.0 * s + b.y_offset * ledge.mh * 0.6;
+    let bw = 18.0 * s;
+    let bh = 13.5 * s;
+    let bg = if dark { hsla(0., 0., 0.18, 0.92 * b.alpha) } else { hsla(0., 0., 0.99, 0.95 * b.alpha) };
+    let border = if dark { hsla(0., 0., 0.82, 0.35 * b.alpha) } else { hsla(0., 0., 0.20, 0.25 * b.alpha) };
+
+    // Bingkai + isi balon kartun mungil + ekor segitiga kecil ke arah maskot
+    w.paint_quad(fill(Bounds::new(point(px(cx - bw * 0.5 - 1.0), px(cy - bh * 0.5 - 1.0)), size(px(bw + 2.0), px(bh + 2.0))), border).corner_radii(px(5.5 * s)));
+    w.paint_quad(fill(Bounds::new(point(px(cx - bw * 0.5), px(cy - bh * 0.5)), size(px(bw), px(bh))), bg).corner_radii(px(5.0 * s)));
+    poly(
+        w,
+        &[
+            point(px(cx - 4.0 * s), px(cy + bh * 0.45)),
+            point(px(cx - 0.5 * s), px(cy + bh * 0.45)),
+            point(px(cx - 5.5 * s), px(cy + bh * 0.88)),
+        ],
+        bg,
+    );
+
+    let a = b.alpha;
+    match b.icon {
+        BubbleIcon::Heart => paint_mini_heart(w, cx, cy, 3.2 * s, hsla(0.96, 0.88, if dark { 0.72 } else { 0.56 }, a)),
+        BubbleIcon::Snack => {
+            w.paint_quad(fill(Bounds::new(point(px(cx - 3.5 * s), px(cy - 3.0 * s)), size(px(7.0 * s), px(6.2 * s))), hsla(0.04, 0.88, 0.56, a)).corner_radii(px(1.5 * s)));
+            w.paint_quad(fill(Bounds::new(point(px(cx - 3.5 * s), px(cy - 0.8 * s)), size(px(7.0 * s), px(1.8 * s))), hsla(0.13, 0.95, 0.65, a)));
+        }
+        BubbleIcon::Music => {
+            let col = hsla(0.76, 0.82, if dark { 0.76 } else { 0.50 }, a);
+            dot(w, point(px(cx - 1.8 * s), px(cy + 2.2 * s)), 2.0 * s, col);
+            let mut pb = PathBuilder::stroke(px(1.4 * s));
+            pb.move_to(point(px(cx - 0.2 * s), px(cy + 2.0 * s)));
+            pb.line_to(point(px(cx - 0.2 * s), px(cy - 3.5 * s)));
+            pb.line_to(point(px(cx + 3.5 * s), px(cy - 2.4 * s)));
+            if let Ok(path) = pb.build() {
+                w.paint_path(path, col);
+            }
+        }
+        BubbleIcon::Bolt => {
+            poly(
+                w,
+                &[
+                    point(px(cx + 1.0 * s), px(cy - 4.0 * s)),
+                    point(px(cx - 2.6 * s), px(cy + 0.5 * s)),
+                    point(px(cx + 0.4 * s), px(cy + 0.5 * s)),
+                    point(px(cx - 1.0 * s), px(cy + 4.0 * s)),
+                    point(px(cx + 2.6 * s), px(cy - 0.5 * s)),
+                    point(px(cx - 0.4 * s), px(cy - 0.5 * s)),
+                ],
+                hsla(0.12, 0.96, if dark { 0.68 } else { 0.50 }, a),
+            );
+        }
+        BubbleIcon::Star => {
+            let col = hsla(0.13, 0.96, if dark { 0.72 } else { 0.52 }, a);
+            dot(w, point(px(cx), px(cy)), 2.5 * s, col);
+            for (ox, oy) in [(-3.0f32, 0.), (3.0, 0.), (0., -3.0), (0., 3.0)] {
+                dot(w, point(px(cx + ox * s), px(cy + oy * s)), 1.1 * s, col);
+            }
+        }
+        BubbleIcon::Ball => paint_toy_ball(w, cx, cy, 3.4 * s, 0.6, a, dark),
+        BubbleIcon::Question => {
+            let col = hsla(0.08, 0.88, if dark { 0.74 } else { 0.46 }, a);
+            arc_stroke(w, point(px(cx), px(cy - 1.5 * s)), 2.2 * s, 2.2 * s, -std::f32::consts::PI, 0.35, 0., 1.3 * s, col);
+            dot(w, point(px(cx), px(cy + 2.6 * s)), 1.0 * s, col);
+        }
+        BubbleIcon::Exclaim => {
+            let col = hsla(0.02, 0.92, if dark { 0.66 } else { 0.52 }, a);
+            w.paint_quad(fill(Bounds::new(point(px(cx - 1.0 * s), px(cy - 3.8 * s)), size(px(2.0 * s), px(4.6 * s))), col).corner_radii(px(1.0)));
+            dot(w, point(px(cx), px(cy + 2.5 * s)), 1.1 * s, col);
+        }
+        BubbleIcon::Sleep => {
+            let col = hsla(0.60, 0.70, if dark { 0.80 } else { 0.46 }, a);
+            let mut pb = PathBuilder::stroke(px(1.3 * s));
+            pb.move_to(point(px(cx - 2.6 * s), px(cy - 2.4 * s)));
+            pb.line_to(point(px(cx + 2.6 * s), px(cy - 2.4 * s)));
+            pb.line_to(point(px(cx - 2.6 * s), px(cy + 2.4 * s)));
+            pb.line_to(point(px(cx + 2.6 * s), px(cy + 2.4 * s)));
+            if let Ok(path) = pb.build() {
+                w.paint_path(path, col);
+            }
+        }
     }
 }
 

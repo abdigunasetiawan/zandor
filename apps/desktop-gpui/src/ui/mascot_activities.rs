@@ -397,6 +397,15 @@ impl MascotLife {
         self.act_secs = self.duration;
     }
 
+    /// Arahkan maskot solo langsung ke aktivitas tertentu (mis. ikut mengetik/fokus saat AI sibuk atau tidur saat lama diam).
+    pub fn set_activity(&mut self, act: MascotActivity, dur: f32) {
+        self.activity = act;
+        self.act_secs = 0.;
+        self.duration = dur.max(1.2);
+        self.start_x = self.pos_x;
+        self.target_x = self.pos_x;
+    }
+
     pub fn facing_left(&self) -> bool {
         self.facing_left
     }

@@ -1262,6 +1262,29 @@
         }
       }
     },
+    "chatMascotCrowd": {
+      "type": "string",
+      "title": "Keramaian rombongan maskot",
+      "description": "Atur berapa banyak maskot yang bermain di atas kolom pesan.",
+      "enum": [
+        "solo",
+        "calm",
+        "lively",
+        "party"
+      ],
+      "default": "lively",
+      "x-zandor": {
+        "titleKey": "settings.chatMascotCrowd",
+        "descriptionKey": "settings.chatMascotCrowdBody",
+        "group": "chat",
+        "enumLabelKeys": {
+          "solo": "mascot.crowd.solo",
+          "calm": "mascot.crowd.calm",
+          "lively": "mascot.crowd.lively",
+          "party": "mascot.crowd.party"
+        }
+      }
+    },
     "chatBackdropShuffle": {
       "type": "boolean",
       "title": "Ganti suasana tiap sesi",

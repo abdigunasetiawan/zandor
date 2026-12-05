@@ -124,6 +124,8 @@ pub struct ChatPanel {
     sel_focus: gpui::FocusHandle,
     /// Sesi yang sibuk pada render sebelumnya (mendeteksi peralihan sibuk → selesai).
     busy_sid: Option<String>,
+    /// Panjang ketikan composer sebelumnya (untuk mendeteksi pengguna sedang mengetik → reaksi maskot).
+    last_input_len: usize,
     msg_menu: Option<(String, u8)>,
     /// Dialog Rewind yang terbuka.
     rewind: Option<rewind_dialog::RewindDialog>,
@@ -294,6 +296,7 @@ impl ChatPanel {
             screen_cleared: Default::default(),
             clear_confirm: None,
             busy_sid: None,
+            last_input_len: 0,
             msg_list: {
                 let l = gpui::ListState::new(0, gpui::ListAlignment::Top, gpui::px(600.));
                 l.set_follow_mode(gpui::FollowMode::Tail);
@@ -1126,6 +1129,12 @@ impl Render for ChatPanel {
         };
 
         let busy = state.as_ref().is_some_and(|s| s.busy());
+        let needs_attention = state.as_ref().is_some_and(|s| !s.permissions.is_empty() || !s.questions.is_empty());
+        let has_error = state.as_ref().is_some_and(|s| s.error.is_some());
+        let input_len = self.input.read(cx).text().len();
+        let typing_changed = input_len != self.last_input_len && input_len > 0;
+        self.last_input_len = input_len;
+        chat_backdrop::report_chat_activity(busy, typing_changed, needs_attention, has_error, false, cx);
         // "Bekerja selama …" diperbarui tiap detik hanya saat sesi berjalan (useNow).
         if busy && !self.ticking {
             self.ticking = true;
@@ -1573,6 +1582,7 @@ impl Render for ChatPanel {
         let finished = self.busy_sid.as_deref() == Some(sid.as_str()) && !busy;
         self.busy_sid = busy.then(|| sid.clone());
         if finished {
+            chat_backdrop::report_chat_activity(false, false, needs_attention, has_error, true, cx);
             if let Some(pid) = self.chat.read(cx).model.as_ref().map(|m| m.provider_id.clone()) {
                 cx.defer(move |cx| {
                     if let Some(q) = crate::core::quota::QuotaStore::try_global(cx) {

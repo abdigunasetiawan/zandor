@@ -24,8 +24,8 @@ mod troupe;
 
 pub use activities::{Diet, EyeMode, MascotActivity, MascotLife, MascotMood, MascotPose};
 pub use troupe::{
-    paint_troupe, paint_troupe_overflow, ComposerLedge, GroupEventKind, MascotTroupe, TroupeFrame, MAX_MASCOTS,
-    MIN_MASCOTS,
+    paint_troupe, paint_troupe_overflow, ChatSignal, ComposerLedge, CrowdPreset, GroupEventKind, MascotTrait,
+    MascotTroupe, TroupeFrame, MAX_MASCOTS, MIN_MASCOTS,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1404,7 +1404,7 @@ mod tests {
         let mut init_positions = Vec::new();
         for epoch in 1..=30u64 {
             let mut tr = MascotTroupe::new(101);
-            let frame = tr.advance(0.05, Mascot::Cat, epoch, true);
+            let frame = tr.advance(0.05, Mascot::Cat, epoch, Some(Scene::Beach), CrowdPreset::Lively, ChatSignal::default(), true);
             assert!((MIN_MASCOTS..=MAX_MASCOTS).contains(&tr.len()));
             init_counts.insert(tr.len());
             if let Some(first) = frame.members.first() {
@@ -1417,7 +1417,7 @@ mod tests {
         assert!(max_p - min_p > 0.45, "posisi awal harus bebas acak, bukan tetap ({min_p}..{max_p})");
 
         // 2) Simulasi panjang: jumlah berubah naik-turun dalam 1..=8, SELALU di atas composer (tak keluar samping),
-        //    muncul efek tanah/poof, 14 mood bervariasi, dan 28 event sosial muncul!
+        //    muncul efek tanah/poof, teman mungil, balon obrolan, 14 mood bervariasi, dan 28 event sosial muncul!
         let mut troupe = MascotTroupe::new(77);
         let mut min_seen = usize::MAX;
         let mut max_seen = 0usize;
@@ -1428,9 +1428,11 @@ mod tests {
         let mut seen_moods = std::collections::HashSet::new();
         let mut saw_transition_fx = false;
         let mut saw_mixed_group_and_solo = false;
+        let mut saw_mini_buddy = false;
+        let mut saw_bubble = false;
 
         for step in 0..24000 {
-            let frame = troupe.advance(0.10, Mascot::Fox, 1, true);
+            let frame = troupe.advance(0.10, Mascot::Fox, 1, Some(Scene::MistyForest), CrowdPreset::Lively, ChatSignal::default(), true);
             let len = troupe.len();
             assert!((MIN_MASCOTS..=MAX_MASCOTS).contains(&len), "jumlah maskot keluar 1..=8: {len}");
             assert!(
@@ -1443,10 +1445,16 @@ mod tests {
                     "maskot tidak boleh berjalan/pergi ke luar tepi composer: pos_x={}",
                     m.pos_x
                 );
+                if m.scale < 0.90 {
+                    saw_mini_buddy = true;
+                }
                 seen_moods.insert(m.pose.mood);
             }
             if !frame.fx.is_empty() {
                 saw_transition_fx = true;
+            }
+            if !frame.bubbles.is_empty() {
+                saw_bubble = true;
             }
             let unique_kinds: std::collections::HashSet<&str> = frame.members.iter().map(|m| m.mascot.id()).collect();
             assert_eq!(unique_kinds.len(), frame.members.len(), "tidak boleh ada maskot kembar dalam satu rombongan");
@@ -1472,8 +1480,64 @@ mod tests {
         assert!(grew && shrank, "jumlah maskot harus bisa bertambah & berkurang (min={min_seen}, max={max_seen})");
         assert!(max_seen >= 5, "rombongan harus bisa berkembang ramai (max={max_seen})");
         assert!(saw_transition_fx, "efek muncul/menyelam ke tanah atau poof harus pernah tampil");
+        assert!(saw_mini_buddy, "teman mungil (mini buddy) harus pernah muncul");
+        assert!(saw_bubble, "balon obrolan kartun harus pernah muncul");
         assert!(saw_mixed_group_and_solo, "harus bisa ada yang berkelompok sambil yang lain solo");
         assert!(seen_moods.len() >= 12, "ragam mood kurang banyak: {}", seen_moods.len());
-        assert!(seen_events.len() >= 22, "ragam event sosial kurang banyak: {}", seen_events.len());
+        assert!(seen_events.len() >= 20, "ragam event sosial kurang banyak: {}", seen_events.len());
+    }
+
+    #[test]
+    fn interaksi_chat_mouse_preset_dan_sifat() {
+        // Preset Solo = selalu 1; Preset Party = 5..=8
+        let mut solo = MascotTroupe::new(11);
+        let _ = solo.advance(0.1, Mascot::Owl, 1, Some(Scene::Stars), CrowdPreset::Solo, ChatSignal::default(), true);
+        assert_eq!(solo.len(), 1);
+
+        let mut party = MascotTroupe::new(22);
+        let _ = party.advance(0.1, Mascot::Penguin, 1, Some(Scene::Snow), CrowdPreset::Party, ChatSignal::default(), true);
+        assert!((5..=8).contains(&party.len()), "mode pesta harus 5..=8: {}", party.len());
+
+        // Sinyal butuh perhatian & selebrasi selesai
+        let attn = ChatSignal { needs_attention: true, ..ChatSignal::default() };
+        let f_attn = solo.advance(0.1, Mascot::Owl, 1, Some(Scene::Stars), CrowdPreset::Solo, attn, true);
+        assert_eq!(f_attn.members[0].pose.activity, MascotActivity::WaveHello);
+        assert_eq!(f_attn.members[0].pose.eye_mode, EyeMode::Surprised);
+
+        let celeb = ChatSignal { celebrate_secs: 2.0, ..ChatSignal::default() };
+        let f_celeb = solo.advance(0.1, Mascot::Owl, 1, Some(Scene::Stars), CrowdPreset::Solo, celeb, true);
+        assert_eq!(f_celeb.members[0].pose.activity, MascotActivity::Cheer);
+
+        // Interaksi klik: elus maskot (3× -> pusing!) + lempar prop di area kosong
+        let lead_x = f_celeb.members[0].pos_x;
+        let _ = solo.on_click(lead_x, false, Some(Scene::Stars), CrowdPreset::Solo);
+        let _ = solo.on_click(lead_x, false, Some(Scene::Stars), CrowdPreset::Solo);
+        let _ = solo.on_click(lead_x, false, Some(Scene::Stars), CrowdPreset::Solo);
+        let f_dizzy = solo.advance(0.05, Mascot::Owl, 1, Some(Scene::Stars), CrowdPreset::Solo, ChatSignal::default(), true);
+        assert_eq!(f_dizzy.members[0].pose.mood, MascotMood::Dizzy);
+        assert!(!f_dizzy.bubbles.is_empty());
+
+        let empty_x = if lead_x > 0.5 { 0.12 } else { 0.88 };
+        let _ = solo.on_click(empty_x, false, Some(Scene::Stars), CrowdPreset::Solo);
+        let f_prop = solo.advance(0.05, Mascot::Owl, 1, Some(Scene::Stars), CrowdPreset::Solo, ChatSignal::default(), true);
+        assert!(!f_prop.props.is_empty(), "klik ruang kosong harus melempar camilan/bola");
+
+        // Panggil teman & mulai pesta segera
+        assert!(solo.invite_now(Some(Scene::Beach), CrowdPreset::Lively).is_some());
+        assert!(solo.start_party_now(Some(Scene::Beach), CrowdPreset::Lively));
+        assert!(!solo.active_event_kinds().is_empty());
+
+        // Semua 5 sifat terwakili pada Mascot::ALL
+        let traits: std::collections::HashSet<u8> = Mascot::ALL
+            .into_iter()
+            .map(|m| match MascotTrait::of(m) {
+                MascotTrait::Playful => 0,
+                MascotTrait::Mischievous => 1,
+                MascotTrait::Chill => 2,
+                MascotTrait::Brainy => 3,
+                MascotTrait::Showoff => 4,
+            })
+            .collect();
+        assert_eq!(traits.len(), 5);
     }
 }

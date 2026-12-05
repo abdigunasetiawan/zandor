@@ -43,8 +43,17 @@ pub const COMMANDS: &[CommandDef] = &[
     c("view.langId", "cmd.langId", Group::View, None),
     c("view.langEn", "cmd.langEn", Group::View, None),
     CommandDef { id: "mood.random", title_key: "cmd.mood.random", group: Group::View, shortcut: None, keywords: &["acak", "suasana", "random", "shuffle", "mood", "latar", "background", "backdrop", "maskot", "mascot", "ganti", "undi"] },
+    CommandDef { id: "mood.off", title_key: "cmd.mood.off", group: Group::View, shortcut: None, keywords: &["matikan", "sembunyikan", "off", "hide", "suasana", "latar", "maskot", "sekaligus", "background", "backdrop", "mascot", "polos"] },
+    CommandDef { id: "mood.auto", title_key: "cmd.mood.auto", group: Group::View, shortcut: None, keywords: &["nyalakan", "aktifkan", "otomatis", "auto", "suasana", "latar", "maskot", "sekaligus", "background", "backdrop", "mascot"] },
     CommandDef { id: "backdrop.random", title_key: "cmd.backdrop.random", group: Group::View, shortcut: None, keywords: &["acak", "random", "shuffle", "latar", "background", "dekorasi", "backdrop", "suasana", "ganti", "undi"] },
     CommandDef { id: "mascot.random", title_key: "cmd.mascot.random", group: Group::View, shortcut: None, keywords: &["acak", "random", "shuffle", "maskot", "mascot", "suasana", "ganti", "undi"] },
+    CommandDef { id: "mascot.invite", title_key: "cmd.mascot.invite", group: Group::View, shortcut: None, keywords: &["panggil", "tambah", "teman", "maskot", "mascot", "invite", "spawn", "muncul"] },
+    CommandDef { id: "mascot.party", title_key: "cmd.mascot.party", group: Group::View, shortcut: None, keywords: &["pesta", "acara", "event", "bareng", "main", "maskot", "mascot", "party", "seru"] },
+    CommandDef { id: "mascot.toss", title_key: "cmd.mascot.toss", group: Group::View, shortcut: None, keywords: &["lempar", "camilan", "snack", "bola", "mainan", "maskot", "mascot", "toss", "treat", "ball"] },
+    CommandDef { id: "mascot.crowd.solo", title_key: "cmd.mascot.crowd.solo", group: Group::View, shortcut: None, keywords: &["keramaian", "jumlah", "solo", "sendiri", "satu", "maskot", "mascot", "crowd"] },
+    CommandDef { id: "mascot.crowd.calm", title_key: "cmd.mascot.crowd.calm", group: Group::View, shortcut: None, keywords: &["keramaian", "jumlah", "santai", "tenang", "sedikit", "maskot", "mascot", "crowd", "calm"] },
+    CommandDef { id: "mascot.crowd.lively", title_key: "cmd.mascot.crowd.lively", group: Group::View, shortcut: None, keywords: &["keramaian", "jumlah", "ramai", "bawaan", "default", "maskot", "mascot", "crowd", "lively"] },
+    CommandDef { id: "mascot.crowd.party", title_key: "cmd.mascot.crowd.party", group: Group::View, shortcut: None, keywords: &["keramaian", "jumlah", "pesta", "banyak", "penuh", "maskot", "mascot", "crowd", "party"] },
     CommandDef { id: "backdrop.auto", title_key: "cmd.backdrop.auto", group: Group::View, shortcut: None, keywords: &["latar", "background", "dekorasi", "backdrop"] },
     CommandDef { id: "backdrop.off", title_key: "cmd.backdrop.off", group: Group::View, shortcut: None, keywords: &["latar", "background", "dekorasi", "backdrop"] },
     CommandDef { id: "backdrop.fuji", title_key: "cmd.backdrop.fuji", group: Group::View, shortcut: None, keywords: &["latar", "background", "dekorasi", "backdrop"] },
@@ -489,11 +498,35 @@ mod tests {
     fn perintah_acak_suasana_dan_label_toast_lengkap() {
         for loc in [crate::i18n::Locale::Id, crate::i18n::Locale::En] {
             let tr = crate::i18n::I18n::new(loc);
-            for id in ["mood.random", "backdrop.random", "mascot.random"] {
+            for id in [
+                "mood.random",
+                "mood.off",
+                "mood.auto",
+                "backdrop.random",
+                "mascot.random",
+                "mascot.invite",
+                "mascot.party",
+                "mascot.toss",
+                "mascot.crowd.solo",
+                "mascot.crowd.calm",
+                "mascot.crowd.lively",
+                "mascot.crowd.party",
+            ] {
                 let def = super::find(id).unwrap_or_else(|| panic!("perintah hilang: {id}"));
                 assert_ne!(tr.t(def.title_key), def.title_key);
             }
-            for k in ["toast.mood.randomized", "toast.backdrop.randomized", "toast.mascot.randomized"] {
+            for k in [
+                "toast.mood.randomized",
+                "toast.mood.off",
+                "toast.mood.auto",
+                "toast.backdrop.randomized",
+                "toast.mascot.randomized",
+                "toast.mascot.invited",
+                "toast.mascot.full",
+                "toast.mascot.party",
+                "toast.mascot.tossed",
+                "toast.mascot.crowd",
+            ] {
                 assert_ne!(tr.t(k), k, "kunci toast hilang: {k}");
             }
             for sc in crate::ui::backdrop::Scene::ALL {
