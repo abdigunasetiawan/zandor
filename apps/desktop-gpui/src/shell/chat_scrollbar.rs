@@ -556,11 +556,10 @@ impl ChatPanel {
                                 .flex_col()
                                 .items_end()
                                 .gap(t.space(1))
-                                .group("turn-nav")
-                                // Panah atas/bawah hanya terlihat saat navigator di-hover.
-                                .child(div().opacity(0.).group_hover("turn-nav", |s| s.opacity(1.)).child(up_btn))
+                                // Panah atas/bawah hanya terlihat saat tombol itu sendiri di-hover.
+                                .child(div().id("turn-nav-up-wrap").opacity(0.).hover(|s| s.opacity(1.)).child(up_btn))
                                 .child(ticks_wrap)
-                                .child(div().opacity(0.).group_hover("turn-nav", |s| s.opacity(1.)).child(down_btn)),
+                                .child(div().id("turn-nav-down-wrap").opacity(0.).hover(|s| s.opacity(1.)).child(down_btn)),
                         ),
                 )
                 .into_any_element(),
