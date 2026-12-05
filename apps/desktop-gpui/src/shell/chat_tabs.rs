@@ -92,8 +92,8 @@ impl ChatPanel {
                     crate::ui::popup(t)
                         .occlude()
                         .mt(t.space(1))
-                        .w(t.rem(22.))
-                        .max_h(t.rem(32.))
+                        .w(t.rem(24.))
+                        .max_h(t.rem(36.))
                         .flex()
                         .flex_col()
                         .on_mouse_down_out(move |_, _, cx| {
@@ -138,7 +138,7 @@ impl ChatPanel {
                     icon_button("chat-customize", "customize", i.t("chatStyle.open")).size(ControlSize::Sm).on_click(cx.listener(|s, _, _, cx| {
                         s.tabs_ui.customize = match s.tabs_ui.customize.take() {
                             Some(_) => None,
-                            None => Some(cx.new(super::super::chat_style_section::ChatStyleSection::new)),
+                            None => Some(cx.new(super::super::chat_style_section::ChatStyleSection::new_compact)),
                         };
                         cx.notify();
                     })),

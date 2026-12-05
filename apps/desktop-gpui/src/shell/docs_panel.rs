@@ -1152,6 +1152,8 @@ impl Render for DocsPanel {
         let dirty = self.is_dirty(&active, cx);
         let can_find = textual && !has_diff;
         let viewer = viewer_name(kind, raw, has_diff, false);
+        // Popup kustomisasi menempel di tombolnya (bukan di ujung bawah kolom panel).
+        let custom = self.customize_popup(&t, &i, super::doc_style_section::groups_for_viewer(viewer), cx);
         let tabs_bar = div()
             .flex()
             .flex_none()
@@ -1159,10 +1161,10 @@ impl Render for DocsPanel {
             .border_b_1()
             .border_color(t.colors.border_soft)
             .child(div().flex_1().min_w_0().child(tabs.border_b_0()))
-            .child(div().flex_none().px(t.space(1)).child(icon_button("doc-customize", "customize", i.t("docStyle.open")).size(ControlSize::Sm).pressed(self.customize).on_click(cx.listener(|s, _, _, cx| {
+            .child(div().flex_none().px(t.space(1)).relative().child(icon_button("doc-customize", "customize", i.t("docStyle.open")).size(ControlSize::Sm).pressed(self.customize).on_click(cx.listener(|s, _, _, cx| {
                 s.customize = !s.customize;
                 cx.notify();
-            }))))
+            }))).children(custom))
             .child(div().flex_none().pr(t.space(2)).child(close_panel_button(&i)));
         let (a_mode, a3, a4, a5, a6, a7) = (active.clone(), active.clone(), active.clone(), active.clone(), active.clone(), active.clone());
         let mut bar = div().flex().flex_wrap().flex_none().items_center().gap(t.space(1)).px(t.space(2)).py(t.space(1)).border_b_1().border_color(t.colors.border_soft);
@@ -1364,7 +1366,6 @@ impl Render for DocsPanel {
             }
         };
         let ask = self.ask_dialog(&t, &i, cx);
-        let custom = self.customize_popup(&t, &i, super::doc_style_section::groups_for_viewer(viewer), cx);
         let ow = self.open_with_popup(&t, &i, &active, kind, cx);
         let find_bar = self.find.clone().filter(|_| can_find).map(|f| {
             let text = self.active_text(&active, cx).unwrap_or_default();
@@ -1440,7 +1441,6 @@ impl Render for DocsPanel {
                     .child(body)
             })
             .children(menu)
-            .children(custom)
             .children(ow)
             .children(ask)
             .into_any_element()
@@ -1907,7 +1907,7 @@ impl DocsPanel {
         if !self.customize {
             return None;
         }
-        let ds = self.doc_style.get_or_insert_with(|| cx.new(|cx| super::doc_style_section::DocStyleControls::new(vec![], cx))).clone();
+        let ds = self.doc_style.get_or_insert_with(|| cx.new(|cx| { let mut d = super::doc_style_section::DocStyleControls::new(vec![], cx); d.compact = true; d })).clone();
         ds.update(cx, |d, cx| {
             if d.groups != groups {
                 d.groups = groups;
@@ -1922,8 +1922,8 @@ impl DocsPanel {
                     crate::ui::popup(t)
                         .occlude()
                         .mt(t.space(1))
-                        .w(t.rem(22.))
-                        .max_h(t.rem(32.))
+                        .w(t.rem(24.))
+                        .max_h(t.rem(36.))
                         .flex()
                         .flex_col()
                         .on_mouse_down_out(move |_, _, cx| {

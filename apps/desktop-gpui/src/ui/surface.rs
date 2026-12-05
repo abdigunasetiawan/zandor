@@ -881,13 +881,28 @@ pub fn settings_row(
                         .flex_1()
                         .flex_col()
                         .gap(t.rem(0.125))
-                        .min_w_0()
+                        // Pengaman: di wadah sempit label tidak boleh terjepit sampai pecah per huruf.
+                        .min_w(t.rem(6.))
                         .child(div().typo(t, P).font_weight(FontWeight::MEDIUM).text_color(t.colors.fg).child(label.into()))
                         .children(desc.map(|d| div().small(t).text_color(t.colors.fg_muted).child(d))),
                 )
                 .child(div().flex().flex_none().justify_end().child(control)),
         )
         .children(extra)
+        .into_any_element()
+}
+
+/// Baris pengaturan untuk wadah sempit (popup kustomisasi): label di atas, kontrol selebar penuh di bawahnya.
+/// Pakai [`settings_row`] untuk kontrol kecil (sakelar) yang muat sebaris.
+pub fn settings_row_stacked(t: &Theme, label: impl Into<SharedString>, control: impl IntoElement) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap(t.space(2))
+        .px(t.space(3))
+        .py(t.space(3))
+        .child(div().typo(t, P).font_weight(FontWeight::MEDIUM).text_color(t.colors.fg).child(label.into()))
+        .child(div().w_full().child(control))
         .into_any_element()
 }
 

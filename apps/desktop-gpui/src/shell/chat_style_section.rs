@@ -37,6 +37,8 @@ pub struct ChatStyleSection {
     store: Entity<AppearanceStore>,
     sliders: Vec<Entity<Slider>>,
     font: Entity<super::font_picker::FontPicker>,
+    /// Tampil di popup sempit (baris bertumpuk).
+    compact: bool,
 }
 
 fn width_def(cx: &gpui::App) -> f32 {
@@ -82,7 +84,14 @@ impl ChatStyleSection {
             this.store.update(cx, |s, cx| s.set_chat("font", v.map(|v| json!(v)), cx));
         })
         .detach();
-        Self { store, sliders, font }
+        Self { store, sliders, font, compact: false }
+    }
+
+    /// Versi popup kustomisasi panel chat: baris bertumpuk, tanpa judul (popup sudah berjudul).
+    pub fn new_compact(cx: &mut Context<Self>) -> Self {
+        let s = Self::new(cx);
+        s.font.update(cx, |f, _| f.full = true);
+        Self { compact: true, ..s }
     }
 
     fn def_of(&self, n: usize, cx: &gpui::App) -> f32 {
@@ -135,7 +144,7 @@ impl Render for ChatStyleSection {
             .map(|(name, ..)| crate::ui::TabItem { value: SharedString::from(*name), label: SharedString::from(i.t(&format!("chatStyle.density.{name}"))), icon: None, disabled: false })
             .collect();
         let dstore = self.store.clone();
-        let dens = div().child(crate::ui::tabs("cs-density", dens_items, cur_dens).on_change(move |v, _, cx| {
+        let dens = div().when(self.compact, |d| d.w_full()).child(crate::ui::tabs("cs-density", dens_items, cur_dens).stretch(self.compact).on_change(move |v, _, cx| {
             if let Some((_, gap, lh)) = DENSITY.iter().find(|(n, ..)| *n == v.as_ref()) {
                 let (gap, lh) = (*gap, *lh);
                 dstore.update(cx, |st, cx| {
@@ -155,10 +164,12 @@ impl Render for ChatStyleSection {
         });
 
         // v2: seragam dengan Pengaturan lain — pratinjau di atas, lalu satu kartu baris (label kiri, kontrol kanan).
+        let compact = self.compact;
+        let row = |label: String, ctl: gpui::AnyElement| if compact { crate::ui::settings_row_stacked(&t, label, ctl) } else { crate::ui::settings_row(&t, label, None, ctl, None) };
         let mut rows: Vec<gpui::AnyElement> = vec![
-            crate::ui::settings_row(&t, i.t("chatStyle.density"), None, dens, None),
-            crate::ui::settings_row(&t, i.t("chatStyle.font"), None, font_sel, None),
-            crate::ui::settings_row(&t, i.t("chatStyle.weight"), None, weight_sel, None),
+            row(i.t("chatStyle.density"), dens.into_any_element()),
+            row(i.t("chatStyle.font"), font_sel.into_any_element()),
+            row(i.t("chatStyle.weight"), weight_sel.into_any_element()),
         ];
         for (n, (_, label, .., unit)) in SPECS.iter().enumerate() {
             let v = round(self.sliders[n].read(cx).value);
@@ -166,14 +177,14 @@ impl Render for ChatStyleSection {
                 .flex()
                 .items_center()
                 .gap(t.space(2))
-                .child(div().w(t.rem(12.)).child(self.sliders[n].clone()))
-                .child(div().min_w(t.rem(3.5)).text_right().small(&t).text_color(t.colors.fg_muted).child(format!("{v}{unit}")));
-            rows.push(crate::ui::settings_row(&t, i.t(label), None, ctl, None));
+                .child(div().when(compact, |d| d.flex_1().min_w_0()).when(!compact, |d| d.w(t.rem(12.))).child(self.sliders[n].clone()))
+                .child(div().flex_none().min_w(t.rem(3.5)).text_right().small(&t).text_color(t.colors.fg_muted).child(format!("{v}{unit}")));
+            rows.push(row(i.t(label), ctl.into_any_element()));
         }
         let cv = t.chat.clone();
         let preview = div()
-            .p(t.space(4))
-            .mb(t.space(6))
+            .p(t.space(if compact { 3 } else { 4 }))
+            .mb(t.space(if compact { 3 } else { 6 }))
             .rounded(t.rem(rem::RADIUS_LG))
             .border_1()
             .border_color(t.colors.border)
@@ -189,7 +200,7 @@ impl Render for ChatStyleSection {
             .items_center()
             .px(t.space(1))
             .mb(t.space(2))
-            .child(div().flex_1().flex().flex_col().gap(t.rem(0.125)).child(div().typo(&t, crate::theme::H3).child(i.t("chatStyle.title"))).child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("ap.chat.intro"))))
+            .child(div().flex_1().flex().flex_col().gap(t.rem(0.125)).when(!compact, |d| d.child(div().typo(&t, crate::theme::H3).child(i.t("chatStyle.title")))).child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("ap.chat.intro"))))
             .when(!chat.is_empty(), |d| {
                 d.child(button("cs-reset").label(i.t("chatStyle.reset")).leading_icon("undo").variant(ButtonVariant::Ghost).on_click(cx.listener(|s, _, _, cx| {
                     let keys: Vec<String> = s.store.read(cx).chat.keys().cloned().collect();

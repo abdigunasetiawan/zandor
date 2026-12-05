@@ -74,6 +74,8 @@ pub struct DocStyleControls {
     store: Entity<AppearanceStore>,
     pub groups: Vec<&'static str>,
     sliders: Vec<Entity<Slider>>,
+    /// Tampil di popup sempit (baris bertumpuk).
+    pub compact: bool,
 }
 
 impl DocStyleControls {
@@ -92,7 +94,7 @@ impl DocStyleControls {
             cx.notify();
         })
         .detach();
-        Self { store, groups, sliders }
+        Self { store, groups, sliders, compact: false }
     }
 
     fn sync(&mut self, cx: &mut Context<Self>) {
@@ -128,15 +130,16 @@ impl DocStyleControls {
             items.push((cur.clone().into(), cur.clone().into()));
         }
         let store = self.store.clone();
-        row(t, i.t(label), select(id, items, if cur.is_empty() { "default".to_string() } else { cur }).on_change(move |v, _, cx| {
+        row(t, self.compact, i.t(label), select(id, items, if cur.is_empty() { "default".to_string() } else { cur }).on_change(move |v, _, cx| {
             store.update(cx, |s, cx| s.set_doc(key, (v.as_ref() != "default").then(|| json!(v.to_string())), cx));
         }).into_any_element())
     }
 }
 
 /// v2: baris seragam dengan halaman Pengaturan lain (label kiri, kontrol kanan, di dalam kartu grup).
-fn row(t: &Theme, label: String, control: AnyElement) -> AnyElement {
-    crate::ui::settings_row(t, label, None, control, None)
+/// `compact` (popup): label di atas, kontrol selebar penuh.
+fn row(t: &Theme, compact: bool, label: String, control: AnyElement) -> AnyElement {
+    if compact { crate::ui::settings_row_stacked(t, label, control) } else { crate::ui::settings_row(t, label, None, control, None) }
 }
 
 impl Render for DocStyleControls {
@@ -150,7 +153,8 @@ impl Render for DocStyleControls {
             let s = self.store.read(cx);
             (s.docs.clone(), s.editor_theme.clone(), s.editor_themes.iter().map(|x| (x.id.clone(), x.name.clone())).collect::<Vec<_>>())
         };
-        let mut col = div().flex().flex_col();
+        let compact = self.compact;
+        let mut col = div().flex().flex_col().when(compact, |d| d.gap(t.space(3)));
         for g in self.groups.clone() {
             let keys = group_keys(g);
             let has = keys.iter().any(|k| d.contains_key(*k));
@@ -176,10 +180,10 @@ impl Render for DocStyleControls {
                         .flex()
                         .items_center()
                         .gap(t.space(2))
-                        .child(div().w(t.rem(12.)).child(self.sliders[n].clone()))
-                        .child(div().min_w(t.rem(3.5)).text_right().small(&t).text_color(t.colors.fg_muted).child(format!("{v}{unit}")))
+                        .child(div().when(compact, |d| d.flex_1().min_w_0()).when(!compact, |d| d.w(t.rem(12.))).child(self.sliders[n].clone()))
+                        .child(div().flex_none().min_w(t.rem(3.5)).text_right().small(&t).text_color(t.colors.fg_muted).child(format!("{v}{unit}")))
                         .into_any_element();
-                    sec.push(row(&t, i.t(label), ctl));
+                    sec.push(row(&t, compact, i.t(label), ctl));
                 }
             };
             match g {
@@ -191,20 +195,20 @@ impl Render for DocStyleControls {
                     items.extend(BUILTIN_EDITOR_THEMES.iter().map(|b| (SharedString::from(*b), SharedString::from(i.tp("ap.editor2.builtin", &[("name", b)])))));
                     items.extend(editor_themes.iter().map(|(id, name)| (SharedString::from(id.clone()), SharedString::from(name.clone()))));
                     let store = self.store.clone();
-                    sec.push(row(&t, i.t("docStyle.editorTheme"), select("ds-etheme", items, editor_theme.clone()).on_change(move |v, _, cx| store.update(cx, |s, cx| s.set_editor_theme(&v, cx))).into_any_element()));
+                    sec.push(row(&t, compact, i.t("docStyle.editorTheme"), select("ds-etheme", items, editor_theme.clone()).on_change(move |v, _, cx| store.update(cx, |s, cx| s.set_editor_theme(&v, cx))).into_any_element()));
                     sec.push(self.font_select("ds-cfont", "codeFont", &CODE_FONTS, "docStyle.codeFont", &t, &i, cx));
                     sliders(&mut sec);
                     hint = Some(i.t("docStyle.zoomHint").into());
                     for (key, label, def) in BOOLS {
                         let on = d.get(key).and_then(Value::as_bool).unwrap_or(def);
                         let store = self.store.clone();
-                        sec.push(row(&t, i.t(label), switch(SharedString::from(format!("ds-{key}")), "", on).on_change(move |c, _, cx| { store.update(cx, |s, cx| s.set_doc(key, (c != def).then(|| json!(c)), cx)); }).into_any_element()));
+                        sec.push(row(&t, false, i.t(label), switch(SharedString::from(format!("ds-{key}")), "", on).on_change(move |c, _, cx| { store.update(cx, |s, cx| s.set_doc(key, (c != def).then(|| json!(c)), cx)); }).into_any_element()));
                     }
                 }
                 "prose" => {
                     let store = self.store.clone();
                     let cur = d.get("theme").and_then(Value::as_str).unwrap_or("auto").to_string();
-                    sec.push(row(&t, i.t("docStyle.theme"), select("ds-theme", DOC_THEMES.iter().map(|x| (SharedString::from(*x), SharedString::from(i.t(&format!("docStyle.theme.{x}"))))).collect(), cur).on_change(move |v, _, cx| { store.update(cx, |s, cx| s.set_doc("theme", (v.as_ref() != "auto").then(|| json!(v.to_string())), cx)); }).into_any_element()));
+                    sec.push(row(&t, compact, i.t("docStyle.theme"), select("ds-theme", DOC_THEMES.iter().map(|x| (SharedString::from(*x), SharedString::from(i.t(&format!("docStyle.theme.{x}"))))).collect(), cur).on_change(move |v, _, cx| { store.update(cx, |s, cx| s.set_doc("theme", (v.as_ref() != "auto").then(|| json!(v.to_string())), cx)); }).into_any_element()));
                     sec.push(self.font_select("ds-pfont", "proseFont", &PROSE_FONTS, "docStyle.proseFont", &t, &i, cx));
                     sliders(&mut sec);
                 }
@@ -212,7 +216,7 @@ impl Render for DocStyleControls {
                 _ => {
                     let store = self.store.clone();
                     let cur = d.get("imageBg").and_then(Value::as_str).unwrap_or("auto").to_string();
-                    sec.push(row(&t, i.t("docStyle.imageBg"), select("ds-imgbg", DOC_IMAGE_BGS.iter().map(|x| (SharedString::from(*x), SharedString::from(i.t(&format!("docStyle.imageBg.{x}"))))).collect(), cur).on_change(move |v, _, cx| { store.update(cx, |s, cx| s.set_doc("imageBg", (v.as_ref() != "auto").then(|| json!(v.to_string())), cx)); }).into_any_element()));
+                    sec.push(row(&t, compact, i.t("docStyle.imageBg"), select("ds-imgbg", DOC_IMAGE_BGS.iter().map(|x| (SharedString::from(*x), SharedString::from(i.t(&format!("docStyle.imageBg.{x}"))))).collect(), cur).on_change(move |v, _, cx| { store.update(cx, |s, cx| s.set_doc("imageBg", (v.as_ref() != "auto").then(|| json!(v.to_string())), cx)); }).into_any_element()));
                 }
             }
             col = col.child(div().child(head).child(crate::ui::settings_group(&t, "", hint, sec)));

@@ -37,6 +37,8 @@ pub struct FontPicker {
     label: String,
     open: bool,
     query: Entity<TextInput>,
+    /// Pemicu selebar wadah (baris bertumpuk di popup sempit).
+    pub full: bool,
 }
 
 impl EventEmitter<FontPicked> for FontPicker {}
@@ -46,7 +48,7 @@ impl FontPicker {
         let ph = cx.global::<I18n>().t("fontPicker.search");
         let query = cx.new(|cx| TextInput::new(cx, ph));
         cx.subscribe(&query, |_, _, _: &InputChanged, cx| cx.notify()).detach();
-        Self { id: id.into(), value, presets, label, open: false, query }
+        Self { id: id.into(), value, presets, label, open: false, query, full: false }
     }
 
     pub fn set_value(&mut self, v: Option<String>, cx: &mut Context<Self>) {
@@ -89,7 +91,8 @@ impl Render for FontPicker {
             .gap(t.space(2))
             .h(t.rem(crate::ui::ControlSize::Md.height_rem()))
             .min_w(t.rem(rem::SPACE[7] * 2.5))
-            .max_w(t.rem(16.))
+            .when(!self.full, |d| d.max_w(t.rem(16.)))
+            .when(self.full, |d| d.w_full())
             .px(t.space(3))
             .border_1()
             .border_color(t.control_border())

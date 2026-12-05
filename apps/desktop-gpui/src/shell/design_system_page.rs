@@ -914,6 +914,19 @@ impl DesignSystemPage {
             ))
             .child(demo(
                 t,
+                "SettingsRow bertumpuk — untuk popup sempit",
+                div().w(t.rem(22.)).child(settings_group(
+                    t,
+                    "",
+                    None,
+                    vec![
+                        crate::ui::settings_row_stacked(t, "Jenis huruf", select("ds-sgs-1", vec![("ui".into(), "Bawaan (font antarmuka)".into()), ("serif".into(), "Serif".into())], "ui")),
+                        settings_row(t, "Bungkus baris", None, switch("ds-sgs-2", "", true), None),
+                    ],
+                )),
+            ))
+            .child(demo(
+                t,
                 "ListGroup (v2) — daftar dalam satu kartu",
                 div().w(t.rem(30.)).child(crate::ui::list_group(
                     t,
