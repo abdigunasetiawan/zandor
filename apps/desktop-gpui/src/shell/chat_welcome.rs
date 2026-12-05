@@ -30,20 +30,82 @@ pub fn day_part(hour: u32) -> &'static str {
     }
 }
 
-/// Sapaan: bagian hari + nama profil.
-pub(super) fn greeting(t: &Theme, i: &I18n, engine_ready: bool, cx: &App) -> AnyElement {
-    use chrono::Timelike;
-    let part = day_part(chrono::Local::now().hour());
+/// Grup sapaan untuk jam dan hari ini: bagian hari (dini hari 0–3 terpisah dari malam), hari khusus, lalu umum.
+pub fn greet_groups(hour: u32, weekday: chrono::Weekday) -> Vec<&'static str> {
+    use chrono::Weekday::*;
+    let part = if hour <= 3 { "latenight" } else { day_part(hour) };
+    let mut g = vec![part, part];
+    match weekday {
+        Mon => g.push("mon"),
+        Fri => g.push("fri"),
+        Sat | Sun => g.push("weekend"),
+        _ => {}
+    }
+    g.push("any");
+    g
+}
+
+/// Pilih satu variasi `greet.v.<grup>.<n>` ("judul|sub judul"). Grup bagian hari didaftar dua kali agar sapaan yang
+/// sesuai jam lebih sering muncul. `seed` tetap selama halaman sesi baru yang sama terbuka.
+pub fn pick_greeting(i: &I18n, hour: u32, weekday: chrono::Weekday, seed: u64) -> (String, String) {
+    let mut keys: Vec<String> = Vec::new();
+    for g in greet_groups(hour, weekday) {
+        let mut n = 0;
+        while !i.t_or(&format!("greet.v.{g}.{n}"), "").is_empty() {
+            keys.push(format!("greet.v.{g}.{n}"));
+            n += 1;
+        }
+    }
+    let raw = keys.get((seed % keys.len().max(1) as u64) as usize).map(|k| i.t(k)).unwrap_or_default();
+    match raw.split_once('|') {
+        Some((a, b)) => (a.to_string(), b.to_string()),
+        None => (i.t(&format!("chat.greet.{}", day_part(hour))), i.t("chat.greet.sub")),
+    }
+}
+
+/// Sapaan: variasi acak sesuai jam/hari + nama profil. Diberi jarak bawah agar tidak menutupi maskot di atas composer.
+pub(super) fn greeting(t: &Theme, i: &I18n, engine_ready: bool, seed: u64, cx: &App) -> AnyElement {
+    use chrono::{Datelike, Timelike};
+    let now = chrono::Local::now();
     let name = crate::core::profile::Profile::global(cx).read(cx).display_name();
     let name = if name.trim().is_empty() { String::new() } else { format!(", {name}") };
+    let (title, sub) = pick_greeting(i, now.hour(), now.weekday(), seed);
+    let title = title.replace("{name}", &name);
     div()
         .flex()
         .flex_col()
         .items_center()
         .text_center()
-        .child(div().typo(t, crate::theme::H2).child(i.tp(&format!("chat.greet.{part}"), &[("name", &name)])))
-        .child(div().text_color(t.colors.fg_muted).child(i.t(if engine_ready { "chat.greet.sub" } else { "chat.engineDown" })))
+        .gap(t.space(2))
+        .pb(t.rem(super::chat_backdrop::MASCOT_PEEK_REM + 1.5))
+        .child(div().typo(t, crate::theme::H1).child(title))
+        .child(div().text_size(t.rem(1.0625)).text_color(t.colors.fg_muted).child(if engine_ready { sub } else { i.t("chat.engineDown") }))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod greet_tests {
+    use super::*;
+    #[test]
+    fn grup_sesuai_jam_dan_hari() {
+        assert_eq!(greet_groups(2, chrono::Weekday::Tue), vec!["latenight", "latenight", "any"]);
+        assert_eq!(greet_groups(8, chrono::Weekday::Mon), vec!["morning", "morning", "mon", "any"]);
+        assert_eq!(greet_groups(21, chrono::Weekday::Sat), vec!["night", "night", "weekend", "any"]);
+    }
+    #[test]
+    fn variasi_lengkap_di_kedua_bahasa() {
+        for loc in [crate::i18n::Locale::Id, crate::i18n::Locale::En] {
+            let i = I18n::new(loc);
+            for g in ["morning", "afternoon", "evening", "night", "latenight", "mon", "fri", "weekend", "any"] {
+                let v = i.t_or(&format!("greet.v.{g}.0"), "");
+                assert!(v.contains('|'), "{g}: {v}");
+            }
+            for seed in 0..200 {
+                let (a, b) = pick_greeting(&i, (seed % 24) as u32, chrono::Weekday::Fri, seed);
+                assert!(!a.is_empty() && !b.is_empty() && !a.contains('|'));
+            }
+        }
+    }
 }
 
 fn load_ctx(root: &str) -> WelcomeCtx {

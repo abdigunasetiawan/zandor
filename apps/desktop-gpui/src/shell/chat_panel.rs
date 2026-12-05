@@ -51,6 +51,10 @@ mod composer_tray;
 pub mod chat_backdrop;
 use chat_welcome::greeting;
 
+fn greet_seed_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64 / 1000).unwrap_or(0)
+}
+
 gpui::actions!(chat_select, [CopyChatSelection, ClearChatScreen]);
 
 pub fn bind_keys(cx: &mut App) {
@@ -116,6 +120,8 @@ pub struct ChatPanel {
     wt_list: Vec<crate::core::worktree::Worktree>,
     /// Daftar server MCP diubah tetapi engine belum dimulai ulang.
     plugins_dirty: bool,
+    /// Benih variasi sapaan halaman sesi baru (diacak ulang setiap kali pesan pertama dikirim).
+    greet_seed: u64,
     /// Dialog nama worktree baru: (folder repo, kolom nama).
     wt_dialog: Option<(String, Entity<crate::ui::TextInput>)>,
     /// Pilihan memori/skill tertunda di halaman sesi-baru Chat: (memori, skill) — diterapkan saat sesi dibuat (ADR-060).
@@ -345,6 +351,7 @@ impl ChatPanel {
             scope_menu: None,
             wt_list: Vec::new(),
             plugins_dirty: false,
+            greet_seed: greet_seed_now(),
             wt_dialog: None,
             pending_memory: (None, None),
             mem_settings: crate::core::mem::parse_settings(&super::memory_page::read(crate::core::mem::FILE_SETTINGS)),
@@ -715,6 +722,7 @@ impl ChatPanel {
             return;
         }
         self.pending_new = true;
+        self.greet_seed = greet_seed_now();
         // draf dibuat di project terpilih (atau Chat), seperti DraftChat versi React
         let key = self.store.read(cx).selection.key.clone().unwrap_or_else(|| CHAT_KEY.to_string());
         let task = self.store.update(cx, |s, cx| {
@@ -1581,7 +1589,7 @@ impl Render for ChatPanel {
                         .justify_center()
                         .gap(t.space(4))
                         .p(t.space(4))
-                        .child(greeting(&t, i, engine_ready || engine_sleeping, cx))
+                        .child(greeting(&t, i, engine_ready || engine_sleeping, self.greet_seed, cx))
                         .child(div().relative().w_full().max_w(t.rem(cw * ratio)).child(chat_backdrop::anchor_probe(cx)).child(composer))
                         .children(chips),
                 )
