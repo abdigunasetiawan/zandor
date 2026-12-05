@@ -594,7 +594,7 @@ pub fn count_failed(parts: &[&MessagePart]) -> usize {
 /// Isi kalimat ringkasan kelompok langkah ala t3code ("Menjalankan 2 perintah, membaca 3 berkas, dan 1 aksi lain"):
 /// (kunci i18n `work.ph.*`, jumlah) dengan urutan tetap. Berkas yang diedit/dibuat dihitung sekali per path.
 pub fn phrase_counts(parts: &[&MessagePart]) -> Vec<(&'static str, usize)> {
-    let (mut shell, mut read, mut edit, mut write, mut search, mut web, mut task, mut skill, mut memory, mut plan, mut other) = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    let (mut shell, mut read, mut edit, mut write, mut search, mut web, mut fetch, mut task, mut skill, mut memory, mut plan, mut other) = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     let mut edited = std::collections::HashSet::new();
     for p in parts {
         let PartKind::Tool { tool, state, .. } = &p.kind else { continue };
@@ -612,6 +612,7 @@ pub fn phrase_counts(parts: &[&MessagePart]) -> Vec<(&'static str, usize)> {
                 }
             }
             ToolKind::Search => search += 1,
+            ToolKind::Web if tool.to_lowercase() == "webfetch" => fetch += 1,
             ToolKind::Web => web += 1,
             ToolKind::Task => task += 1,
             ToolKind::Skill => skill += 1,
@@ -620,7 +621,7 @@ pub fn phrase_counts(parts: &[&MessagePart]) -> Vec<(&'static str, usize)> {
             ToolKind::Ask | ToolKind::Generic => other += 1,
         }
     }
-    [("shell", shell), ("read", read), ("edit", edit), ("write", write), ("search", search), ("web", web), ("task", task), ("skill", skill), ("memory", memory), ("plan", plan), ("other", other)]
+    [("shell", shell), ("read", read), ("edit", edit), ("write", write), ("search", search), ("web", web), ("fetch", fetch), ("task", task), ("skill", skill), ("memory", memory), ("plan", plan), ("other", other)]
         .into_iter()
         .filter(|(_, n)| *n > 0)
         .collect()
