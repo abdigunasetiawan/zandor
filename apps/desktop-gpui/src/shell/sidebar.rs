@@ -993,7 +993,9 @@ impl Render for Sidebar {
                 button("sb-newchat")
                     .full_width(true)
                     .align_start(true)
-                    .variant(ButtonVariant::Ghost)
+                    // Aksi utama sidebar: berlatar (raised + border lembut), tidak polos seperti Ghost.
+                    .variant(ButtonVariant::Outline)
+                    .soft(true)
                     .leading_icon("plus")
                     .radius(act_r)
                     .child(div().flex_1().truncate().child(i.t("sb.newChat")))
