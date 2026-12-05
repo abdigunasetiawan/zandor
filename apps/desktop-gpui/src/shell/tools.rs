@@ -438,6 +438,7 @@ impl ToolsHost {
                     PartKind::StepFinish { tokens, .. } => ("step", format!("{} tok", tokens.total as i64), t.colors.fg_subtle, None),
                     PartKind::File { filename, .. } => ("other", filename.clone().unwrap_or_default(), t.colors.fg_subtle, None),
                     PartKind::Other { raw_type } => ("other", raw_type.clone(), t.colors.fg_subtle, None),
+                    PartKind::Compaction { .. } => ("other", "compaction".into(), t.colors.fg_subtle, None),
                 };
                 col = col.child(
                     div()

@@ -532,7 +532,7 @@ impl EngineApi {
             let id = sv(&m, "id");
             let pid = sv(&m, "providerID");
             out.push(ModelOption {
-                provider_name: pname(&pid),
+                provider_name: super::model_switch::title_case(&pname(&pid)),
                 provider_id: pid,
                 name: Some(sv(&m, "name")).filter(|n| !n.is_empty()).unwrap_or_else(|| id.clone()),
                 reasoning: Some(!variants.is_empty()),

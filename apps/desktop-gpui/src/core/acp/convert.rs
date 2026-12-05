@@ -481,7 +481,7 @@ pub fn summary_start(msgs: &[&ChatMessage]) -> usize {
         }
         let parent = m.info.parent_id.as_deref().and_then(|p| msgs[..i].iter().rposition(|x| x.info.id == p));
         if let Some(pi) = parent
-            && msgs[pi].parts.iter().any(|p| matches!(&p.kind, PartKind::Other { raw_type } if raw_type == "compaction"))
+            && msgs[pi].parts.iter().any(|p| matches!(&p.kind, PartKind::Compaction { .. }))
         {
             return pi;
         }
@@ -499,7 +499,7 @@ fn history_block(m: &ChatMessage) -> Option<String> {
                 lines.push(format!("[langkah: {tool}{}{what}]", if what.is_empty() { "" } else { " " }));
             }
             PartKind::File { filename, .. } => lines.push(format!("[lampiran: {}]", filename.clone().unwrap_or_default())),
-            PartKind::Other { raw_type } if raw_type == "compaction" => lines.push("[percakapan sebelumnya diringkas]".into()),
+            PartKind::Compaction { .. } => lines.push("[percakapan sebelumnya diringkas]".into()),
             _ => {}
         }
     }

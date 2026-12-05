@@ -864,6 +864,15 @@ impl ChatPanel {
         let (bub_user, bub_ai) = bubble_colors(&t, cx);
         let el = match m.info.role {
             Role::User => {
+                // Penanda ringkasan (compaction): tampil di jawaban ringkasannya; selama dibuat, penanda berkilau di sini.
+                if let Some(auto) = crate::core::model_switch::compaction(m) {
+                    if c.turns.get(k + 1).is_some_and(|n| crate::core::model_switch::is_summary(&n.message)) {
+                        return wrap(div().into_any_element());
+                    }
+                    // Masih dibuat hanya bila ini perintah terakhir dan sesi sibuk.
+                    let pending = c.busy && c.turns[k + 1..].iter().all(|n| n.message.info.role != Role::User);
+                    return wrap(div().w_full().child(chat_parts::compaction_row(&t, i, auto, None, pending, &m.info.id, |_, _, _| {})).into_any_element());
+                }
                 if let Some(card) = self.agent_result_msg(&t, i, &m.info.id, &crate::core::chat::message_text(m), cx) {
                     return wrap(div().w_full().mb(t.rem(t.chat.gap.unwrap_or(1.25))).child(card).into_any_element());
                 }
@@ -876,13 +885,17 @@ impl ChatPanel {
                     .and_then(|(prev, next)| crate::core::model_switch::between(prev, next, &default_variant));
                 match switch {
                     Some(sw) => {
-                        let name_of = |p: &str, mid: &str| models.iter().find(|x| x.provider_id == p && x.model_id == mid).map(|x| x.name.clone()).unwrap_or_else(|| mid.to_string());
+                        let name_of = |p: &str, mid: &str| models.iter().find(|x| x.provider_id == p && x.model_id == mid).map(|x| x.name.clone()).unwrap_or_else(|| crate::core::model_switch::title_case(mid));
                         div().flex().flex_col().w_full().child(chat_parts::model_switch_row(&t, i, cx, &sw, &name_of, &m.info.id)).child(body).into_any_element()
                     }
                     None => body,
                 }
             }
             Role::Assistant => {
+                // Jawaban kosong agent setelah /compact bawaannya: penanda ringkasan di atasnya sudah cukup.
+                if k.checked_sub(1).is_some_and(|p| crate::core::model_switch::compaction(&c.turns[p].message).is_some()) && crate::core::model_switch::is_silent(m) {
+                    return wrap(div().into_any_element());
+                }
                 let pid = m.info.provider_id.clone();
                 let provider_name = self.models.iter().find(|x| Some(&x.provider_id) == pid.as_ref()).map(|x| x.provider_name.clone())
                     // Model tak ada di daftar (agent dinonaktifkan/daftar belum dimuat): jangan tampilkan id mentah "acp-claude".
@@ -892,7 +905,8 @@ impl ChatPanel {
                 let tb = (m.info.completed.is_some() && !streaming).then(|| self.message_toolbar(&t, i, turn, &c.sid, &c.key, is_last, cx));
                 let interrupted = !streaming && c.loaded && crate::core::resume::is_interrupted(&m.info, c.busy);
                 let resume_note = k.checked_sub(1).and_then(|p| crate::core::resume::resume_note(&c.turns[p].message)).map(String::from);
-                let ctx = chat_parts::TurnCtx { interrupted, can_resume: interrupted && is_last, resume_note, sid: c.sid.clone() };
+                let model_name = self.models.iter().find(|x| Some(&x.provider_id) == m.info.provider_id.as_ref() && Some(&x.model_id) == m.info.model_id.as_ref()).map(|x| x.name.clone());
+                let ctx = chat_parts::TurnCtx { interrupted, can_resume: interrupted && is_last, resume_note, sid: c.sid.clone(), model_name };
                 // kartu kesimpulan menetap di bawah jawaban terakhir tiap pertukaran; tombol aktif hanya di jawaban terakhir
                 if c.loaded && c.turns.get(k + 1).is_none_or(|n| n.message.info.role == Role::User) {
                     let owner = c.turns[..k].iter().rev().find(|x| x.message.info.role == Role::User).map(|x| x.message.info.id.clone());
@@ -902,10 +916,24 @@ impl ChatPanel {
                         extra = Some(self.render_next_steps(&t, i, &c.sid, &ns, active, cx));
                     }
                 }
+                // Ringkasan percakapan: cukup penanda di tengah; isinya dibuka lewat klik.
+                let summary_head = crate::core::model_switch::is_summary(m).then(|| {
+                    let auto = k.checked_sub(1).and_then(|p| crate::core::model_switch::compaction(&c.turns[p].message)).unwrap_or(false);
+                    let key = format!("sum-{}", m.info.id);
+                    let open = self.expanded.contains(&key);
+                    (open, chat_parts::compaction_row(&t, i, auto, Some(open), false, &m.info.id, chat_parts::toggle_key(&me, key)))
+                });
+                if let Some((false, head)) = summary_head {
+                    return wrap(div().w_full().child(head).into_any_element());
+                }
                 let msg = chat_parts::assistant_msg(&t, i, cx, &me, turn, &self.expanded, streaming, c.has_project, &c.dir, &provider_name, tb, &ctx);
-                match bub_ai {
+                let msg = match bub_ai {
                     // Gelembung AI (opsional): kartu lembut di belakang jawaban, berguna di atas dekorasi latar.
                     Some(bg) => div().w_full().px(t.space(3)).py(t.space(2)).rounded(t.rem(rem::RADIUS_LG)).bg(bg).child(msg).into_any_element(),
+                    None => msg,
+                };
+                match summary_head {
+                    Some((_, head)) => div().flex().flex_col().w_full().child(head).child(msg).into_any_element(),
                     None => msg,
                 }
             }

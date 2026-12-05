@@ -75,6 +75,8 @@ pub enum PartKind {
     Tool { tool: String, call_id: String, state: ToolState },
     StepFinish { reason: String, cost: f64, tokens: TokenUsage },
     File { mime: String, filename: Option<String>, url: String },
+    /// Penanda ringkasan percakapan (compaction); `auto` = dipicu otomatis karena konteks hampir penuh.
+    Compaction { auto: bool },
     Other { raw_type: String },
 }
 
@@ -394,6 +396,7 @@ pub fn to_part(raw: Option<&Value>) -> Option<MessagePart> {
             url: s(o, "url").unwrap_or_default(),
             filename: ne(o, "filename"),
         },
+        "compaction" => PartKind::Compaction { auto: o.get("auto").and_then(Value::as_bool).unwrap_or(false) },
         _ => PartKind::Other { raw_type: ty },
     };
     Some(MessagePart { id, message_id, session_id, kind })

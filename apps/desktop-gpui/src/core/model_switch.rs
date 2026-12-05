@@ -1,7 +1,7 @@
 //! Penanda ganti model di chat: membandingkan model & varian (penalaran) pesan pengguna dengan pesan pengguna
 //! sebelumnya. Pindah engine (OpenCode ↔ agent ACP, atau antar agent) berarti riwayat dioper sebagai teks konteks
 //! (lihat `acp::convert::history_text`), jadi ditandai terpisah dari ganti model biasa.
-use super::types::{MessageInfo, Role};
+use super::types::{ChatMessage, MessageInfo, PartKind, Role};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Side {
@@ -57,6 +57,55 @@ pub fn around<'a>(before: impl DoubleEndedIterator<Item = &'a MessageInfo>, afte
     Some((prev, next))
 }
 
+/// Pesan pengguna penanda ringkasan: compaction OpenCode (`Some(auto)`), atau perintah `/compact` yang diteruskan ke
+/// agent ACP (Claude Code meringkas konteksnya sendiri) → `Some(false)`.
+pub fn compaction(m: &ChatMessage) -> Option<bool> {
+    if m.info.role != Role::User {
+        return None;
+    }
+    m.parts
+        .iter()
+        .find_map(|p| match p.kind {
+            PartKind::Compaction { auto } => Some(auto),
+            _ => None,
+        })
+        .or_else(|| {
+            let typed: Vec<&str> = m.parts.iter().filter_map(|p| match &p.kind {
+                PartKind::Text { text, synthetic: false } => Some(text.trim()),
+                _ => None,
+            }).collect();
+            (typed.len() == 1 && (typed[0] == "/compact" || typed[0].starts_with("/compact "))).then_some(false)
+        })
+}
+
+/// Jawaban tanpa teks sama sekali (mis. agent ACP setelah `/compact` bawaannya).
+pub fn is_silent(m: &ChatMessage) -> bool {
+    m.info.role == Role::Assistant
+        && m.info.error.is_none()
+        && !m.parts.iter().any(|p| matches!(&p.kind, PartKind::Text { text, .. } if !text.trim().is_empty()))
+}
+
+/// Jawaban berisi ringkasan percakapan: buatan adapter v2 (id berakhiran `_ringkasan`) atau compact Zandor untuk agent ACP
+/// (teks diawali judul ringkasan).
+pub fn is_summary(m: &ChatMessage) -> bool {
+    m.info.role == Role::Assistant
+        && (m.info.id.ends_with(super::v2::SUMMARY_SUFFIX)
+            || m.parts.iter().any(|p| matches!(&p.kind, PartKind::Text { text, .. } if text.starts_with(super::acp::convert::SUMMARY_TITLE))))
+}
+
+/// Huruf awal tiap kata dibesarkan untuk nama model/provider mentah ("deepseek-v4.1-flash-free" → "Deepseek V4.1 Flash
+/// Free"); kata yang sudah berhuruf besar di tengah ("DeepSeek", "GPT") dibiarkan.
+pub fn title_case(s: &str) -> String {
+    s.split(['-', '_', ' '])
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut c = w.chars();
+            c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,6 +150,36 @@ mod tests {
         assert!(between(&info("opencode", "a", None), &info("acp-claude", "sonnet", None), &none).unwrap().handoff);
         assert!(between(&info("acp-codex", "x", None), &info("acp-claude", "sonnet", None), &none).unwrap().handoff);
         assert!(!between(&info("acp-claude", "opus", None), &info("acp-claude", "sonnet", None), &none).unwrap().handoff);
+    }
+
+    #[test]
+    fn penanda_ringkasan() {
+        use crate::core::types::MessagePart;
+        let msg = |role: Role, kinds: Vec<PartKind>| {
+            let mut i = info("acp-claude", "sonnet", None);
+            i.role = role;
+            ChatMessage { info: i, parts: kinds.into_iter().map(|kind| MessagePart { id: "p".into(), message_id: "m".into(), session_id: "s".into(), kind }).collect() }
+        };
+        let text = |t: &str| PartKind::Text { text: t.into(), synthetic: false };
+        assert_eq!(compaction(&msg(Role::User, vec![PartKind::Compaction { auto: true }])), Some(true));
+        assert_eq!(compaction(&msg(Role::User, vec![text(" /compact ")])), Some(false));
+        assert_eq!(compaction(&msg(Role::User, vec![text("tolong /compact nanti")])), None);
+        assert!(is_silent(&msg(Role::Assistant, vec![])));
+        assert!(!is_silent(&msg(Role::Assistant, vec![text("halo")])));
+        let mut sum = msg(Role::Assistant, vec![text("x")]);
+        sum.info.id = format!("msg_1{}", crate::core::v2::SUMMARY_SUFFIX);
+        assert!(is_summary(&sum));
+        assert!(is_summary(&msg(Role::Assistant, vec![text(&format!("{}
+
+isi", crate::core::acp::convert::SUMMARY_TITLE))])));
+    }
+
+    #[test]
+    fn huruf_besar_awal_kata() {
+        assert_eq!(title_case("deepseek-v4.1-flash-free"), "Deepseek V4.1 Flash Free");
+        assert_eq!(title_case("opencode"), "Opencode");
+        assert_eq!(title_case("DeepSeek V4.1 Flash Free"), "DeepSeek V4.1 Flash Free");
+        assert_eq!(title_case("sonnet"), "Sonnet");
     }
 
     #[test]

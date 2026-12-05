@@ -496,10 +496,12 @@ pub(super) struct TurnCtx {
     /// Catatan lanjutan (`<zandor-resume>`) dari pesan pengguna sebelum giliran ini, bila giliran ini hasil Lanjutkan.
     pub resume_note: Option<String>,
     pub sid: String,
+    /// Nama tampilan model dari daftar model (None = dari id model, huruf awal kata dibesarkan).
+    pub model_name: Option<String>,
 }
 
 /// Toggle buka/tutup untuk kunci `expanded` (dipakai lipatan proses dan catatan lanjutan).
-fn toggle_key(me: &WeakEntity<ChatPanel>, key: String) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
+pub(super) fn toggle_key(me: &WeakEntity<ChatPanel>, key: String) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
     let me = me.clone();
     move |_, _, cx| {
         let key = key.clone();
@@ -743,9 +745,10 @@ pub(super) fn assistant_msg(t: &Theme, i: &I18n, cx: &App, me: &WeakEntity<ChatP
         let mut meta = div().flex().flex_wrap().items_center().gap(t.space(1)).min_w_0().small(t).text_color(t.colors.fg_subtle);
         meta = meta.child(crate::shell::widgets::model_logo(t, cx, info.provider_id.as_deref(), Some(model), provider_name, streaming, &format!("ml-{}", info.id)));
         if !provider_name.is_empty() {
-            meta = meta.child(div().flex_none().text_color(t.colors.fg_muted).child(provider_name.to_string()));
+            meta = meta.child(div().flex_none().text_color(t.colors.fg_muted).child(crate::core::model_switch::title_case(provider_name)));
         }
-        meta = meta.child(sep_pair(div().font_family(t.font_code.clone()).child(model.clone())));
+        let model_name = ctx.model_name.clone().unwrap_or_else(|| crate::core::model_switch::title_case(model));
+        meta = meta.child(sep_pair(div().child(model_name)));
         if done {
             if let Some(c) = info.completed {
                 meta = meta.child(sep_pair(div().child(fmt_secs(i, tv::elapsed_seconds(c - info.created)))));
@@ -761,8 +764,42 @@ pub(super) fn assistant_msg(t: &Theme, i: &I18n, cx: &App, me: &WeakEntity<ChatP
 
 // ---------------- Penanda ganti model ----------------
 
-/// Penanda ganti model/penalaran di atas pesan pengguna: rata kiri dengan logo model, garis tipis mengisi sisa
-/// lebar. Hanya bagian yang berubah yang ditulis; pindah engine diberi lencana "riwayat dioper" (+ tooltip).
+/// Pemisah peristiwa sesi di chat: isi di tengah, garis tipis di kiri dan kanan.
+pub(super) fn event_divider(t: &Theme, content: impl IntoElement) -> gpui::Div {
+    let line = || div().flex_1().min_w(t.space(4)).border_t_1().border_color(t.colors.border);
+    div().flex().items_center().gap(t.space(3)).w_full().mb(t.space(3)).child(line()).child(content).child(line())
+}
+
+/// Penanda ringkasan percakapan (compaction): ikon arsip + label; diklik membuka/menutup isi ringkasan. `pending` =
+/// ringkasan sedang dibuat (label berkilau).
+pub(super) fn compaction_row(t: &Theme, i: &I18n, auto: bool, open: Option<bool>, pending: bool, key: &str, on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static) -> AnyElement {
+    let label = if pending { i.t("chat.compact.running") } else if auto { i.t("chat.compact.auto") } else { i.t("chat.compact.manual") };
+    let text: AnyElement = if pending { shimmer(t, &format!("cps-{key}"), label) } else { div().child(label).into_any_element() };
+    let mut chip = div()
+        .id(SharedString::from(format!("cpr-{key}")))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(t.space(1))
+        .px(t.space(2))
+        .rounded(t.rem(rem::RADIUS_FULL))
+        .small(t)
+        .text_color(t.colors.fg_muted)
+        .child(icon("archive").size(IconSize::Sm).color(t.colors.fg_muted))
+        .child(text);
+    if let Some(o) = open {
+        chip = chip
+            .cursor_pointer()
+            .hover(|d| d.bg(t.colors.hover).text_color(t.colors.fg))
+            .tooltip(crate::ui::tooltip::text_tooltip(i.t(if o { "chat.compact.hide" } else { "chat.compact.show" }).into()))
+            .child(icon(if o { "chevron_up" } else { "chevron_down" }).size(IconSize::Sm).color(t.colors.fg_muted))
+            .on_click(on_click);
+    }
+    event_divider(t, chip).into_any_element()
+}
+
+/// Penanda ganti model/penalaran di atas pesan pengguna: di tengah di antara dua garis, dengan logo model. Hanya
+/// bagian yang berubah yang ditulis; pindah engine diberi lencana "riwayat dioper" (+ tooltip).
 pub(super) fn model_switch_row(t: &Theme, i: &I18n, cx: &App, sw: &crate::core::model_switch::Switch, name_of: &dyn Fn(&str, &str) -> String, key: &str) -> AnyElement {
     use crate::core::model_switch::Side;
     let logo = |s: &Side, id: &str| crate::shell::widgets::model_logo_sized(t, cx, Some(&s.provider_id), Some(&s.model_id), "", false, id, rem::ICON_SM);
@@ -799,15 +836,7 @@ pub(super) fn model_switch_row(t: &Theme, i: &I18n, cx: &App, sw: &crate::core::
                 .tooltip(crate::ui::tooltip::text_tooltip(i.t("chat.switch.handoffTip").into())),
         );
     }
-    div()
-        .flex()
-        .items_center()
-        .gap(t.space(2))
-        .w_full()
-        .mb(t.space(3))
-        .child(row)
-        .child(div().flex_1().min_w(t.space(4)).border_t_1().border_color(t.colors.border))
-        .into_any_element()
+    event_divider(t, row.flex_none().max_w(gpui::relative(0.8)).justify_center()).into_any_element()
 }
 
 // ---------------- MessageToolbar.tsx + PinnedBar ----------------
