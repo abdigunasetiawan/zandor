@@ -152,8 +152,132 @@ pub enum EyeMode {
     Look(f32, f32),
     /// Mata melebar terkejut / takjub (kaget diusili, lihat bola jatuh, nonton bintang).
     Surprised,
-    /// Mata bersemangat / cemberut imut dengan alis miring (rebutan makanan, berantem kartun).
+    /// Mata bersemangat / marah / geram dengan alis miring tajam ke dalam (`\` `/`).
     Fierce,
+    /// Mata sedih murung dengan alis miring turun ke luar (`/` `\`).
+    Sad,
+    /// Mata berair / terpejam sedih sambil menangis (`>_<` / berkilau basah).
+    Crying,
+    /// Mata sayu mengantuk setengah tertutup.
+    Sleepy,
+    /// Mata menyipit tengil / usil percaya diri.
+    Smug,
+    /// Mata pusing berputar/lingkaran kecil.
+    Dizzy,
+    /// Mata berbinar-binar penuh semangat & kagum.
+    Sparkle,
+}
+
+/// Suasana hati (mood) maskot — menentukan ekspresi mata, bahasa tubuh, dan efek visual di atas/sekitar kepala.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MascotMood {
+    Neutral,
+    Cheerful,
+    Excited,
+    Shy,
+    Love,
+    Sleepy,
+    Sad,
+    Crying,
+    Angry,
+    Furious,
+    Surprised,
+    Confused,
+    Smug,
+    Dizzy,
+}
+
+impl MascotMood {
+    pub const ALL: [MascotMood; 14] = [
+        Self::Neutral,
+        Self::Cheerful,
+        Self::Excited,
+        Self::Shy,
+        Self::Love,
+        Self::Sleepy,
+        Self::Sad,
+        Self::Crying,
+        Self::Angry,
+        Self::Furious,
+        Self::Surprised,
+        Self::Confused,
+        Self::Smug,
+        Self::Dizzy,
+    ];
+
+    /// Ekspresi mata khas dari mood ini (dipakai saat aktivitas tidak memaksa mata tidur).
+    pub fn eye_mode(self) -> Option<EyeMode> {
+        match self {
+            Self::Neutral => None,
+            Self::Cheerful => Some(EyeMode::Happy),
+            Self::Excited => Some(EyeMode::Sparkle),
+            Self::Shy => Some(EyeMode::Happy),
+            Self::Love => Some(EyeMode::Sparkle),
+            Self::Sleepy => Some(EyeMode::Sleepy),
+            Self::Sad => Some(EyeMode::Sad),
+            Self::Crying => Some(EyeMode::Crying),
+            Self::Angry | Self::Furious => Some(EyeMode::Fierce),
+            Self::Surprised => Some(EyeMode::Surprised),
+            Self::Confused => Some(EyeMode::Look(0.45, -0.35)),
+            Self::Smug => Some(EyeMode::Smug),
+            Self::Dizzy => Some(EyeMode::Dizzy),
+        }
+    }
+
+    /// Terapkan sentuhan bahasa tubuh & mata mood ke `pose` (halus, tidak merusak pose tidur/aksi penting).
+    pub fn tint_pose(self, pose: &mut MascotPose, t: f32) {
+        pose.mood = self;
+        if matches!(pose.activity, MascotActivity::Sleep) || matches!(pose.eye_mode, EyeMode::Sleep) {
+            return;
+        }
+        if let Some(em) = self.eye_mode() {
+            if matches!(pose.eye_mode, EyeMode::Normal | EyeMode::Look(_, _)) {
+                pose.eye_mode = em;
+            }
+        }
+        match self {
+            Self::Cheerful => {
+                pose.dy -= 0.018 * (t * 6.0).sin().abs();
+            }
+            Self::Excited => {
+                pose.dy -= 0.036 * (t * 9.5).sin().abs();
+                pose.tilt += (t * 9.5).sin() * 0.04;
+            }
+            Self::Shy => {
+                pose.tilt += (t * 3.0).sin() * 0.05;
+                pose.dy += 0.012;
+            }
+            Self::Sad => {
+                pose.dy += 0.032;
+                pose.sy *= 0.96;
+                pose.tilt += 0.035;
+            }
+            Self::Crying => {
+                pose.dy += 0.035 + 0.012 * (t * 14.0).sin().abs();
+                pose.tilt += (t * 16.0).sin() * 0.035;
+            }
+            Self::Angry => {
+                pose.sx *= 1.03;
+                pose.tilt += (t * 11.0).sin() * 0.045;
+            }
+            Self::Furious => {
+                pose.sx *= 1.05;
+                pose.sy *= 0.96;
+                pose.dy -= 0.016 * (t * 18.0).sin().abs();
+                pose.tilt += (t * 22.0).sin() * 0.06;
+            }
+            Self::Confused => {
+                pose.tilt += 0.11;
+            }
+            Self::Dizzy => {
+                pose.tilt += (t * 4.5).sin() * 0.14;
+            }
+            Self::Sleepy => {
+                pose.dy += 0.02 + 0.01 * (t * 1.8).sin();
+            }
+            _ => {}
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -188,6 +312,7 @@ pub struct MascotPose {
     pub tilt: f32,
     pub eye_mode: EyeMode,
     pub munch: f32,
+    pub mood: MascotMood,
 }
 
 impl MascotPose {
@@ -203,6 +328,7 @@ impl MascotPose {
             tilt: 0.,
             eye_mode: EyeMode::Normal,
             munch: 0.,
+            mood: MascotMood::Neutral,
         }
     }
 }
@@ -372,6 +498,7 @@ impl MascotLife {
             tilt: 0.,
             eye_mode: EyeMode::Normal,
             munch: 0.,
+            mood: MascotMood::Neutral,
         };
         let ease = p * p * (3.0 - 2.0 * p);
 
@@ -1347,6 +1474,178 @@ fn paint_food(diet: Diet, c: Point<Pixels>, s: f32, dark: bool, w: &mut Window) 
             dot(w, c, r * 0.92, hsla(0.09, 0.68, 0.58, 0.98));
             for (ox, oy) in [(-0.35f32, -0.25f32), (0.35, -0.15), (-0.1, 0.35)] {
                 dot(w, point(c.x + px(r * ox), c.y + px(r * oy)), r * 0.2, hsla(0.06, 0.5, 0.22, 0.98));
+            }
+        }
+    }
+}
+
+/// Gambar efek visual suasana hati (mood) di sekitar/atas maskot — bekerja otomatis untuk semua 161 maskot.
+pub(super) fn paint_mood_overlay(m: &MCtx, w: &mut Window) {
+    let mood = m.pose.mood;
+    if matches!(mood, MascotMood::Neutral) {
+        return;
+    }
+    let s = m.s;
+    let t = m.secs;
+    let dark = m.dark;
+    let head = m.p(0.5, 0.08);
+    let top_r = m.p(0.76, 0.14);
+    let top_l = m.p(0.24, 0.14);
+
+    match mood {
+        MascotMood::Neutral => {}
+        MascotMood::Cheerful => {
+            // Kilau ceria kuning hangat yang melompat kecil
+            let col = if dark { hsla(0.13, 0.96, 0.74, 0.90) } else { hsla(0.11, 0.92, 0.52, 0.90) };
+            for (k, ox, oy) in [(0, -0.24f32, -0.02f32), (1, 0.26, -0.05)] {
+                let pulse = 0.5 + 0.5 * (t * 6.0 + k as f32 * 2.1).sin().abs();
+                let pt = point(head.x + px(s * ox), head.y + px(s * (oy - 0.05 * pulse)));
+                dot(w, pt, s * 0.032 * (0.7 + 0.4 * pulse), col);
+            }
+        }
+        MascotMood::Excited => {
+            // Percikan bintang heboh warna-warni di atas kepala
+            for k in 0..4 {
+                let ang = -2.6 + k as f32 * 0.65 + (t * 4.0).sin() * 0.15;
+                let dist = s * (0.24 + 0.08 * (t * 8.0 + k as f32).sin().abs());
+                let pt = point(head.x + px(ang.cos() * dist), head.y + px(ang.sin() * dist));
+                let col = hsla((0.12 + k as f32 * 0.22) % 1.0, 0.92, if dark { 0.72 } else { 0.54 }, 0.92);
+                dot(w, pt, s * 0.035, col);
+            }
+        }
+        MascotMood::Shy => {
+            // Pipi merona pink hangat di kedua sisi wajah
+            let blush = hsla(0.96, 0.88, if dark { 0.72 } else { 0.64 }, 0.58);
+            for fx in [0.30f32, 0.70] {
+                let pt = m.p(fx, 0.46);
+                ellipse(w, pt, s * 0.082, s * 0.044, blush);
+            }
+        }
+        MascotMood::Love => {
+            // Hati-hati pink kecil melayang naik penuh kasih sayang
+            let heart = if dark { hsla(0.95, 0.90, 0.74, 0.92) } else { hsla(0.96, 0.86, 0.56, 0.92) };
+            for k in 0..2 {
+                let hp = (t * 0.75 + k as f32 * 0.5) % 1.0;
+                let hx = head.x + px(s * (if k == 0 { -0.14 } else { 0.16 } + (hp * 5.0).sin() * 0.06));
+                let hy = head.y - px(s * (0.04 + hp * 0.28));
+                let r = s * 0.048 * (1.0 - hp * 0.35);
+                let col = hsla(heart.h, heart.s, heart.l, heart.a * (1.0 - hp));
+                dot(w, point(hx - px(r * 0.45), hy - px(r * 0.2)), r * 0.52, col);
+                dot(w, point(hx + px(r * 0.45), hy - px(r * 0.2)), r * 0.52, col);
+                poly(w, &[point(hx - px(r * 0.9), hy), point(hx + px(r * 0.9), hy), point(hx, hy + px(r * 0.95))], col);
+            }
+        }
+        MascotMood::Sleepy => {
+            // Gelembung kantuk / z kecil lembut di sisi kepala
+            let col = if dark { hsla(0.58, 0.70, 0.82, 0.78) } else { hsla(0.60, 0.55, 0.48, 0.78) };
+            let zp = (t * 0.6) % 1.0;
+            let pt = point(top_r.x + px(s * 0.06), top_r.y - px(s * (0.02 + zp * 0.22)));
+            let r = s * (0.036 + zp * 0.025);
+            arc_stroke(w, pt, r, r, 0., std::f32::consts::TAU, 0., 1.2, hsla(col.h, col.s, col.l, col.a * (1.0 - zp)));
+        }
+        MascotMood::Sad => {
+            // Awan mendung kecil + rintik murung di atas kepala
+            let cloud = if dark { hsla(0.60, 0.22, 0.58, 0.84) } else { hsla(0.60, 0.20, 0.46, 0.82) };
+            let cy = head.y - px(s * 0.14);
+            dot(w, point(head.x - px(s * 0.09), cy), s * 0.075, cloud);
+            dot(w, point(head.x + px(s * 0.09), cy), s * 0.070, cloud);
+            dot(w, point(head.x, cy - px(s * 0.035)), s * 0.090, cloud);
+            let drop_col = hsla(0.56, 0.78, if dark { 0.74 } else { 0.52 }, 0.82);
+            for k in 0..2 {
+                let dp = (t * 1.6 + k as f32 * 0.5) % 1.0;
+                let dx = head.x + px(s * if k == 0 { -0.05 } else { 0.06 });
+                let dy = cy + px(s * (0.07 + dp * 0.14));
+                ellipse(w, point(dx, dy), s * 0.016, s * 0.028, hsla(drop_col.h, drop_col.s, drop_col.l, 0.85 * (1.0 - dp)));
+            }
+        }
+        MascotMood::Crying => {
+            // Aliran & tetes air mata biru mengucur dari kedua sudut mata!
+            let tear = hsla(0.55, 0.90, if dark { 0.76 } else { 0.56 }, 0.90);
+            for (side, fx) in [(-1.0f32, 0.35f32), (1.0, 0.65)] {
+                let eye_pt = m.p(fx, 0.42);
+                // Genangan kecil di bawah mata
+                ellipse(w, point(eye_pt.x, eye_pt.y + px(s * 0.045)), s * 0.050, s * 0.026, hsla(tear.h, tear.s, tear.l, 0.65));
+                // 2 tetes air mata meluncur jatuh
+                for k in 0..2 {
+                    let tp = (t * 2.2 + k as f32 * 0.5 + if side > 0. { 0.2 } else { 0. }) % 1.0;
+                    let tx = eye_pt.x + px(side * s * (0.03 + tp * 0.07));
+                    let ty = eye_pt.y + px(s * (0.04 + tp * 0.24));
+                    ellipse(w, point(tx, ty), s * 0.022, s * 0.034, hsla(tear.h, tear.s, tear.l, 0.92 * (1.0 - tp * 0.7)));
+                }
+            }
+        }
+        MascotMood::Angry => {
+            // Simbol urat marah kartun (`💢`) merah-oranye di samping dahi + sedikit uap!
+            let red = hsla(0.01, 0.92, if dark { 0.62 } else { 0.52 }, 0.95);
+            let p0 = point(top_r.x + px(s * 0.02), top_r.y - px(s * 0.04));
+            let r = s * 0.062;
+            let pulse = 0.88 + 0.20 * (t * 10.0).sin().abs();
+            let rr = r * pulse;
+            // Empat sudut siku kartun `💢`
+            for (sx, sy) in [(-1.0f32, -1.0f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                let mut pb = PathBuilder::stroke(px(1.5));
+                pb.move_to(point(p0.x + px(sx * rr), p0.y + px(sy * rr * 0.22)));
+                pb.line_to(point(p0.x + px(sx * rr * 0.28), p0.y + px(sy * rr * 0.28)));
+                pb.line_to(point(p0.x + px(sx * rr * 0.22), p0.y + px(sy * rr)));
+                if let Ok(path) = pb.build() {
+                    w.paint_path(path, red);
+                }
+            }
+        }
+        MascotMood::Furious => {
+            // Geram! Simbol `💢` berkedip + kepulan uap panas dari kiri & kanan kepala!
+            let red = hsla(0.0, 0.96, if dark { 0.62 } else { 0.50 }, 0.96);
+            let steam = hsla(0.04, 0.88, if dark { 0.78 } else { 0.60 }, 0.80);
+            let p0 = point(head.x, head.y - px(s * 0.08));
+            let rr = s * (0.068 + 0.018 * (t * 16.0).sin().abs());
+            for (sx, sy) in [(-1.0f32, -1.0f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                let mut pb = PathBuilder::stroke(px(1.6));
+                pb.move_to(point(p0.x + px(sx * rr), p0.y + px(sy * rr * 0.22)));
+                pb.line_to(point(p0.x + px(sx * rr * 0.28), p0.y + px(sy * rr * 0.28)));
+                pb.line_to(point(p0.x + px(sx * rr * 0.22), p0.y + px(sy * rr)));
+                if let Ok(path) = pb.build() {
+                    w.paint_path(path, red);
+                }
+            }
+            for (side, base) in [(-1.0f32, top_l), (1.0, top_r)] {
+                let sp = (t * 2.1 + if side > 0. { 0.45 } else { 0. }) % 1.0;
+                let sx = base.x + px(side * s * (0.06 + sp * 0.18));
+                let sy = base.y - px(s * (0.02 + sp * 0.16));
+                dot(w, point(sx, sy), s * (0.045 + sp * 0.03), hsla(steam.h, steam.s, steam.l, 0.85 * (1.0 - sp)));
+            }
+        }
+        MascotMood::Surprised => {
+            // Tanda seru `!` kaget di atas kepala
+            let col = hsla(0.04, 0.94, if dark { 0.66 } else { 0.54 }, 0.95);
+            let b = Bounds::new(point(head.x - px(s * 0.024), head.y - px(s * 0.22)), size(px(s * 0.048), px(s * 0.12)));
+            w.paint_quad(fill(b, col).corner_radii(px(1.5)));
+            dot(w, point(head.x, head.y - px(s * 0.06)), s * 0.028, col);
+        }
+        MascotMood::Confused => {
+            // Tanda tanya `?` kecil mengapung di samping atas kepala
+            let col = if dark { hsla(0.14, 0.94, 0.74, 0.94) } else { hsla(0.08, 0.88, 0.46, 0.94) };
+            let qx = top_r.x + px(s * 0.04);
+            let qy = top_r.y - px(s * 0.08 + (t * 3.5).sin().abs() * s * 0.04);
+            arc_stroke(w, point(qx, qy - px(s * 0.04)), s * 0.048, s * 0.048, -std::f32::consts::PI, 0.35, 0., 1.5, col);
+            dot(w, point(qx, qy + px(s * 0.045)), s * 0.022, col);
+        }
+        MascotMood::Smug => {
+            // Kilau bintang jahil miring di samping kepala
+            let col = if dark { hsla(0.14, 0.96, 0.76, 0.92) } else { hsla(0.11, 0.92, 0.50, 0.92) };
+            let pt = point(top_r.x + px(s * 0.06), top_r.y - px(s * 0.04));
+            let r = s * (0.045 + 0.015 * (t * 7.0).sin().abs());
+            stroke_line(w, point(pt.x - px(r), pt.y), point(pt.x + px(r), pt.y), 1.4, col);
+            stroke_line(w, point(pt.x, pt.y - px(r)), point(pt.x, pt.y + px(r)), 1.4, col);
+        }
+        MascotMood::Dizzy => {
+            // 3 bintang kuning kecil berputar mengorbit di atas kepala!
+            let col = if dark { hsla(0.14, 0.98, 0.74, 0.94) } else { hsla(0.11, 0.94, 0.50, 0.94) };
+            let cy = head.y - px(s * 0.11);
+            for k in 0..3 {
+                let ang = t * 5.2 + k as f32 * 2.094;
+                let sx = head.x + px(ang.cos() * s * 0.18);
+                let sy = cy + px(ang.sin() * s * 0.055);
+                dot(w, point(sx, sy), s * 0.032, col);
             }
         }
     }

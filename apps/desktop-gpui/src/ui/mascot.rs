@@ -22,7 +22,7 @@ mod activities;
 #[path = "mascot_troupe.rs"]
 mod troupe;
 
-pub use activities::{Diet, EyeMode, MascotActivity, MascotLife, MascotPose};
+pub use activities::{Diet, EyeMode, MascotActivity, MascotLife, MascotMood, MascotPose};
 pub use troupe::{
     paint_troupe, paint_troupe_overflow, ComposerLedge, GroupEventKind, MascotTroupe, TroupeFrame, MAX_MASCOTS,
     MIN_MASCOTS,
@@ -865,12 +865,16 @@ impl MCtx {
         w.paint_quad(fill(b, col).corner_radii(px(radius)));
     }
 
-    /// Keterbukaan mata efektif — otomatis tertutup penuh saat `EyeMode::Sleep` atau melengkung saat `EyeMode::Happy`.
+    /// Keterbukaan mata efektif — otomatis menyesuaikan semua `EyeMode` (tidur, senang, sedih, nangis, sayu, usil, pusing, kaget, marah).
     pub fn eye_open(&self, phase: f32) -> f32 {
         match self.pose.eye_mode {
-            EyeMode::Sleep | EyeMode::Happy => 0.08,
-            EyeMode::Surprised => 1.22,
+            EyeMode::Sleep | EyeMode::Happy | EyeMode::Crying => 0.08,
+            EyeMode::Surprised | EyeMode::Sparkle => 1.22,
             EyeMode::Fierce => 0.85,
+            EyeMode::Sad => 0.82,
+            EyeMode::Sleepy => 0.52,
+            EyeMode::Smug => 0.58,
+            EyeMode::Dizzy => 1.0,
             _ => eye_open(self.secs, phase),
         }
     }
@@ -890,7 +894,7 @@ impl MCtx {
         }
     }
 
-    /// Garis mata tertutup ekspresif: tidur (`◡` tenang), senang (`◠` ceria), atau kedip biasa (`—`).
+    /// Garis mata tertutup ekspresif: tidur (`◡`), senang (`◠`), nangis (`>_<` melengkung sedih), atau kedip biasa (`—`).
     pub fn closed_eye(&self, w: &mut Window, pt: Point<Pixels>, r: f32, col: Hsla) {
         let mut pb = PathBuilder::stroke(px(1.6));
         match self.pose.eye_mode {
@@ -901,6 +905,11 @@ impl MCtx {
             EyeMode::Sleep => {
                 pb.move_to(point(pt.x - px(r), pt.y - px(r * 0.15)));
                 pb.curve_to(point(pt.x + px(r), pt.y - px(r * 0.15)), point(pt.x, pt.y + px(r * 0.65)));
+            }
+            EyeMode::Crying => {
+                pb.move_to(point(pt.x - px(r), pt.y + px(r * 0.35)));
+                pb.line_to(point(pt.x, pt.y - px(r * 0.35)));
+                pb.line_to(point(pt.x + px(r), pt.y + px(r * 0.35)));
             }
             _ => {
                 pb.move_to(point(pt.x - px(r), pt.y));
@@ -921,12 +930,22 @@ impl MCtx {
             _ => pupil,
         };
         let (ldx, ldy) = (self.look_dx(), self.look_dy());
-        let surprised = matches!(self.pose.eye_mode, EyeMode::Surprised);
+        let surprised = matches!(self.pose.eye_mode, EyeMode::Surprised | EyeMode::Sparkle);
+        let sparkle = matches!(self.pose.eye_mode, EyeMode::Sparkle);
         let fierce = matches!(self.pose.eye_mode, EyeMode::Fierce);
+        let sad = matches!(self.pose.eye_mode, EyeMode::Sad);
+        let smug = matches!(self.pose.eye_mode, EyeMode::Smug);
+        let dizzy = matches!(self.pose.eye_mode, EyeMode::Dizzy);
         let r_eff = if surprised { r * 1.15 } else { r };
         for (idx, fx) in [lx, rx].into_iter().enumerate() {
             let pt = self.c(sway, fx, fy);
-            if open > 0.35 {
+            if dizzy {
+                // Mata pusing berputar (lingkaran kontras + titik pusat bergeser)
+                let spin = self.secs * 7.5 + idx as f32 * 1.5;
+                ellipse(w, pt, r * 1.05, r * 1.05, lid_col);
+                ellipse(w, pt, r * 0.65, r * 0.65, hsla(0., 0., 0.96, 0.95));
+                dot(w, point(pt.x + px(spin.cos() * r * 0.28), pt.y + px(spin.sin() * r * 0.28)), (r * 0.34).max(1.0), pupil);
+            } else if open > 0.35 {
                 let look_pt = self.c(sway, fx + ldx, fy + ldy);
                 if let Some(ir) = iris {
                     ellipse(w, pt, r_eff * 1.15, r_eff * 1.15 * open.min(1.15), ir);
@@ -934,14 +953,26 @@ impl MCtx {
                 } else {
                     ellipse(w, look_pt, r_eff, r_eff * 1.08 * open.min(1.15), pupil);
                 }
-                let shine = if surprised { (r_eff * 0.42).max(1.2) } else { (r_eff * 0.32).max(1.) };
-                dot(w, point(look_pt.x - px(r_eff * 0.3), look_pt.y - px(r_eff * 0.3)), shine, hsla(0., 0., 1., 0.92));
-                if fierce {
-                    // Alis miring imut bersemangat (`\` di kiri, `/` di kanan; dibalik saat flip_x)
-                    let dir = if (idx == 0) ^ self.pose.flip_x { 1.0 } else { -1.0 };
+                let shine = if surprised { (r_eff * 0.44).max(1.2) } else { (r_eff * 0.32).max(1.) };
+                dot(w, point(look_pt.x - px(r_eff * 0.3), look_pt.y - px(r_eff * 0.3)), shine, hsla(0., 0., 1., 0.94));
+                if sparkle {
+                    dot(w, point(look_pt.x + px(r_eff * 0.32), look_pt.y + px(r_eff * 0.26)), (r_eff * 0.24).max(0.9), hsla(0.14, 0.98, 0.86, 0.95));
+                }
+                if fierce || sad {
+                    // Fierce: alis miring ke dalam (`\` `/`); Sad: alis miring ke luar (`/` `\`)
+                    let base_dir = if (idx == 0) ^ self.pose.flip_x { 1.0 } else { -1.0 };
+                    let dir = if fierce { base_dir } else { -base_dir };
                     let mut pb = PathBuilder::stroke(px(1.5));
-                    pb.move_to(point(pt.x - px(r * 1.05), pt.y - px(r * (1.25 - 0.35 * dir))));
-                    pb.line_to(point(pt.x + px(r * 1.05), pt.y - px(r * (1.25 + 0.35 * dir))));
+                    pb.move_to(point(pt.x - px(r * 1.05), pt.y - px(r * (1.28 - 0.38 * dir))));
+                    pb.line_to(point(pt.x + px(r * 1.05), pt.y - px(r * (1.28 + 0.38 * dir))));
+                    if let Ok(path) = pb.build() {
+                        w.paint_path(path, lid_col);
+                    }
+                } else if smug {
+                    // Garis kelopak datar usil/tengil di bagian atas mata
+                    let mut pb = PathBuilder::stroke(px(1.6));
+                    pb.move_to(point(pt.x - px(r * 1.1), pt.y - px(r * 0.45)));
+                    pb.line_to(point(pt.x + px(r * 1.1), pt.y - px(r * 0.45)));
                     if let Ok(path) = pb.build() {
                         w.paint_path(path, lid_col);
                     }
@@ -1301,6 +1332,7 @@ pub fn paint_animated(kind: Mascot, b: Bounds<Pixels>, pose: MascotPose, dark: b
         }
     }
     activities::paint_activity_overlay(kind, &mctx, w);
+    activities::paint_mood_overlay(&mctx, w);
 }
 
 #[cfg(test)]
@@ -1364,6 +1396,9 @@ mod tests {
     }
     #[test]
     fn rombongan_maskot_dinamis_dan_sosial() {
+        assert_eq!(MascotMood::ALL.len(), 14);
+        assert_eq!(GroupEventKind::ALL.len(), 28);
+
         // 1) Saat ganti suasana/sesi, jumlah awal & posisi awal acak (bukan titik tetap!)
         let mut init_counts = std::collections::HashSet::new();
         let mut init_positions = Vec::new();
@@ -1381,7 +1416,8 @@ mod tests {
         let max_p = init_positions.iter().copied().fold(0.0f32, f32::max);
         assert!(max_p - min_p > 0.45, "posisi awal harus bebas acak, bukan tetap ({min_p}..{max_p})");
 
-        // 2) Simulasi panjang: jumlah berubah naik-turun dalam 1..=8, tanpa duplikat, dan 14 event sosial muncul!
+        // 2) Simulasi panjang: jumlah berubah naik-turun dalam 1..=8, SELALU di atas composer (tak keluar samping),
+        //    muncul efek tanah/poof, 14 mood bervariasi, dan 28 event sosial muncul!
         let mut troupe = MascotTroupe::new(77);
         let mut min_seen = usize::MAX;
         let mut max_seen = 0usize;
@@ -1389,9 +1425,11 @@ mod tests {
         let mut shrank = false;
         let mut prev_len = 0usize;
         let mut seen_events = std::collections::HashSet::new();
+        let mut seen_moods = std::collections::HashSet::new();
+        let mut saw_transition_fx = false;
         let mut saw_mixed_group_and_solo = false;
 
-        for step in 0..16000 {
+        for step in 0..24000 {
             let frame = troupe.advance(0.10, Mascot::Fox, 1, true);
             let len = troupe.len();
             assert!((MIN_MASCOTS..=MAX_MASCOTS).contains(&len), "jumlah maskot keluar 1..=8: {len}");
@@ -1399,6 +1437,17 @@ mod tests {
                 frame.members.iter().any(|m| m.mascot == Mascot::Fox),
                 "maskot utama harus selalu hadir"
             );
+            for m in &frame.members {
+                assert!(
+                    (0.03..=0.97).contains(&m.pos_x),
+                    "maskot tidak boleh berjalan/pergi ke luar tepi composer: pos_x={}",
+                    m.pos_x
+                );
+                seen_moods.insert(m.pose.mood);
+            }
+            if !frame.fx.is_empty() {
+                saw_transition_fx = true;
+            }
             let unique_kinds: std::collections::HashSet<&str> = frame.members.iter().map(|m| m.mascot.id()).collect();
             assert_eq!(unique_kinds.len(), frame.members.len(), "tidak boleh ada maskot kembar dalam satu rombongan");
             if step > 0 {
@@ -1422,7 +1471,9 @@ mod tests {
         }
         assert!(grew && shrank, "jumlah maskot harus bisa bertambah & berkurang (min={min_seen}, max={max_seen})");
         assert!(max_seen >= 5, "rombongan harus bisa berkembang ramai (max={max_seen})");
+        assert!(saw_transition_fx, "efek muncul/menyelam ke tanah atau poof harus pernah tampil");
         assert!(saw_mixed_group_and_solo, "harus bisa ada yang berkelompok sambil yang lain solo");
-        assert!(seen_events.len() >= 11, "ragam event sosial kurang banyak: {}", seen_events.len());
+        assert!(seen_moods.len() >= 12, "ragam mood kurang banyak: {}", seen_moods.len());
+        assert!(seen_events.len() >= 22, "ragam event sosial kurang banyak: {}", seen_events.len());
     }
 }
