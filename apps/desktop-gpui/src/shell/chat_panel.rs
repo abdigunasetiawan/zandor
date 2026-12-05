@@ -1406,7 +1406,6 @@ impl Render for ChatPanel {
                         .size(ControlSize::Sm)
                         .round(true)
                         .soft(true)
-                        .disabled(!engine_ready)
                         .on_click(cx.listener(|s, _, _, cx| {
                             s.attach_menu = !s.attach_menu;
                             cx.notify();
