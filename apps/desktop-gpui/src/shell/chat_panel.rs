@@ -513,6 +513,11 @@ impl ChatPanel {
                     }
                 }
                 s.models_loaded = !list.is_empty();
+                // Engine mati → daftar kosong; pertahankan daftar terakhir agar picker tidak hilang.
+                if list.is_empty() && !s.models.is_empty() {
+                    cx.notify();
+                    return;
+                }
                 let limits = list.iter().filter_map(|m| Some((format!("{}/{}", m.provider_id, m.model_id), m.context_limit?))).collect();
                 s.chat.update(cx, |c, _| c.set_context_limits(limits));
                 s.models = list;

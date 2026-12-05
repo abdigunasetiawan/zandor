@@ -793,9 +793,8 @@ impl ChatPanel {
     /// Pemicu + popover pemilih model.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn model_picker(&mut self, t: &Theme, i: &I18n, compact: bool, max_w_rem: f32, viewport_h: gpui::Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.models.is_empty() {
-            return None;
-        }
+        // Engine mati/daftar belum termuat: pemicu tetap tampil (nonaktif) agar tidak hilang dari composer.
+        let no_models = self.models.is_empty();
         let (cur_ref, cur_var) = self.picker_model(cx);
         let current = cur_ref.as_ref().and_then(|r| self.models.iter().find(|m| m.provider_id == r.provider_id && m.model_id == r.model_id)).cloned();
         let cur_name = current.as_ref().map(|m| m.name.clone()).unwrap_or_else(|| i.t("chat.model"));
@@ -806,6 +805,7 @@ impl ChatPanel {
             .variant(ButtonVariant::Ghost)
             .round(true)
             .tooltip_text(i.tp("mp.open", &[("name", &cur_name)]))
+            .disabled(no_models)
             .child(model_logo(t, cx, current.as_ref().map(|m| m.provider_id.as_str()), current.as_ref().map(|m| m.model_id.as_str()), current.as_ref().map(|m| m.provider_name.as_str()).unwrap_or(""), false, "mp-trigger"))
             .when(!compact, |b| b.child(div().max_w(t.rem(max_w_rem)).truncate().font_family(t.font_code.clone()).child(cur_name)))
             .when_some(reasoning.filter(|_| !compact), |b, v| b.child(div().flex_none().text_color(t.colors.fg_subtle).child(v)))
