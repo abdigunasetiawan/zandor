@@ -56,7 +56,7 @@ pub fn surface(t: &Theme, kind: SurfaceKind) -> Div {
         SurfaceKind::SidePanel => base.border_color(c.border_soft).bg(t.side_panel_bg()),
         SurfaceKind::Card => base.border_color(c.border_soft).bg(c.raised),
         SurfaceKind::Inset => base.border_color(c.border_soft).bg(c.surface),
-        SurfaceKind::Composer => base.border_color(c.border_soft).bg(c.composer),
+        SurfaceKind::Composer => base.border_color(if t.dark { c.border_soft } else { c.border }).bg(c.composer),
         SurfaceKind::Dashed => base.border_dashed().border_color(c.border),
     }
 }

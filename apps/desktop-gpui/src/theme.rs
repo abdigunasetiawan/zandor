@@ -387,17 +387,17 @@ impl Theme {
             [c(0x5c5c5c), c(0xc2603a), c(0x15845c), c(0x2f6bd8), c(0x7c4fd0), c(0xc2457e)]
         }
     }
-    /// Elevasi kartu (`elev_card`): terang = bayangan 1px sangat tipis; gelap = tanpa drop shadow (pemisah oleh
+    /// Elevasi kartu (`elev_card`): tanpa drop shadow di kedua tema (pemisah oleh
     /// warna kartu + border hairline).
     pub fn shadow_1(&self) -> Vec<gpui::BoxShadow> {
-        if self.dark { vec![] } else { vec![self.layer(0.0625, 0.125, 0., 0.05)] }
+        vec![] // v2: kartu tanpa drop shadow (gelap + terang)
     }
-    /// Elevasi popover/menu (`elev_popover`): dua lapis, yang besar lebar dan lembut.
+    /// Elevasi popover/menu (`elev_popover`): gelap = dua lapis lembut; terang = tanpa shadow (pemilik, 05-12-2026).
     pub fn shadow_2(&self) -> Vec<gpui::BoxShadow> {
         if self.dark {
             vec![self.layer(0.125, 0.25, 0., 0.3), self.layer(1.0, 2.25, -0.75, 0.6)]
         } else {
-            vec![self.layer(0.125, 0.25, 0., 0.04), self.layer(0.75, 1.75, -0.5, 0.12)]
+            vec![] // terang: tanpa shadow, cukup border hairline (gaya kartu t3code)
         }
     }
     /// Elevasi modal/dialog (`elev_modal`).
@@ -405,7 +405,7 @@ impl Theme {
         if self.dark {
             vec![self.layer(0.25, 0.5, 0., 0.3), self.layer(1.75, 4.0, -1.0, 0.7)]
         } else {
-            vec![self.layer(0.25, 0.5, 0., 0.04), self.layer(1.5, 3.5, -0.75, 0.18)]
+            vec![]
         }
     }
     /// Border kontrol berbingkai (input, select, tombol outline): alpha dari `fg`, lebih tegas dari hairline kartu
