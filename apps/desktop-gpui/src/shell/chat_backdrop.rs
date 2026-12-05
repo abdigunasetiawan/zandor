@@ -24,13 +24,13 @@ pub struct ChatBackdrop {
     clock: f32,
     last: Instant,
     pending: bool,
-    life: mascot::MascotLife,
+    troupe: mascot::MascotTroupe,
 }
 
 impl ChatBackdrop {
     pub fn new(layer: Layer, cx: &mut Context<Self>) -> Self {
         cx.observe(&SettingsStore::global(cx), |_, _, cx| cx.notify()).detach();
-        Self { layer, clock: 0., last: Instant::now(), pending: false, life: mascot::MascotLife::new(fresh_seed()) }
+        Self { layer, clock: 0., last: Instant::now(), pending: false, troupe: mascot::MascotTroupe::new(fresh_seed()) }
     }
 
     fn resolve(cx: &gpui::App) -> (Option<Scene>, Option<Mascot>, u32) {
@@ -55,6 +55,25 @@ struct Shuffle {
 }
 impl gpui::Global for Shuffle {}
 
+/// Pelacak sesi & generasi rombongan maskot agar ganti sesi/suasana mengundi rombongan awal baru (1..=5 langsung muncul).
+struct TroupeSession {
+    key: Option<String>,
+    generation: u64,
+}
+impl gpui::Global for TroupeSession {}
+
+fn current_troupe_generation(cx: &gpui::App) -> u64 {
+    cx.try_global::<TroupeSession>().map(|t| t.generation).unwrap_or(1)
+}
+
+fn bump_troupe_generation(cx: &mut gpui::App) {
+    let (key, next) = match cx.try_global::<TroupeSession>() {
+        Some(t) => (t.key.clone(), t.generation.wrapping_add(1).max(1)),
+        None => (None, 2),
+    };
+    cx.set_global(TroupeSession { key, generation: next });
+}
+
 /// Hasilkan seed segar untuk pengacakan (gabungan waktu + penghitung monotonik agar klik cepat tetap berbeda).
 fn fresh_seed() -> u32 {
     static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
@@ -72,6 +91,7 @@ pub fn sync_scene(scene: Scene, cx: &mut gpui::App) {
         let key = sh.key.clone();
         cx.set_global(Shuffle { key, scene });
     }
+    bump_troupe_generation(cx);
     if let Some(d) = cx.try_global::<Decor>() {
         let (a, b) = (d.scene.clone(), d.mascot.clone());
         cx.defer(move |cx| {
@@ -114,29 +134,55 @@ pub fn randomize_backdrop(cx: &mut gpui::App) -> Scene {
 pub fn randomize_mascot(cx: &mut gpui::App) -> Mascot {
     let (_, cur_mascot, _) = ChatBackdrop::resolve(cx);
     let next_mascot = mascot::pick_other(fresh_seed(), cur_mascot);
+    bump_troupe_generation(cx);
     SettingsStore::global(cx).update(cx, |s, cx| {
         let _ = s.set("chatMascot", serde_json::json!(next_mascot.id()), cx);
     });
     next_mascot
 }
 
-/// Dipanggil panel chat tiap render: bila sesi aktif berganti (sesi baru dibuat/dibuka), undi latar baru yang
-/// berbeda dari sebelumnya. Tanpa efek bila opsi "Ganti suasana tiap sesi" mati.
+/// Dipanggil panel chat tiap render: bila sesi aktif berganti (sesi baru dibuat/dibuka), undi rombongan maskot baru
+/// (dan undi latar baru yang berbeda bila opsi "Ganti suasana tiap sesi" aktif).
 pub fn on_session(key: Option<String>, cx: &mut gpui::App) {
-    if !SettingsStore::global(cx).read(cx).bool("chatBackdropShuffle") {
-        return;
+    // 1) Deteksi pergantian sesi untuk mengundi rombongan awal maskot (kecuali transisi None -> Some saat pesan pertama dikirim).
+    let prev_troupe = cx.try_global::<TroupeSession>().map(|t| (t.key.clone(), t.generation));
+    let mut mascot_dirty = false;
+    match prev_troupe {
+        None => {
+            cx.set_global(TroupeSession { key: key.clone(), generation: 1 });
+        }
+        Some((prev_k, epoch)) if prev_k != key => {
+            let next_epoch = if prev_k.is_none() && key.is_some() {
+                epoch
+            } else {
+                mascot_dirty = true;
+                epoch.wrapping_add(1).max(1)
+            };
+            cx.set_global(TroupeSession { key: key.clone(), generation: next_epoch });
+        }
+        _ => {}
     }
-    let prev = cx.try_global::<Shuffle>().map(|s| (s.key.clone(), s.scene));
-    if prev.as_ref().is_some_and(|(k, _)| *k == key) {
-        return;
+
+    // 2) Bila opsi "Ganti suasana tiap sesi" aktif, undi juga latar baru.
+    let mut scene_dirty = false;
+    if SettingsStore::global(cx).read(cx).bool("chatBackdropShuffle") {
+        let prev = cx.try_global::<Shuffle>().map(|s| (s.key.clone(), s.scene));
+        if !prev.as_ref().is_some_and(|(k, _)| *k == key) {
+            cx.set_global(Shuffle { key, scene: backdrop::pick_other(fresh_seed(), prev.map(|p| p.1)) });
+            scene_dirty = true;
+        }
     }
-    cx.set_global(Shuffle { key, scene: backdrop::pick_other(fresh_seed(), prev.map(|p| p.1)) });
-    // lapisan dirender sebelum view chat dalam frame yang sama → segarkan setelahnya
-    let (a, b) = { let d = decor(cx); (d.scene.clone(), d.mascot.clone()) };
-    cx.defer(move |cx| {
-        a.update(cx, |_, cx| cx.notify());
-        b.update(cx, |_, cx| cx.notify());
-    });
+
+    if scene_dirty || mascot_dirty {
+        // lapisan dirender sebelum view chat dalam frame yang sama → segarkan setelahnya
+        let (a, b) = { let d = decor(cx); (d.scene.clone(), d.mascot.clone()) };
+        cx.defer(move |cx| {
+            if scene_dirty {
+                a.update(cx, |_, cx| cx.notify());
+            }
+            b.update(cx, |_, cx| cx.notify());
+        });
+    }
 }
 
 /// Lapisan dekorasi bersama. Digambar oleh layout sebagai saudara view chat (bukan anaknya): notify tiap frame
@@ -228,12 +274,13 @@ impl Render for ChatBackdrop {
                     .into_any_element()
             }
             (Layer::Mascot, _, Some(m)) => {
-                // Mengintip & hidup di sepanjang tepi atas composer (jalan-jalan, makan, minum, tidur, bermain, musik, membaca).
-                // Dipotong tepat di tepi atas composer (`ay0`) sehingga kaki/badan bawah tampak di balik composer,
-                // sementara partikel (Zzz, not musik, kupu-kupu, uap) bebas mengapung ke atas.
-                let (pos_x, pose) = self.life.advance(dt, m, animate);
+                // Rombongan 1–8 maskot yang mengintip & hidup bebas di sepanjang tepi atas composer:
+                // bermain bersama, berkelompok, sendirian, saling usil, rebutan makanan, kejar kupu-kupu,
+                // hingga bola jatuh ke ujung composer!
+                let generation = current_troupe_generation(cx);
+                let frame = self.troupe.advance(dt, m, generation, animate);
                 let (mw, mh) = (f32::from(t.rem(4.)), f32::from(t.rem(3.5)));
-                let (peek, pad) = (f32::from(t.rem(MASCOT_PEEK_REM)), f32::from(t.rem(1.2)));
+                let (peek, pad) = (f32::from(t.rem(MASCOT_PEEK_REM)), f32::from(t.rem(0.9)));
                 let anchor = cx.try_global::<Decor>().map(|d| d.anchor.clone());
                 div()
                     .absolute()
@@ -246,10 +293,18 @@ impl Render for ChatBackdrop {
                             let (ax0, ax1, ay0) = (f32::from(a.origin.x), f32::from(a.origin.x + a.size.width), f32::from(a.origin.y));
                             let min_x = ax0 + pad;
                             let max_x = (ax1 - pad - mw).max(min_x);
-                            let mx = min_x + (max_x - min_x) * pos_x;
-                            let mb = Bounds::new(point(gpui::px(mx), gpui::px(ay0 - peek)), gpui::size(gpui::px(mw), gpui::px(mh)));
-                            let clip = Bounds::from_corners(slot.origin, point(slot.origin.x + slot.size.width, gpui::px(ay0.max(f32::from(slot.origin.y)))));
-                            w.with_content_mask(Some(ContentMask { bounds: clip }), |w| mascot::paint_animated(m, mb, pose, dark, secs, w));
+                            let ledge = mascot::ComposerLedge { ax0, ax1, ay0, min_x, max_x, mw, mh, peek };
+                            let clip = Bounds::from_corners(
+                                slot.origin,
+                                point(slot.origin.x + slot.size.width, gpui::px(ay0.max(f32::from(slot.origin.y)))),
+                            );
+                            w.with_content_mask(Some(ContentMask { bounds: clip }), |w| {
+                                mascot::paint_troupe(&frame, ledge, dark, secs, w);
+                            });
+                            // Prop yang memang jatuh melewati ujung kiri/kanan composer (mis. bola jatuh!) digambar di luar potongan `ay0`.
+                            w.with_content_mask(Some(ContentMask { bounds: slot }), |w| {
+                                mascot::paint_troupe_overflow(&frame, ledge, dark, w);
+                            });
                         })
                         .size_full(),
                     )

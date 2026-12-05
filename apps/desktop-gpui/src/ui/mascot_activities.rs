@@ -150,6 +150,10 @@ pub enum EyeMode {
     Sleep,
     Happy,
     Look(f32, f32),
+    /// Mata melebar terkejut / takjub (kaget diusili, lihat bola jatuh, nonton bintang).
+    Surprised,
+    /// Mata bersemangat / cemberut imut dengan alis miring (rebutan makanan, berantem kartun).
+    Fierce,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,18 +230,49 @@ impl Default for MascotLife {
 
 impl MascotLife {
     pub fn new(seed: u32) -> Self {
+        let start = 0.08 + rnd(seed, 193) * 0.84;
+        Self::new_at(seed, start)
+    }
+
+    pub fn new_at(seed: u32, pos_x: f32) -> Self {
+        let x = pos_x.clamp(0.04, 0.96);
         Self {
-            pos_x: 0.90,
-            start_x: 0.90,
-            target_x: 0.90,
-            facing_left: true,
+            pos_x: x,
+            start_x: x,
+            target_x: x,
+            facing_left: x > 0.5,
             activity: MascotActivity::Idle,
             act_secs: 0.,
-            duration: 2.0,
+            duration: 1.2 + rnd(seed, 271) * 1.6,
             step: 0,
             seed,
             last_mascot: None,
         }
+    }
+
+    /// Sinkronkan posisi X ketika maskot baru kembali dari aktivitas kelompok ke mode solo.
+    pub fn sync_pos(&mut self, pos_x: f32, facing_left: bool) {
+        let x = pos_x.clamp(0.03, 0.97);
+        self.pos_x = x;
+        self.start_x = x;
+        self.target_x = x;
+        self.facing_left = facing_left;
+    }
+
+    /// Geser halus posisi (dipakai pemisah ruang pribadi agar maskot solo tidak saling menumpuk).
+    pub fn nudge_pos(&mut self, dx: f32) {
+        self.pos_x = (self.pos_x + dx).clamp(0.03, 0.97);
+        self.start_x = (self.start_x + dx).clamp(0.03, 0.97);
+        self.target_x = (self.target_x + dx).clamp(0.03, 0.97);
+    }
+
+    /// Paksa memilih aktivitas solo berikutnya segera (mis. sesaat setelah selesai event kelompok).
+    pub fn finish_now(&mut self) {
+        self.act_secs = self.duration;
+    }
+
+    pub fn facing_left(&self) -> bool {
+        self.facing_left
     }
 
     fn pick_next(&mut self, mascot: Mascot) {
@@ -246,10 +281,11 @@ impl MascotLife {
         let h = self.seed.wrapping_add(self.step.wrapping_mul(131)).wrapping_add(id_hash);
         let r = rnd(h, 409);
         let r2 = rnd(h, 733);
+        let r3 = rnd(h, 911);
 
-        // Tiap ~3-4 aktivitas, dorong perpindahan di sepanjang composer agar terasa sangat dinamis;
+        // Sering berpindah ke titik acak mana saja di sepanjang composer agar gerak terasa bebas & hidup;
         // selebihnya acak dari seluruh 59 aktivitas tanpa mengulang yang baru selesai.
-        let mut next = if self.step == 1 || (self.step % 4 == 0 && !self.activity.is_travel()) {
+        let mut next = if self.step == 1 || (!self.activity.is_travel() && (self.step % 3 == 0 || r3 < 0.22)) {
             let travels = [
                 MascotActivity::Walk,
                 MascotActivity::Skateboard,
@@ -272,30 +308,37 @@ impl MascotLife {
 
         if next.is_travel() {
             self.start_x = self.pos_x;
-            let mut tx = 0.07 + r2 * 0.86;
-            if (tx - self.pos_x).abs() < 0.26 {
-                tx = if self.pos_x > 0.5 { 0.08 + r2 * 0.28 } else { 0.64 + r2 * 0.28 };
+            // Titik tujuan benar-benar acak di sepanjang [0.04, 0.96] (bisa dekat, sedang, atau jauh ke ujung).
+            let mut tx = 0.04 + r2 * 0.92;
+            if (tx - self.pos_x).abs() < 0.14 {
+                tx = (self.pos_x + if r3 < 0.5 { 0.24 + r2 * 0.35 } else { -(0.24 + r2 * 0.35) }).clamp(0.04, 0.96);
             }
-            self.target_x = tx.clamp(0.06, 0.94);
+            self.target_x = tx.clamp(0.04, 0.96);
             self.facing_left = self.target_x < self.start_x;
             let dist = (self.target_x - self.start_x).abs();
             let speed = match next {
-                MascotActivity::Skateboard => 0.24,
-                MascotActivity::Jogging => 0.20,
-                MascotActivity::Hopscotch => 0.16,
+                MascotActivity::Skateboard => 0.25,
+                MascotActivity::Jogging => 0.21,
+                MascotActivity::Hopscotch => 0.17,
                 MascotActivity::Walk => 0.14,
                 MascotActivity::Sneak => 0.09,
                 _ => 0.14,
             };
-            self.duration = (dist / speed).clamp(2.0, 6.2);
+            self.duration = (dist / speed).clamp(1.6, 5.8);
         } else {
-            // Hadap ke sisi yang lebih lega di composer agar prop depan tidak terpotong pinggir
-            self.facing_left = self.pos_x > 0.52;
+            // Hadap acak natural (kecuali sangat dekat tepi agar prop depan tetap terlihat utuh)
+            self.facing_left = if self.pos_x > 0.86 {
+                true
+            } else if self.pos_x < 0.14 {
+                false
+            } else {
+                r3 < 0.5
+            };
             self.duration = match next {
-                MascotActivity::Idle => 2.6 + r2 * 1.8,
-                MascotActivity::Sleep => 7.5 + r2 * 4.0,
-                MascotActivity::Yawn | MascotActivity::Sneeze | MascotActivity::TakePhoto | MascotActivity::Stretch => 3.8 + r2 * 1.8,
-                _ => 5.5 + r2 * 3.2,
+                MascotActivity::Idle => 2.2 + r2 * 1.8,
+                MascotActivity::Sleep => 6.8 + r2 * 3.8,
+                MascotActivity::Yawn | MascotActivity::Sneeze | MascotActivity::TakePhoto | MascotActivity::Stretch => 3.4 + r2 * 1.8,
+                _ => 4.8 + r2 * 3.2,
             };
         }
     }
@@ -303,7 +346,7 @@ impl MascotLife {
     /// Majukan jam kehidupan sebanyak `dt` detik; kembalikan `(pos_x ∈ 0..=1, MascotPose)`.
     pub fn advance(&mut self, dt: f32, mascot: Mascot, animate: bool) -> (f32, MascotPose) {
         if !animate {
-            return (0.90, MascotPose::idle());
+            return (self.pos_x, MascotPose::idle());
         }
         if self.last_mascot != Some(mascot) {
             self.last_mascot = Some(mascot);

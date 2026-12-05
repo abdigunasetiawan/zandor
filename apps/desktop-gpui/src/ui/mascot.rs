@@ -19,8 +19,14 @@ mod worlds;
 mod more;
 #[path = "mascot_activities.rs"]
 mod activities;
+#[path = "mascot_troupe.rs"]
+mod troupe;
 
 pub use activities::{Diet, EyeMode, MascotActivity, MascotLife, MascotPose};
+pub use troupe::{
+    paint_troupe, paint_troupe_overflow, ComposerLedge, GroupEventKind, MascotTroupe, TroupeFrame, MAX_MASCOTS,
+    MIN_MASCOTS,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mascot {
@@ -863,6 +869,8 @@ impl MCtx {
     pub fn eye_open(&self, phase: f32) -> f32 {
         match self.pose.eye_mode {
             EyeMode::Sleep | EyeMode::Happy => 0.08,
+            EyeMode::Surprised => 1.22,
+            EyeMode::Fierce => 0.85,
             _ => eye_open(self.secs, phase),
         }
     }
@@ -913,17 +921,31 @@ impl MCtx {
             _ => pupil,
         };
         let (ldx, ldy) = (self.look_dx(), self.look_dy());
-        for fx in [lx, rx] {
+        let surprised = matches!(self.pose.eye_mode, EyeMode::Surprised);
+        let fierce = matches!(self.pose.eye_mode, EyeMode::Fierce);
+        let r_eff = if surprised { r * 1.15 } else { r };
+        for (idx, fx) in [lx, rx].into_iter().enumerate() {
             let pt = self.c(sway, fx, fy);
             if open > 0.35 {
                 let look_pt = self.c(sway, fx + ldx, fy + ldy);
                 if let Some(ir) = iris {
-                    ellipse(w, pt, r * 1.15, r * 1.15 * open, ir);
-                    ellipse(w, look_pt, r * 0.62, r * 0.65 * open, pupil);
+                    ellipse(w, pt, r_eff * 1.15, r_eff * 1.15 * open.min(1.15), ir);
+                    ellipse(w, look_pt, r_eff * 0.62, r_eff * 0.65 * open.min(1.15), pupil);
                 } else {
-                    ellipse(w, look_pt, r, r * 1.08 * open, pupil);
+                    ellipse(w, look_pt, r_eff, r_eff * 1.08 * open.min(1.15), pupil);
                 }
-                dot(w, point(look_pt.x - px(r * 0.3), look_pt.y - px(r * 0.3)), (r * 0.32).max(1.), hsla(0., 0., 1., 0.9));
+                let shine = if surprised { (r_eff * 0.42).max(1.2) } else { (r_eff * 0.32).max(1.) };
+                dot(w, point(look_pt.x - px(r_eff * 0.3), look_pt.y - px(r_eff * 0.3)), shine, hsla(0., 0., 1., 0.92));
+                if fierce {
+                    // Alis miring imut bersemangat (`\` di kiri, `/` di kanan; dibalik saat flip_x)
+                    let dir = if (idx == 0) ^ self.pose.flip_x { 1.0 } else { -1.0 };
+                    let mut pb = PathBuilder::stroke(px(1.5));
+                    pb.move_to(point(pt.x - px(r * 1.05), pt.y - px(r * (1.25 - 0.35 * dir))));
+                    pb.line_to(point(pt.x + px(r * 1.05), pt.y - px(r * (1.25 + 0.35 * dir))));
+                    if let Ok(path) = pb.build() {
+                        w.paint_path(path, lid_col);
+                    }
+                }
             } else {
                 self.closed_eye(w, pt, r * 1.05, lid_col);
             }
@@ -1339,5 +1361,68 @@ mod tests {
         }
         assert!(seen.iter().any(|a| a.is_travel()), "harus pernah berpindah di composer");
         assert!(seen.len() >= 45, "aktivitas maskot kurang beragam: {}", seen.len());
+    }
+    #[test]
+    fn rombongan_maskot_dinamis_dan_sosial() {
+        // 1) Saat ganti suasana/sesi, jumlah awal & posisi awal acak (bukan titik tetap!)
+        let mut init_counts = std::collections::HashSet::new();
+        let mut init_positions = Vec::new();
+        for epoch in 1..=30u64 {
+            let mut tr = MascotTroupe::new(101);
+            let frame = tr.advance(0.05, Mascot::Cat, epoch, true);
+            assert!((MIN_MASCOTS..=MAX_MASCOTS).contains(&tr.len()));
+            init_counts.insert(tr.len());
+            if let Some(first) = frame.members.first() {
+                init_positions.push(first.pos_x);
+            }
+        }
+        assert!(init_counts.len() >= 3, "jumlah awal sesi harus bervariasi: {init_counts:?}");
+        let min_p = init_positions.iter().copied().fold(1.0f32, f32::min);
+        let max_p = init_positions.iter().copied().fold(0.0f32, f32::max);
+        assert!(max_p - min_p > 0.45, "posisi awal harus bebas acak, bukan tetap ({min_p}..{max_p})");
+
+        // 2) Simulasi panjang: jumlah berubah naik-turun dalam 1..=8, tanpa duplikat, dan 14 event sosial muncul!
+        let mut troupe = MascotTroupe::new(77);
+        let mut min_seen = usize::MAX;
+        let mut max_seen = 0usize;
+        let mut grew = false;
+        let mut shrank = false;
+        let mut prev_len = 0usize;
+        let mut seen_events = std::collections::HashSet::new();
+        let mut saw_mixed_group_and_solo = false;
+
+        for step in 0..16000 {
+            let frame = troupe.advance(0.10, Mascot::Fox, 1, true);
+            let len = troupe.len();
+            assert!((MIN_MASCOTS..=MAX_MASCOTS).contains(&len), "jumlah maskot keluar 1..=8: {len}");
+            assert!(
+                frame.members.iter().any(|m| m.mascot == Mascot::Fox),
+                "maskot utama harus selalu hadir"
+            );
+            let unique_kinds: std::collections::HashSet<&str> = frame.members.iter().map(|m| m.mascot.id()).collect();
+            assert_eq!(unique_kinds.len(), frame.members.len(), "tidak boleh ada maskot kembar dalam satu rombongan");
+            if step > 0 {
+                if len > prev_len {
+                    grew = true;
+                }
+                if len < prev_len {
+                    shrank = true;
+                }
+            }
+            prev_len = len;
+            min_seen = min_seen.min(len);
+            max_seen = max_seen.max(len);
+            for ev in &frame.events {
+                seen_events.insert(ev.kind);
+            }
+            let in_ev: usize = frame.events.iter().map(|e| e.member_xs.len()).sum();
+            if in_ev >= 2 && frame.members.len() > in_ev {
+                saw_mixed_group_and_solo = true;
+            }
+        }
+        assert!(grew && shrank, "jumlah maskot harus bisa bertambah & berkurang (min={min_seen}, max={max_seen})");
+        assert!(max_seen >= 5, "rombongan harus bisa berkembang ramai (max={max_seen})");
+        assert!(saw_mixed_group_and_solo, "harus bisa ada yang berkelompok sambil yang lain solo");
+        assert!(seen_events.len() >= 11, "ragam event sosial kurang banyak: {}", seen_events.len());
     }
 }
