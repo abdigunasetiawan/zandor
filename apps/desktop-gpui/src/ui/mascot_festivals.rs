@@ -1,7 +1,7 @@
 //! Maskot kategori Hari Perayaan & Festival (20 maskot baru).
 //! Semua wajah & mata diposisikan pada fy < 0.55 agar selalu tampak di atas composer.
 use super::super::backdrop::{dot, ellipse, poly};
-use super::{eye_open, MCtx, Mascot};
+use super::{MCtx, Mascot};
 use gpui::{hsla, point, px, PathBuilder, Window};
 
 pub(super) fn paint(kind: Mascot, m: &MCtx, w: &mut Window) -> bool {
@@ -281,12 +281,14 @@ pub(super) fn paint(kind: Mascot, m: &MCtx, w: &mut Window) -> bool {
             // topi wisuda
             m.grad_cap(w, sway, hsla(0.64, 0.45, if dark { 0.3 } else { 0.22 }, 1.), hsla(0.12, 0.9, 0.62, 1.));
             let er = s * 0.1;
-            let open = eye_open(secs, 1.8);
+            let open = m.eye_open(1.8);
             for fx in [0.41f32, 0.59] {
                 ellipse(w, c(fx, 0.44), er * 1.2, er * 1.2, face);
-                ellipse(w, c(fx, 0.44), er * 0.85, er * 0.85 * open, hsla(0.14, 0.9, 0.62, 1.));
-                if open > 0.5 {
-                    dot(w, c(fx, 0.44), er * 0.42, hsla(0., 0., 0.08, 1.));
+                if open > 0.35 {
+                    ellipse(w, c(fx, 0.44), er * 0.85, er * 0.85 * open, hsla(0.14, 0.9, 0.62, 1.));
+                    dot(w, c(fx + m.look_dx(), 0.44 + m.look_dy()), er * 0.42, hsla(0., 0., 0.08, 1.));
+                } else {
+                    m.closed_eye(w, c(fx, 0.44), er * 0.75, hsla(0., 0., 0.12, 1.));
                 }
             }
             m.beak(w, sway, 0.5, 0.5, 0.04, 0.065, hsla(0.1, 0.85, 0.52, 1.));

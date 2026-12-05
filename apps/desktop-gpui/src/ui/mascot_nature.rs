@@ -16,8 +16,8 @@ pub(super) fn paint(kind: Mascot, m: &MCtx, w: &mut Window) -> bool {
             m.pointy_ears(w, sway, 0.16, 0.12, 0.34, orange, tip);
             ellipse(w, c(0.5, 0.72), bw * 0.22, s * 0.3, orange);
             ellipse(w, c(0.5, 0.44), bw * 0.22, s * 0.19, orange);
-            // pipi putih khas rubah
-            poly(w, &[c(0.31, 0.46), c(0.5, 0.58), c(0.69, 0.46), c(0.62, 0.56), c(0.38, 0.56)], white);
+            // pipi putih khas rubah (urutan keliling tanpa potongan diri)
+            poly(w, &[c(0.31, 0.46), c(0.38, 0.55), c(0.5, 0.59), c(0.62, 0.55), c(0.69, 0.46), c(0.5, 0.49)], white);
             m.eyes(w, sway, 0.41, 0.59, 0.41, s * 0.038, 0.4, None);
             dot(w, c(0.5, 0.5), s * 0.032, tip);
         }
@@ -47,10 +47,13 @@ pub(super) fn paint(kind: Mascot, m: &MCtx, w: &mut Window) -> bool {
         Mascot::Squirrel => {
             let fur = hsla(0.06, 0.58, if dark { 0.5 } else { 0.42 }, 1.);
             let belly = hsla(0.1, 0.45, 0.82, 1.);
-            // ekor lebat melengkung di kanan
+            // ekor lebat melengkung di kanan + telinga sejajar kepala (fx = 0.46)
             let wag = 0.03 * (secs * 1.8).sin();
             ellipse(w, c(0.8 + wag, 0.5), bw * 0.13, s * 0.28, fur);
-            m.round_ears(w, sway, 0.14, 0.26, s * 0.075, fur, belly);
+            for dir in [-1.0f32, 1.0] {
+                dot(w, c(0.46 + dir * 0.14, 0.26), s * 0.075, fur);
+                dot(w, c(0.46 + dir * 0.14, 0.26), s * 0.042, belly);
+            }
             ellipse(w, c(0.46, 0.7), bw * 0.21, s * 0.3, fur);
             ellipse(w, c(0.46, 0.74), bw * 0.12, s * 0.2, belly);
             ellipse(w, c(0.46, 0.44), bw * 0.19, s * 0.19, fur);

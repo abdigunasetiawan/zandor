@@ -28,7 +28,7 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
                 let ray_col = hsla(0.1, 0.92, 0.78, if dark { 0.075 } else { 0.055 });
                 poly(w, &[sun_pt, p1, p2], agrad(315., ray_col, clear(ray_col)));
             }
-            c.rays(w, 0.64, 3, 0.11, hsla(0.09, 0.9, 0.8, if dark { 0.06 } else { 0.045 }));
+            c.rays_from(w, 0.87, sy, -0.45, -0.45, 5, 0.65, hsla(0.09, 0.9, 0.8, if dark { 0.06 } else { 0.045 }));
             c.sun_orb(w, 0.87, sy, m * 0.064, sun_col);
             // Awan fluffy bertepi emas-merah muda di sepertiga atas
             let cl_top = hsla(0.86, 0.42, if dark { 0.44 } else { 0.76 }, if dark { 0.24 } else { 0.18 });
@@ -56,13 +56,9 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
                 hsla(0.72, 0.3, if dark { 0.15 } else { 0.4 }, if dark { 0.4 } else { 0.22 }),
                 hsla(0.72, 0.25, if dark { 0.1 } else { 0.32 }, 0.12 * k),
             );
-            // 5 burung pagi terbang dalam formasi V lembut di kiri atas
+            // Kawanan burung pagi terbang melintasi langit fajar dengan mulus
             let bird_col = hsla(0.06, 0.38, if dark { 0.85 } else { 0.34 }, 0.52 * k);
-            let drift = 0.018 * (secs * 0.35).sin();
-            for (i, (dx, dy, sz)) in [(0.0f32, 0.0f32, 6.2f32), (-0.032, -0.02, 5.4), (-0.062, -0.038, 4.6), (-0.028, 0.024, 5.2), (-0.056, 0.044, 4.4)].into_iter().enumerate() {
-                let flap = 0.3 + 0.32 * (secs * 3.4 + i as f32 * 0.7).sin();
-                c.bird(w, 0.17 + dx + drift, 0.19 + dy, sz, flap, bird_col);
-            }
+            c.birds_flock(w, 5, 0.19, 0.015, 1.0, 5.4, bird_col, 804);
             // Kilau embun pagi di sudut bawah kiri & kanan
             let dew = hsla(0.11, 0.85, 0.88, 1.);
             for i in 0..10u32 {
@@ -126,10 +122,7 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
             c.butterfly_small(w, 0.15 + 0.022 * (secs * 0.7).sin(), 0.82 + 0.018 * (secs * 1.1).cos(), 4.6, 0.4, bf1);
             c.butterfly_small(w, 0.84 + 0.02 * (secs * 0.65 + 1.5).cos(), 0.84 + 0.016 * (secs * 1.0).sin(), 4.2, 2.2, bf2);
             let bird_col = hsla(0.56, 0.3, if dark { 0.84 } else { 0.35 }, 0.45 * k);
-            for i in 0..2u32 {
-                let bx = 0.76 + i as f32 * 0.045 + 0.02 * (secs * 0.35 + i as f32).sin();
-                c.bird(w, bx, 0.16 + i as f32 * 0.028, 5.2, 0.25 + 0.3 * (secs * 3.2 + i as f32).sin(), bird_col);
-            }
+            c.birds_flock(w, 3, 0.17, 0.014, -1.0, 5.2, bird_col, 810);
             // Serbuk cahaya pagi berkilau naik lembut
             c.rising(w, 22, 0.014, 0.022, 0.9, 1.3, hsla(0.14, 0.85, 0.84, 0.44 * k), 811);
             c.ground(w, hsla(0.35, 0.45, if dark { 0.24 } else { 0.58 }, if dark { 0.18 } else { 0.13 }), 0.1);
@@ -198,12 +191,13 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
                 dot(w, tip, 2.8, fl_col);
                 dot(w, tip, 1.1, hsla(0.12, 0.9, 0.7, 0.75 * k));
             }
-            // 2 burung melayang tinggi di kiri atas
+            // 2 kupu-kupu melayang dekat tepi bawah & kawanan burung melintas mulus
+            let bf1 = hsla(0.14, 0.9, if dark { 0.72 } else { 0.56 }, 0.6 * k);
+            let bf2 = hsla(0.95, 0.78, if dark { 0.74 } else { 0.58 }, 0.56 * k);
+            c.butterfly_small(w, 0.14 + 0.025 * (secs * 0.65).sin(), 0.84 + 0.018 * (secs * 1.1).cos(), 4.5, 0.5, bf1);
+            c.butterfly_small(w, 0.86 + 0.022 * (secs * 0.6 + 1.8).cos(), 0.85 + 0.016 * (secs * 1.0).sin(), 4.2, 2.3, bf2);
             let bird_col = hsla(0.56, 0.28, if dark { 0.86 } else { 0.32 }, 0.44 * k);
-            for i in 0..2u32 {
-                let bx = 0.14 + i as f32 * 0.048 + 0.022 * (secs * 0.3 + i as f32).sin();
-                c.bird(w, bx, 0.13 + i as f32 * 0.032, 5.4, 0.2 + 0.26 * (secs * 2.8 + i as f32).sin(), bird_col);
-            }
+            c.birds_flock(w, 3, 0.15, 0.015, 1.0, 5.4, bird_col, 814);
             c.ground(w, hsla(0.32, 0.48, if dark { 0.26 } else { 0.6 }, if dark { 0.18 } else { 0.13 }), 0.09);
         }
         Scene::Afternoon => {
@@ -215,17 +209,16 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
             c.glow_ellipse(w, sun_pt, bw * 0.22, bh * 0.15, hsla(0.09, 0.92, 0.66, 0.24 * k));
             c.sun_orb(w, 0.13, 0.21, m * 0.054, hsla(0.09, 0.92, 0.64, 0.56 * k));
             c.rays(w, 0.06, 4, 0.12, hsla(0.11, 0.88, 0.78, if dark { 0.075 } else { 0.052 }));
-            // 3 gugus fluffy_cloud bernuansa persik-emas di kanan atas
+            // 3 gugus awan bernuansa persik-emas berarak mulus satu arah
             let cl_warm = hsla(0.08, 0.64, if dark { 0.68 } else { 0.86 }, if dark { 0.24 } else { 0.19 });
             let cl_gold = hsla(0.11, 0.88, if dark { 0.76 } else { 0.84 }, if dark { 0.2 } else { 0.15 });
             for (bx, by, rx, ry, spd) in [
-                (0.62f32, 0.11f32, 0.09f32, 0.032f32, 0.004f32),
-                (0.82, 0.15, 0.11, 0.04, 0.006),
-                (0.94, 0.09, 0.08, 0.03, 0.003),
+                (0.62f32, 0.11f32, 0.09f32, 0.032f32, -0.004f32),
+                (0.82, 0.15, 0.11, 0.04, -0.0055),
+                (0.94, 0.09, 0.08, 0.03, -0.0032),
             ] {
-                let fx = bx - 0.025 * (secs * spd * 40.).sin();
-                c.fluffy_cloud(w, fx, by, bw * rx, bh * ry, cl_warm);
-                c.fluffy_cloud(w, fx - 0.014, by + 0.008, bw * rx * 0.7, bh * ry * 0.55, cl_gold);
+                c.cloud_drift(w, bx, by, spd, bw * rx, bh * ry, cl_warm);
+                c.cloud_drift(w, bx - 0.014, by + 0.008, spd, bw * rx, bh * ry * 0.55, cl_gold);
             }
             // Siluet bukit & pepohonan sore dengan rim cahaya hangat di tepi kiri & kanan bawah
             c.mountain_ridge(
@@ -256,8 +249,9 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
             // Langit senja (blue hour / twilight): indigo-ungu atas → magenta-jingga lembut bawah
             c.sky(w, hsla(0.74, 0.58, if dark { 0.18 } else { 0.54 }, if dark { 0.26 } else { 0.18 }), 0.68);
             c.ground(w, hsla(0.96, 0.68, if dark { 0.42 } else { 0.66 }, if dark { 0.25 } else { 0.18 }), 0.42);
-            // Bintang mulai bermunculan + Venus (bintang senja) terang berkilau di kiri atas
+            // Bintang mulai bermunculan + bintang jatuh + Venus (bintang senja) terang berkilau di kiri atas
             c.stars_rich(w, 48, 0.44, 0.48, 820);
+            c.shooting_star(w, 12.0, c.star_col, 824);
             let venus = c.p(0.14, 0.14);
             let v_tw = 0.75 + 0.25 * (secs * 1.3).sin();
             let v_col = hsla(0.13, 0.45, if dark { 0.96 } else { 0.55 }, 0.82 * v_tw * k);
@@ -266,12 +260,13 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
             c.star_sparkle(w, venus, 7.5, Hsla { a: 0.72 * v_tw * k, ..v_col });
             // Bulan sabit tipis perak-emas di kanan atas
             c.crescent(w, 0.87, 0.15, m * 0.038, hsla(0.13, 0.55, if dark { 0.92 } else { 0.74 }, 0.76 * k));
-            // Awan tipis memanjang bernuansa lavender-pink di sepertiga atas
+            // Awan tipis memanjang bernuansa lavender-pink melintas mulus + kawanan burung/kelelawar senja
             let cl_lav = hsla(0.86, 0.52, if dark { 0.5 } else { 0.72 }, if dark { 0.22 } else { 0.16 });
             let cl_pink = hsla(0.95, 0.62, if dark { 0.56 } else { 0.76 }, if dark { 0.18 } else { 0.14 });
-            c.fluffy_cloud(w, 0.16 + 0.018 * (secs * 0.16).sin(), 0.21, bw * 0.13, bh * 0.028, cl_lav);
-            c.fluffy_cloud(w, 0.78 - 0.016 * (secs * 0.14).sin(), 0.22, bw * 0.11, bh * 0.024, cl_pink);
-            c.fluffy_cloud(w, 0.48 + 0.012 * (secs * 0.12).sin(), 0.11, bw * 0.09, bh * 0.02, cl_lav);
+            c.cloud_drift(w, 0.16, 0.21, 0.004, bw * 0.13, bh * 0.028, cl_lav);
+            c.cloud_drift(w, 0.78, 0.22, -0.0035, bw * 0.11, bh * 0.024, cl_pink);
+            c.cloud_drift(w, 0.48, 0.11, 0.0028, bw * 0.09, bh * 0.02, cl_lav);
+            c.birds_flock(w, 4, 0.24, 0.017, -1.0, 5.2, hsla(0.75, 0.28, if dark { 0.12 } else { 0.28 }, 0.48 * k), 823);
             // 2 lapis siluet bukit & cemara jauh di sudut bawah
             c.mountain_ridge(
                 w,
@@ -298,6 +293,7 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
             // Langit kutub tengah malam sangat dalam dengan bintang padat
             c.sky(w, hsla(0.64, 0.68, if dark { 0.11 } else { 0.44 }, if dark { 0.28 } else { 0.2 }), 0.85);
             c.stars_rich(w, 95, 0.62, 0.58, 825);
+            c.shooting_star(w, 11.0, hsla(0.46, 0.8, 0.88, 0.78 * k), 829);
             // 5 pita tirai aurora hijau-toska-biru-ungu-magenta + garis tirai vertikal tipis
             let bands = [(0.42f32, 0.02f32, 0.17f32), (0.49, 0.06, 0.19), (0.57, 0.04, 0.15), (0.74, 0.08, 0.17), (0.84, 0.11, 0.15)];
             for (j, (hue, base, thick)) in bands.into_iter().enumerate() {
@@ -349,6 +345,8 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
             c.water_shimmer(w, 0.14, 0.9, 0.98, 0.09, 9, hsla(0.45, 0.78, 0.58, 0.26 * k), 826);
             c.water_shimmer(w, 0.86, 0.9, 0.98, 0.09, 9, hsla(0.78, 0.72, 0.62, 0.24 * k), 827);
             c.water_shimmer(w, 0.5, 0.93, 0.98, 0.14, 6, hsla(0.5, 0.7, 0.58, 0.14 * k), 828);
+            // Kilau serpihan salju halus melayang di udara kutub
+            c.falling(w, 22, 0.018, 0.025, 0.75, 1.0, 0.014, hsla(0.48, 0.35, 0.94, 0.36 * k), 830);
         }
         Scene::Cloudy => {
             // Langit mendung lembut berlapis abu-biru
@@ -391,10 +389,9 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
             c.pine(w, 0.13, 0.14, cn);
             c.pine(w, 0.88, 0.15, cn);
             c.tree(w, 0.94, 0.19, tr, cn, 838);
-            // 2 burung terbang rendah di tepi kiri & kanan
+            // Kawanan burung melintas tenang di bawah langit mendung
             let bc = hsla(0.6, 0.16, if dark { 0.72 } else { 0.34 }, 0.42 * k);
-            c.bird(w, 0.14 + 0.025 * (secs * 0.3).sin(), 0.74, 5.0, 0.25 + 0.25 * (secs * 3.0).sin(), bc);
-            c.bird(w, 0.85 - 0.022 * (secs * 0.28).cos(), 0.76, 4.6, 0.25 + 0.25 * (secs * 2.8 + 1.2).sin(), bc);
+            c.birds_flock(w, 3, 0.24, 0.014, 1.0, 5.0, bc, 839);
             c.ground(w, hsla(0.6, 0.14, if dark { 0.24 } else { 0.54 }, if dark { 0.16 } else { 0.12 }), 0.09);
         }
         Scene::Thunderstorm => {
@@ -404,11 +401,11 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
             let cl_top = hsla(0.63, 0.22, if dark { 0.32 } else { 0.48 }, if dark { 0.28 } else { 0.2 });
             let cl_base = hsla(0.64, 0.26, if dark { 0.2 } else { 0.36 }, if dark { 0.34 } else { 0.22 });
             for i in 0..7u32 {
-                let fx = (rnd(i, 841) * 1.15 - 0.07 + secs * 0.004) % 1.25 - 0.12;
+                let fx = (rnd(i, 841) * 1.15 - 0.07 + secs * 0.004).rem_euclid(1.25) - 0.12;
                 c.fluffy_cloud(w, fx, 0.04 + rnd(i, 842) * 0.05, bw * 0.14, bh * 0.058, cl_top);
             }
             for i in 0..6u32 {
-                let fx = (rnd(i, 843) * 1.15 - 0.07 + secs * 0.006) % 1.25 - 0.12;
+                let fx = (rnd(i, 843) * 1.15 - 0.07 + secs * 0.006).rem_euclid(1.25) - 0.12;
                 c.fluffy_cloud(w, fx, 0.09 + rnd(i, 844) * 0.04, bw * 0.15, bh * 0.052, cl_base);
             }
             // Kilat bercabang rinci, jarang & tenang (periode 6.5 detik, bukan strobo!)
@@ -560,10 +557,10 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
             // Langit biru sehabis hujan yang segar + 1 sisi awan hujan memudar + sinar matahari dari kanan atas
             c.sky(w, hsla(0.55, 0.68, if dark { 0.28 } else { 0.74 }, if dark { 0.22 } else { 0.17 }), 0.6);
             c.glow(w, c.p(0.9, 0.11), m * 0.18, hsla(0.13, 0.92, 0.82, 0.22 * k));
-            c.rays(w, 0.74, 3, 0.075, hsla(0.13, 0.85, 0.86, if dark { 0.06 } else { 0.045 }));
-            // Awan hujan kelabu memudar di sisi kiri atas
+            c.rays_from(w, 0.9, 0.11, -0.45, 0.48, 4, 0.42, hsla(0.13, 0.85, 0.86, if dark { 0.06 } else { 0.045 }));
+            // Awan hujan kelabu memudar melintas mulus di langit atas
             let rain_cl = hsla(0.6, 0.22, if dark { 0.42 } else { 0.62 }, if dark { 0.22 } else { 0.16 });
-            c.fluffy_cloud(w, 0.09 + 0.01 * (secs * 0.2).sin(), 0.11, bw * 0.11, bh * 0.042, rain_cl);
+            c.cloud_drift(w, 0.09, 0.11, 0.004, bw * 0.11, bh * 0.042, rain_cl);
             // Pelangi sekunder (double rainbow!) lebih samar dengan urutan warna terbalik di luar
             let hues = [0.0f32, 0.06, 0.14, 0.34, 0.52, 0.64, 0.78];
             for (j, hue) in hues.iter().rev().enumerate() {
@@ -589,11 +586,12 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
                     w.paint_path(path, col);
                 }
             }
-            // 3 gugus fluffy_cloud putih empuk di kedua ujung kaki pelangi
+            // 3 gugus awan putih empuk berarak mulus di langit sehabis hujan
             let cl = hsla(0.55, 0.16, if dark { 0.9 } else { 0.99 }, if dark { 0.26 } else { 0.21 });
-            c.fluffy_cloud(w, 0.07, 0.33, bw * 0.095, bh * 0.042, cl);
-            c.fluffy_cloud(w, 0.15, 0.36, bw * 0.075, bh * 0.032, cl);
-            c.fluffy_cloud(w, 0.92, 0.33, bw * 0.1, bh * 0.044, cl);
+            c.cloud_drift(w, 0.07, 0.33, 0.0038, bw * 0.095, bh * 0.042, cl);
+            c.cloud_drift(w, 0.15, 0.36, 0.0048, bw * 0.075, bh * 0.032, cl);
+            c.cloud_drift(w, 0.92, 0.33, 0.0034, bw * 0.1, bh * 0.044, cl);
+            c.birds_flock(w, 3, 0.18, 0.015, 1.0, 5.2, hsla(0.58, 0.24, if dark { 0.84 } else { 0.34 }, 0.44 * k), 863);
             // Bukit hijau basah & rumput berbunga di kiri/kanan bawah + titik gerimis terakhir berkilau
             c.mountain_ridge(
                 w,
@@ -607,12 +605,17 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
                 let fc = hsla([0.14, 0.92, 0.56, 0.78][(i % 4) as usize], 0.82, if dark { 0.74 } else { 0.6 }, 0.58 * k);
                 dot(w, c.p(fx, fy), 2.3, fc);
             }
-            // Titik gerimis terakhir berkilau turun pelan di tepi kiri
+            // 2 kupu-kupu ceria dekat tepi bawah
+            c.butterfly_small(w, 0.14 + 0.024 * (secs * 0.72).sin(), 0.84 + 0.018 * (secs * 1.15).cos(), 4.6, 0.4, hsla(0.14, 0.9, if dark { 0.74 } else { 0.56 }, 0.62 * k));
+            c.butterfly_small(w, 0.86 + 0.022 * (secs * 0.66 + 1.6).cos(), 0.85 + 0.016 * (secs * 1.05).sin(), 4.3, 2.0, hsla(0.86, 0.78, if dark { 0.76 } else { 0.58 }, 0.58 * k));
+            // Titik gerimis terakhir berkilau turun pelan di tepi kiri dengan fade halus di ujung
             for i in 0..16u32 {
                 let fx = 0.03 + rnd(i, 860) * 0.18;
-                let fy = (rnd(i, 861) + secs * (0.09 + rnd(i, 862) * 0.06)) % 0.76 + 0.12;
+                let ph = (rnd(i, 861) + secs * (0.09 + rnd(i, 862) * 0.06)).rem_euclid(1.0);
+                let fy = 0.12 + ph * 0.76;
+                let edge_fade = (ph * 6.0).min(1.0) * ((1.0 - ph) * 6.0).min(1.0);
                 let tw = 0.4 + 0.6 * (secs * 2.2 + i as f32).sin().abs();
-                dot(w, c.p(fx, fy), 1.2, hsla(0.54, 0.4, 0.94, 0.52 * tw * k));
+                dot(w, c.p(fx, fy), 1.2, hsla(0.54, 0.4, 0.94, 0.52 * tw * edge_fade * k));
             }
             c.ground(w, hsla(0.34, 0.48, if dark { 0.26 } else { 0.58 }, if dark { 0.18 } else { 0.13 }), 0.09);
         }
@@ -621,8 +624,9 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
             c.sky(w, hsla(0.58, 0.16, if dark { 0.36 } else { 0.68 }, if dark { 0.24 } else { 0.18 }), 0.7);
             let fog_hi = hsla(0.58, 0.12, if dark { 0.8 } else { 0.95 }, if dark { 0.18 } else { 0.16 });
             let fog_lo = hsla(0.59, 0.14, if dark { 0.72 } else { 0.9 }, if dark { 0.16 } else { 0.14 });
-            // Pita kabut atas
+            // Pita kabut atas + siluet burung meluncur pelan menembus kabut atas
             c.mist_band(w, 0.05, 0.01, 0.09, 0.14, fog_hi, 0.3);
+            c.birds_flock(w, 3, 0.19, 0.009, 1.0, 5.0, hsla(0.58, 0.18, if dark { 0.42 } else { 0.44 }, 0.24 * k), 865);
             c.mist_band(w, 0.15, 0.012, 0.085, -0.11, fog_lo, 2.4);
             // Kedalaman atmosferik 3 lapis cemara yang makin pudar masuk ke dalam kabut
             let p_far = hsla(0.58, 0.18, if dark { 0.42 } else { 0.56 }, 0.15 * k);
@@ -735,21 +739,26 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
             let dand = hsla(0.15, 0.15, if dark { 0.94 } else { 0.52 }, 0.56 * k);
             for i in 0..36u32 {
                 let spd = 0.075 + rnd(i, 872) * 0.07;
-                let fx = (rnd(i, 873) + secs * spd) % 1.12 - 0.06;
+                let fx = c.wrap_x(rnd(i, 873), spd, 0.06);
                 let base_y = rnd(i, 874);
                 let fy = (base_y + secs * 0.015 + 0.035 * (secs * 1.4 + i as f32).sin()).rem_euclid(1.0);
-                if fx > 0.24 && fx < 0.76 && fy > 0.26 && fy < 0.82 && i % 3 != 0 {
-                    continue;
-                }
+                // Memudar halus saat melintas kolom tengah (tanpa menghilang mendadak)
+                let dist_x = ((fx - 0.5).abs() - 0.20) / 0.08;
+                let dist_y = ((fy - 0.54).abs() - 0.24) / 0.08;
+                let mid_fade = if i % 3 == 0 {
+                    1.0
+                } else {
+                    dist_x.max(dist_y).clamp(0.18, 1.0)
+                };
                 let pt = c.p(fx, fy);
                 let ang = secs * (2.2 + rnd(i, 875) * 2.) + i as f32;
                 if i % 6 == 0 {
                     // Biji dandelion mungil
-                    dot(w, pt, 1.4, dand);
-                    c.star_sparkle(w, point(pt.x - px(3.), pt.y - px(2.)), 3.2, Hsla { a: 0.44 * k, ..dand });
+                    dot(w, pt, 1.4, Hsla { a: dand.a * mid_fade, ..dand });
+                    c.star_sparkle(w, point(pt.x - px(3.), pt.y - px(2.)), 3.2, Hsla { a: 0.44 * mid_fade * k, ..dand });
                 } else {
                     let col = if i % 3 == 0 { leaf_y } else { leaf_g };
-                    rot_ellipse(w, pt, 4.4, 2.0, ang, col);
+                    rot_ellipse(w, pt, 4.4, 2.0, ang, Hsla { a: col.a * mid_fade, ..col });
                 }
             }
             c.ground(w, hsla(0.34, 0.44, if dark { 0.24 } else { 0.54 }, if dark { 0.16 } else { 0.12 }), 0.09);
@@ -757,16 +766,15 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
         Scene::Snowstorm => {
             // Langit badai salju abu-biru dingin
             c.sky(w, hsla(0.59, 0.36, if dark { 0.24 } else { 0.68 }, if dark { 0.26 } else { 0.19 }), 0.7);
-            // 2 lapis pohon cemara bersalju dengan tutup salju tebal di tepi kiri & kanan
+            // 2 lapis pohon cemara bersalju berakar kokoh di tanah tepi kiri & kanan
             let pine_far = hsla(0.56, 0.24, if dark { 0.32 } else { 0.48 }, 0.26 * k);
             let pine_near = hsla(0.55, 0.28, if dark { 0.24 } else { 0.4 }, 0.4 * k);
             let snow_cap = Some(hsla(0.58, 0.2, if dark { 0.92 } else { 0.98 }, 0.55 * k));
-            let sw = 0.004 * (secs * 2.1).sin();
             for (fx, h) in [(0.165f32, 0.16f32), (0.835, 0.17)] {
-                c.pine_detailed(w, fx + sw * 0.5, h, pine_far, snow_cap);
+                c.pine_detailed(w, fx, h, pine_far, snow_cap);
             }
             for (fx, h) in [(0.04f32, 0.24f32), (0.105, 0.19), (0.895, 0.2), (0.96, 0.25)] {
-                c.pine_detailed(w, fx + sw, h, pine_near, snow_cap);
+                c.pine_detailed(w, fx, h, pine_near, snow_cap);
             }
             // Gundukan salju bergelombang di bawah + hembusan kabut salju miring
             c.mountain_ridge(
@@ -777,19 +785,27 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
             );
             c.mist_band(w, 0.82, 0.012, 0.12, 0.55, hsla(0.58, 0.18, if dark { 0.88 } else { 0.98 }, if dark { 0.18 } else { 0.16 }), 0.6);
             c.mist_band(w, 0.12, 0.01, 0.08, 0.48, hsla(0.58, 0.18, if dark { 0.82 } else { 0.96 }, if dark { 0.14 } else { 0.12 }), 2.3);
-            // Lampu lentera jalan kecil redup di sudut kiri bawah menyala hangat di tengah badai
+            // Lampu lentera jalan kecil redup tersambung rantai/braket ke lengan tiang di sudut kiri bawah
             let post_x = 0.145;
+            let post_col = hsla(0.6, 0.2, if dark { 0.24 } else { 0.34 }, 0.52 * k);
             let mut post = PathBuilder::stroke(px(2.4));
             post.move_to(c.p(post_x, 0.98));
             post.line_to(c.p(post_x, 0.82));
             post.line_to(c.p(post_x + 0.022, 0.82));
             if let Ok(path) = post.build() {
-                w.paint_path(path, hsla(0.6, 0.2, if dark { 0.24 } else { 0.34 }, 0.52 * k));
+                w.paint_path(path, post_col);
             }
             let lantern_pt = c.p(post_x + 0.022, 0.836);
+            let mut chain = PathBuilder::stroke(px(1.4));
+            chain.move_to(c.p(post_x + 0.022, 0.82));
+            chain.line_to(point(lantern_pt.x, lantern_pt.y - px(3.)));
+            if let Ok(path) = chain.build() {
+                w.paint_path(path, post_col);
+            }
             let warm = hsla(0.1, 0.92, if dark { 0.72 } else { 0.6 }, 1.);
             let flick = 0.88 + 0.12 * (secs * 3.1).sin();
             c.glow(w, lantern_pt, m * 0.095, Hsla { a: 0.3 * flick * k, ..warm });
+            poly(w, &[point(lantern_pt.x - px(4.5), lantern_pt.y - px(2.5)), point(lantern_pt.x, lantern_pt.y - px(5.5)), point(lantern_pt.x + px(4.5), lantern_pt.y - px(2.5))], post_col);
             dot(w, lantern_pt, 3.2, Hsla { a: 0.84 * flick * k, ..warm });
             // 2 lapis keping salju miring cepat (butiran halus jauh + serpihan kristal dekat)
             let flake_far = if dark { hsla(0.58, 0.18, 0.94, 0.38 * k) } else { hsla(0.58, 0.28, 0.54, 0.32 * k) };
@@ -821,6 +837,11 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
             c.ground(w, hsla(0.05, 0.82, if dark { 0.42 } else { 0.62 }, if dark { 0.22 } else { 0.16 }), 0.2);
             c.glow_ellipse(w, c.p(0.5, 0.98), bw * 0.52, bh * 0.08, hsla(0.07, 0.88, 0.58, if dark { 0.14 } else { 0.1 }));
             c.stars_rich(w, 72, 0.62, 0.52, 885);
+            c.shooting_star(w, 12.5, hsla(0.12, 0.7, 0.92, 0.75 * k), 887);
+            let ecl_cl = hsla(0.68, 0.34, if dark { 0.24 } else { 0.48 }, 0.16 * k);
+            c.cloud_drift(w, 0.22, 0.24, 0.0035, bw * 0.11, bh * 0.026, ecl_cl);
+            c.cloud_drift(w, 0.72, 0.26, 0.0028, bw * 0.095, bh * 0.022, ecl_cl);
+            c.birds_flock(w, 4, 0.32, 0.018, -1.0, 4.8, hsla(0.68, 0.26, if dark { 0.12 } else { 0.28 }, 0.42 * k), 889);
             // Piringan Matahari tertutup Bulan di kanan atas: korona streamer horizontal + berkas korona + cincin berlian
             let ec = c.p(0.85, 0.17);
             let r = m * 0.052;
@@ -864,6 +885,7 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
             // Langit malam gelap bertabur bintang sangat jelas
             c.sky(w, hsla(0.68, 0.48, if dark { 0.12 } else { 0.44 }, if dark { 0.26 } else { 0.19 }), 0.78);
             c.stars_rich(w, 90, 0.65, 0.62, 888);
+            c.shooting_star(w, 11.5, hsla(0.08, 0.65, 0.9, 0.74 * k), 891);
             // Bulan Darah (Blood Moon) rinci di kanan atas
             let mc = c.p(0.85, 0.17);
             let r = m * 0.056;
@@ -879,16 +901,17 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
             }
             // Tepi sabit tipis oranye-emas (penumbra) di sisi kiri-atas piringan
             arc_stroke(w, mc, r * 0.98, r * 0.98, PI * 0.88, PI * 1.62, 0., 2.2, hsla(0.09, 0.94, 0.72, 0.62 * k));
-            // Awan tipis kelabu-merah melintas pelan di depan sebagian bulan
-            c.fluffy_cloud(
+            // Awan tipis kelabu-merah melintas mulus di langit gerhana bulan
+            c.cloud_drift(
                 w,
-                0.81 + 0.03 * (secs * 0.16).sin(),
+                0.81,
                 0.215,
+                0.004,
                 bw * 0.095,
                 bh * 0.024,
                 hsla(0.02, 0.28, if dark { 0.32 } else { 0.54 }, if dark { 0.28 } else { 0.18 }),
             );
-            // Siluet bukit & cemara tenang di tepi bawah + 2 kelelawar/burung malam jauh
+            // Siluet bukit & cemara tenang di tepi bawah + kawanan burung/kelelawar malam melintas mulus
             c.mountain_ridge(
                 w,
                 &[(0., 0.88), (0.12, 0.83), (0.25, 0.92), (0.55, 0.95), (0.8, 0.91), (0.93, 0.84), (1., 0.88)],
@@ -900,11 +923,7 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
                 c.pine(w, fx, h, pine_c);
             }
             let bat_c = hsla(0.7, 0.22, if dark { 0.1 } else { 0.26 }, 0.52 * k);
-            for i in 0..2u32 {
-                let bx = 0.12 + i as f32 * 0.055 + 0.024 * (secs * 0.45 + i as f32 * 1.4).sin();
-                let by = 0.18 + i as f32 * 0.038 + 0.01 * (secs * 1.1 + i as f32).cos();
-                c.bird(w, bx, by, 5.8 - i as f32 * 0.8, 0.35 + 0.32 * (secs * 4.2 + i as f32).sin(), bat_c);
-            }
+            c.birds_flock(w, 3, 0.20, 0.017, 1.0, 5.5, bat_c, 890);
             c.ground(w, hsla(0.02, 0.4, if dark { 0.16 } else { 0.44 }, if dark { 0.18 } else { 0.13 }), 0.09);
         }
         Scene::Heatwave => {
@@ -916,8 +935,10 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
             let r = m * 0.064;
             let sun_col = hsla(0.12, 0.96, 0.62, 0.6 * k);
             c.glow(w, sun_pt, r * 3.8, hsla(0.08, 0.94, 0.6, 0.24 * k));
-            c.rays(w, 0.7, 3, 0.085, hsla(0.11, 0.92, 0.76, if dark { 0.07 } else { 0.05 }));
+            c.rays_from(w, 0.86, 0.15, -0.45, 0.48, 4, 0.48, hsla(0.11, 0.92, 0.76, if dark { 0.07 } else { 0.05 }));
             c.sun_orb(w, 0.86, 0.15, r, sun_col);
+            // Elang/burung gurun melayang tenang di langit terik
+            c.birds_flock(w, 2, 0.24, 0.011, -1.0, 6.8, hsla(0.07, 0.38, if dark { 0.24 } else { 0.3 }, 0.48 * k), 894);
             for ring in 0..2 {
                 let ph = (secs * 0.24 + ring as f32 * 0.5) % 1.0;
                 let rr = r * (1.15 + ph * 1.65);
@@ -1053,6 +1074,12 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
             if let Ok(path) = veins.build() {
                 w.paint_path(path, Hsla { a: 0.52 * k, ..leaf_hi });
             }
+            // 2 kupu-kupu musim semi melintas mulus & kawanan burung kecil lembut
+            let bf1_x = c.wrap_x(0.18, 0.014, 0.06);
+            let bf2_x = c.wrap_x(0.72, -0.012, 0.06);
+            c.butterfly_small(w, bf1_x, 0.28 + 0.024 * (secs * 1.1).sin(), 4.6, 0.4, hsla(0.14, 0.88, if dark { 0.74 } else { 0.56 }, 0.58 * k));
+            c.butterfly_small(w, bf2_x, 0.22 + 0.02 * (secs * 0.95 + 1.4).cos(), 4.2, 2.2, hsla(0.52, 0.82, if dark { 0.76 } else { 0.54 }, 0.54 * k));
+            c.birds_flock(w, 3, 0.15, 0.013, 1.0, 4.8, hsla(0.45, 0.26, if dark { 0.82 } else { 0.34 }, 0.38 * k), 895);
             // Serbuk embun pagi naik
             c.rising(w, 24, 0.015, 0.024, 0.9, 1.4, Hsla { a: 0.46 * k, ..dew_c }, 895);
             c.ground(w, hsla(0.36, 0.48, if dark { 0.24 } else { 0.58 }, if dark { 0.18 } else { 0.13 }), 0.09);
@@ -1061,6 +1088,7 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
             // Langit malam biru-perak jernih bertabur bintang
             c.sky(w, hsla(0.64, 0.54, if dark { 0.14 } else { 0.48 }, if dark { 0.26 } else { 0.19 }), 0.78);
             c.stars_rich(w, 78, 0.58, 0.52, 896);
+            c.shooting_star(w, 12.0, c.star_col, 899);
             // Bulan Purnama super rinci di kiri atas (halo perak luas + moon_detailed + maria & rim kawah)
             let mc = c.p(0.15, 0.17);
             let mr = m * 0.064;
@@ -1092,23 +1120,21 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
             c.ground(w, hsla(0.64, 0.42, if dark { 0.15 } else { 0.44 }, if dark { 0.24 } else { 0.16 }), 0.12);
             c.glow_ellipse(w, c.p(0.15, 0.94), bw * 0.085, bh * 0.032, hsla(0.13, 0.35, 0.88, 0.2 * k));
             c.water_shimmer(w, 0.15, 0.89, 0.985, 0.055, 11, hsla(0.13, 0.35, if dark { 0.92 } else { 0.76 }, 0.46 * k), 897);
-            // Siluet 1 burung hantu/kelelawar jauh di kanan atas
-            let owl_x = 0.86 - 0.04 * (secs * 0.32).sin();
-            let owl_y = 0.17 + 0.014 * (secs * 0.7).cos();
-            c.bird(w, owl_x, owl_y, 6.8, 0.28 + 0.28 * (secs * 2.9).sin(), hsla(0.65, 0.25, if dark { 0.12 } else { 0.28 }, 0.54 * k));
+            // Burung malam/hantu melintas tenang di langit purnama
+            c.birds_flock(w, 2, 0.18, 0.015, -1.0, 6.5, hsla(0.65, 0.25, if dark { 0.12 } else { 0.28 }, 0.54 * k), 898);
         }
         Scene::StarryRain => {
-            // Langit malam dongeng ungu-biru tua bertabur bintang
+            // Langit malam dongeng ungu-biru tua bertabur bintang + bintang jatuh
             c.sky(w, hsla(0.7, 0.58, if dark { 0.14 } else { 0.46 }, if dark { 0.26 } else { 0.19 }), 0.78);
             c.stars_rich(w, 68, 0.62, 0.5, 900);
-            // 2 gugus awan malam lembut di sudut atas yang "menjatuhkan" hujan cahaya bintang
+            c.shooting_star(w, 10.5, hsla(0.13, 0.85, 0.86, 0.78 * k), 909);
+            // 2 gugus awan malam lembut melintas mulus di langit atas
             let cl_night = hsla(0.72, 0.38, if dark { 0.26 } else { 0.52 }, if dark { 0.3 } else { 0.19 });
             let cl_edge = hsla(0.13, 0.85, 0.74, if dark { 0.2 } else { 0.14 });
-            for (fx, fy, rx) in [(0.13f32, 0.12f32, 0.12f32), (0.87, 0.13, 0.12)] {
-                let dx = 0.012 * (secs * 0.18 + fx * 6.).sin();
-                c.fluffy_cloud(w, fx + dx, fy, bw * rx, bh * 0.04, cl_night);
-                c.fluffy_cloud(w, fx + dx, fy + 0.015, bw * rx * 0.8, bh * 0.02, cl_edge);
-            }
+            c.cloud_drift(w, 0.13, 0.12, 0.0036, bw * 0.12, bh * 0.04, cl_night);
+            c.cloud_drift(w, 0.87, 0.13, 0.003, bw * 0.12, bh * 0.04, cl_night);
+            c.cloud_drift(w, 0.13, 0.135, 0.0036, bw * 0.12, bh * 0.02, cl_edge);
+            c.cloud_drift(w, 0.87, 0.145, 0.003, bw * 0.12, bh * 0.02, cl_edge);
             // Puluhan tetes cahaya bintang emas & perak-biru jatuh perlahan dengan ekor berkilau
             let gold = hsla(0.13, 0.9, if dark { 0.78 } else { 0.54 }, 1.);
             let silver = hsla(0.58, 0.65, if dark { 0.86 } else { 0.56 }, 1.);
@@ -1175,9 +1201,12 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
             c.ground(w, hsla(0.7, 0.42, if dark { 0.16 } else { 0.46 }, if dark { 0.18 } else { 0.13 }), 0.09);
         }
         Scene::ZenGarden => {
-            // Adegan DIAM (animated() == false): langit krem-batu pagi Jepang yang amat tenang
+            // Taman Zen tenang nan hidup: langit krem-batu pagi Jepang + awan lembut berarak
             c.sky(w, hsla(0.11, 0.24, if dark { 0.22 } else { 0.78 }, if dark { 0.2 } else { 0.16 }), 0.56);
             c.ground(w, hsla(0.1, 0.24, if dark { 0.3 } else { 0.74 }, if dark { 0.2 } else { 0.16 }), 0.24);
+            let zcld = hsla(0.11, 0.2, if dark { 0.78 } else { 0.96 }, if dark { 0.14 } else { 0.2 });
+            c.cloud_drift(w, 0.22, 0.12, 0.0028, bw * 0.1, bh * 0.024, zcld);
+            c.cloud_drift(w, 0.7, 0.17, 0.0022, bw * 0.085, bh * 0.02, Hsla { a: zcld.a * 0.8, ..zcld });
             // Taman pasir Zen (Karesansui): 7 garis sisir pasir melengkung sejajar + bayangan alur halus
             let rake_main = hsla(0.1, 0.22, if dark { 0.54 } else { 0.52 }, 0.24 * k);
             let rake_hi = hsla(0.11, 0.26, if dark { 0.72 } else { 0.92 }, 0.16 * k);
@@ -1320,6 +1349,9 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
                 };
                 star_poly(w, c.p(lx, ly), sz, sz * 0.34, 5, rot, col);
             }
+            // Daun maple gugur sesekali & debu cahaya hangat melayang pelan di taman Zen
+            c.petals(w, 10, hsla(0.02, 0.78, if dark { 0.58 } else { 0.5 }, 0.44 * k), 915);
+            c.rising(w, 12, 0.008, 0.014, 0.8, 1.2, hsla(0.12, 0.65, 0.84, 0.34 * k), 916);
         }
         _ => return false,
     }

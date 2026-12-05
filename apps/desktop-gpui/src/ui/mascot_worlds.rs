@@ -1,7 +1,7 @@
 //! Maskot baru kategori Negara, Wisata, Sejarah, Kartun, Fantasi & Relaksasi (25 maskot).
 //! Semua wajah & mata diposisikan pada fy < 0.55 agar selalu tampak di atas composer.
 use super::super::backdrop::{dot, ellipse, poly};
-use super::{eye_open, MCtx, Mascot};
+use super::{MCtx, Mascot};
 use gpui::{fill, hsla, point, px, size, Bounds, Hsla, PathBuilder, Pixels, Point, Window};
 
 fn stroke_line(w: &mut Window, a: Point<Pixels>, b: Point<Pixels>, width: f32, col: Hsla) {
@@ -154,7 +154,9 @@ pub(super) fn paint(kind: Mascot, m: &MCtx, w: &mut Window) -> bool {
             let ring = hsla(0.54, 0.85, 0.60, 1.0);
             let flap = 0.04 * (secs * 2.1).sin();
 
-            m.wings(w, sway, 0.58, flap, black);
+            // Sayap sejajar badan yang bergeser ke fx = 0.45
+            poly(w, &[c(0.24, 0.58), c(0.14, 0.78 + flap), c(0.28, 0.76)], black);
+            poly(w, &[c(0.66, 0.58), c(0.76, 0.78 + flap), c(0.62, 0.76)], black);
             ellipse(w, c(0.45, 0.70), bw * 0.22, s * 0.32, black);
             ellipse(w, c(0.46, 0.62), bw * 0.15, s * 0.18, chest);
             ellipse(w, c(0.44, 0.41), bw * 0.19, s * 0.18, black);
@@ -179,7 +181,7 @@ pub(super) fn paint(kind: Mascot, m: &MCtx, w: &mut Window) -> bool {
             stroke_line(w, c(0.51, 0.44), c(0.83, 0.46), 1.2, hsla(0.0, 0.0, 0.10, 0.65));
 
             // Mata berlingkar biru-cerah
-            let open = eye_open(secs, 0.66);
+            let open = m.eye_open(0.66);
             dot(w, c(0.43, 0.39), s * 0.065, ring);
             if open > 0.35 {
                 ellipse(w, c(0.43, 0.39), s * 0.040, s * 0.044 * open, hsla(0.0, 0.0, 0.08, 1.0));
@@ -363,16 +365,16 @@ pub(super) fn paint(kind: Mascot, m: &MCtx, w: &mut Window) -> bool {
                 dot(w, c(fx, fy + bob), s * r, pore);
             }
 
-            // Kerah putih + dasi merah + sedikit celana cokelat di bawah
-            rect_centered(w, c(0.50, 0.65 + bob), bw * 0.48, s * 0.10, 2.0, white);
-            rect_centered(w, c(0.50, 0.74 + bob), bw * 0.48, s * 0.10, 2.0, hsla(0.08, 0.55, 0.34, 1.0));
-            poly(w, &[c(0.36, 0.60 + bob), c(0.46, 0.60 + bob), c(0.42, 0.66 + bob)], white);
-            poly(w, &[c(0.54, 0.60 + bob), c(0.64, 0.60 + bob), c(0.58, 0.66 + bob)], white);
-            poly(w, &[c(0.47, 0.60 + bob), c(0.53, 0.60 + bob), c(0.50, 0.68 + bob)], red);
-            dot(w, c(0.50, 0.61 + bob), s * 0.022, red);
+            // Kerah putih + dasi merah + sedikit celana cokelat terlihat jelas di atas tepi composer
+            rect_centered(w, c(0.50, 0.61 + bob), bw * 0.48, s * 0.08, 2.0, white);
+            rect_centered(w, c(0.50, 0.68 + bob), bw * 0.48, s * 0.09, 2.0, hsla(0.08, 0.55, 0.34, 1.0));
+            poly(w, &[c(0.36, 0.57 + bob), c(0.46, 0.57 + bob), c(0.42, 0.62 + bob)], white);
+            poly(w, &[c(0.54, 0.57 + bob), c(0.64, 0.57 + bob), c(0.58, 0.62 + bob)], white);
+            poly(w, &[c(0.47, 0.57 + bob), c(0.53, 0.57 + bob), c(0.50, 0.64 + bob)], red);
+            dot(w, c(0.50, 0.58 + bob), s * 0.022, red);
 
             // 2 mata bundar biru besar + 3 bulu mata kecil di atas masing-masing mata
-            let open = eye_open(secs, 1.51);
+            let open = m.eye_open(1.51);
             for fx in [0.41f32, 0.59] {
                 for l in [-0.032f32, 0.0, 0.032] {
                     stroke_line(w, c(fx + l, 0.30 + bob), c(fx + l * 1.35, 0.25 + bob), 1.3, ink);
@@ -440,7 +442,7 @@ pub(super) fn paint(kind: Mascot, m: &MCtx, w: &mut Window) -> bool {
             rect_centered(w, c(0.50, 0.38), bw * 0.46, s * 0.065, 1.0, strap);
 
             // 2 bingkai kacamata goggle bulat abu-perak besar + mata cokelat berkedip
-            let open = eye_open(secs, 1.68);
+            let open = m.eye_open(1.68);
             for fx in [0.405f32, 0.595] {
                 let pt = c(fx, 0.38);
                 dot(w, pt, s * 0.115, silver);
@@ -506,7 +508,7 @@ pub(super) fn paint(kind: Mascot, m: &MCtx, w: &mut Window) -> bool {
             }
 
             // 2 mata putih lancip besar berbingkai hitam tebal (menyipit halus saat berkedip)
-            let open = eye_open(secs, 1.85);
+            let open = m.eye_open(1.85);
             let h_scale = if open < 0.35 { 0.35 } else { 1.0 };
             for dir in [-1.0f32, 1.0] {
                 let top_out = 0.38 - 0.08 * h_scale;
@@ -596,7 +598,7 @@ pub(super) fn paint(kind: Mascot, m: &MCtx, w: &mut Window) -> bool {
             dot(w, c(0.41, 0.39), s * 0.056, hat);
 
             // Mata kanan berkedip ceria!
-            let open = eye_open(secs, 2.19);
+            let open = m.eye_open(2.19);
             let rpt = c(0.59, 0.39);
             dot(w, rpt, s * 0.055, hsla(0.0, 0.0, 0.98, 1.0));
             if open > 0.35 {
@@ -636,7 +638,7 @@ pub(super) fn paint(kind: Mascot, m: &MCtx, w: &mut Window) -> bool {
             rect_centered(w, c(0.50, 0.41), bw * 0.38, s * 0.24, 0.0, screen);
 
             // 2 mata kotak cyan berkilau (berkedip pipih)
-            let open = eye_open(secs, 2.36);
+            let open = m.eye_open(2.36);
             let eh = if open > 0.35 { s * 0.080 } else { s * 0.022 };
             for fx in [0.41f32, 0.59] {
                 rect_centered(w, c(fx, 0.38), bw * 0.085, eh, 0.0, cyan);
@@ -681,7 +683,7 @@ pub(super) fn paint(kind: Mascot, m: &MCtx, w: &mut Window) -> bool {
             }
 
             // Mata bundar putih-hitam besar ramah
-            let open = eye_open(secs, 2.53);
+            let open = m.eye_open(2.53);
             for fx in [0.395f32, 0.605] {
                 let pt = c(fx, 0.41);
                 dot(w, pt, s * 0.062, white);
@@ -724,7 +726,7 @@ pub(super) fn paint(kind: Mascot, m: &MCtx, w: &mut Window) -> bool {
             ellipse(w, c(0.50, 0.43), bw * 0.22, s * 0.19, fur);
 
             // Mata anime besar berkilau biru-ungu + 2 highlight putih
-            let open = eye_open(secs, 2.70);
+            let open = m.eye_open(2.70);
             for fx in [0.40f32, 0.60] {
                 let pt = c(fx, 0.41);
                 if open > 0.35 {
@@ -791,7 +793,7 @@ pub(super) fn paint(kind: Mascot, m: &MCtx, w: &mut Window) -> bool {
 
             // Mata visor cyan menyala (berkedip halus)
             poly(w, &[c(0.34, 0.37), c(0.66, 0.37), c(0.62, 0.45), c(0.38, 0.45)], visor_bg);
-            let open = eye_open(secs, 2.87);
+            let open = m.eye_open(2.87);
             let eye_col = Hsla { a: if open > 0.35 { glow } else { 0.25 }, ..cyan };
             poly(w, &[c(0.37, 0.39), c(0.48, 0.41), c(0.46, 0.44), c(0.38, 0.43)], eye_col);
             poly(w, &[c(0.63, 0.39), c(0.52, 0.41), c(0.54, 0.44), c(0.62, 0.43)], eye_col);
@@ -830,7 +832,7 @@ pub(super) fn paint(kind: Mascot, m: &MCtx, w: &mut Window) -> bool {
             poly(w, &[c(0.34, 0.45), c(0.66, 0.45), c(0.50, 0.56)], fur);
 
             // Kacamata visor neon magenta-cyan berkilau
-            let open = eye_open(secs, 3.04);
+            let open = m.eye_open(3.04);
             let visor_a = if open > 0.35 { 0.92 } else { 0.45 };
             rect_centered(w, c(0.50, 0.40), bw * 0.38, s * 0.11, 5.0, hsla(0.72, 0.40, 0.12, 1.0));
             rect_centered(w, c(0.415, 0.40), bw * 0.17, s * 0.075, 3.0, Hsla { a: visor_a, ..cyan });
@@ -866,7 +868,7 @@ pub(super) fn paint(kind: Mascot, m: &MCtx, w: &mut Window) -> bool {
 
             // Tali & goggle kuningan berkilau lensa toska
             rect_centered(w, c(0.50, 0.39), bw * 0.44, s * 0.055, 1.0, strap);
-            let open = eye_open(secs, 3.21);
+            let open = m.eye_open(3.21);
             for fx in [0.405f32, 0.595] {
                 let pt = c(fx, 0.39);
                 dot(w, pt, s * 0.102, brass);
@@ -1009,20 +1011,20 @@ pub(super) fn paint(kind: Mascot, m: &MCtx, w: &mut Window) -> bool {
             m.smile(w, sway, 0.50, 0.515, 0.080, 0.032);
             m.eyes(w, sway, 0.41, 0.59, 0.38, s * 0.036, 3.72, None);
 
-            // Tali merah & lonceng sapi emas berayun kecil di leher
+            // Tali merah & lonceng sapi emas berayun kecil di leher (terlihat utuh di atas composer)
             let swing = 0.015 * (secs * 2.2).sin();
-            stroke_curve(w, c(0.32, 0.58), c(0.68, 0.58), c(0.50, 0.64), 3.4, red);
+            stroke_curve(w, c(0.32, 0.54), c(0.68, 0.54), c(0.50, 0.59), 3.4, red);
             poly(
                 w,
                 &[
-                    c(0.465 + swing, 0.61),
-                    c(0.535 + swing, 0.61),
-                    c(0.56 + swing, 0.70),
-                    c(0.44 + swing, 0.70),
+                    c(0.465 + swing, 0.56),
+                    c(0.535 + swing, 0.56),
+                    c(0.56 + swing, 0.635),
+                    c(0.44 + swing, 0.635),
                 ],
                 gold,
             );
-            dot(w, c(0.50 + swing, 0.71), s * 0.022, hsla(0.10, 0.72, 0.38, 1.0));
+            dot(w, c(0.50 + swing, 0.645), s * 0.02, hsla(0.10, 0.72, 0.38, 1.0));
         }
 
         // 23. Anjing St. Bernard cokelat-putih + topeng bulu ramah + tong kayu palang putih di leher
@@ -1052,14 +1054,14 @@ pub(super) fn paint(kind: Mascot, m: &MCtx, w: &mut Window) -> bool {
             m.smile(w, sway, 0.50, 0.515, 0.070, 0.030);
             m.blush(w, sway, 0.34, 0.66, 0.48, s * 0.028);
 
-            // Kalung & tong kayu mini bertanda palang putih
-            stroke_curve(w, c(0.33, 0.58), c(0.67, 0.58), c(0.50, 0.64), 3.2, red);
-            rect_centered(w, c(0.50, 0.64), bw * 0.18, s * 0.10, 4.0, barrel);
-            stroke_line(w, c(0.44, 0.59), c(0.44, 0.69), 1.4, mask);
-            stroke_line(w, c(0.56, 0.59), c(0.56, 0.69), 1.4, mask);
+            // Kalung & tong kayu mini bertanda palang putih (utuh di atas tepi composer)
+            stroke_curve(w, c(0.33, 0.55), c(0.67, 0.55), c(0.50, 0.60), 3.2, red);
+            rect_centered(w, c(0.50, 0.60), bw * 0.18, s * 0.09, 4.0, barrel);
+            stroke_line(w, c(0.44, 0.555), c(0.44, 0.645), 1.4, mask);
+            stroke_line(w, c(0.56, 0.555), c(0.56, 0.645), 1.4, mask);
             // Palang putih jelas di tengah tong
-            stroke_line(w, c(0.50, 0.61), c(0.50, 0.67), 2.2, white);
-            stroke_line(w, c(0.47, 0.64), c(0.53, 0.64), 2.2, white);
+            stroke_line(w, c(0.50, 0.572), c(0.50, 0.628), 2.2, white);
+            stroke_line(w, c(0.47, 0.60), c(0.53, 0.60), 2.2, white);
         }
 
         // 24. Sapi Highland Skotlandia berbulu tembaga gondrong + poni tebal + tanduk melengkung krem

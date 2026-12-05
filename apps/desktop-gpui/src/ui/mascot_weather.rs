@@ -21,7 +21,8 @@ pub(super) fn paint(kind: Mascot, m: &MCtx, w: &mut Window) -> bool {
         Mascot::Chick => {
             let yellow = hsla(0.13, 0.92, if dark { 0.66 } else { 0.58 }, 1.);
             let bob = 0.018 * (secs * 2.2).sin();
-            m.crest(w, sway, yellow);
+            poly(w, &[c(0.44, 0.27 + bob), c(0.48, 0.12 + bob), c(0.53, 0.26 + bob)], yellow);
+            poly(w, &[c(0.49, 0.26 + bob), c(0.55, 0.14 + bob), c(0.58, 0.28 + bob)], yellow);
             ellipse(w, c(0.5, 0.62 + bob), bw * 0.24, s * 0.32, yellow);
             ellipse(w, c(0.5, 0.42 + bob), bw * 0.2, s * 0.2, yellow);
             m.eyes(w, sway, 0.42, 0.58, 0.4 + bob, s * 0.038, 0.7, None);
@@ -62,7 +63,7 @@ pub(super) fn paint(kind: Mascot, m: &MCtx, w: &mut Window) -> bool {
             let fluff = hsla(0.13, 0.25, 0.92, 1.);
             let fl = 0.05 * (secs * 2.5).sin();
             ellipse(w, c(0.24, 0.46 + fl), bw * 0.18, s * 0.14, mint);
-            ellipse(w, c(0.76, 0.46 - fl), bw * 0.18, s * 0.14, mint);
+            ellipse(w, c(0.76, 0.46 + fl), bw * 0.18, s * 0.14, mint);
             ellipse(w, c(0.5, 0.62), bw * 0.18, s * 0.28, fluff);
             ellipse(w, c(0.5, 0.42), bw * 0.17, s * 0.16, fluff);
             for dir in [-1.0f32, 1.0] {
@@ -113,6 +114,7 @@ pub(super) fn paint(kind: Mascot, m: &MCtx, w: &mut Window) -> bool {
             dot(w, c(0.36, 0.64), s * 0.22, shell);
             dot(w, c(0.36, 0.64), s * 0.11, spiral);
             ellipse(w, c(0.62, 0.64), bw * 0.2, s * 0.22, body);
+            let open_sn = m.eye_open(2.4);
             for fx in [0.56f32, 0.68] {
                 let mut pb = PathBuilder::stroke(px(2.5));
                 pb.move_to(c(fx, 0.5));
@@ -121,7 +123,11 @@ pub(super) fn paint(kind: Mascot, m: &MCtx, w: &mut Window) -> bool {
                     w.paint_path(path, body);
                 }
                 dot(w, c(fx, 0.28), s * 0.055, hsla(0., 0., 0.98, 1.));
-                dot(w, c(fx, 0.28), s * 0.028, hsla(0., 0., 0.1, 1.));
+                if open_sn > 0.35 {
+                    ellipse(w, c(fx + m.look_dx() * 0.5, 0.28 + m.look_dy() * 0.5), s * 0.028, s * 0.03 * open_sn, hsla(0., 0., 0.1, 1.));
+                } else {
+                    m.closed_eye(w, c(fx, 0.28), s * 0.034, hsla(0., 0., 0.12, 1.));
+                }
             }
             m.smile(w, sway, 0.62, 0.54, 0.08, 0.04);
         }
@@ -240,7 +246,7 @@ pub(super) fn paint(kind: Mascot, m: &MCtx, w: &mut Window) -> bool {
             let face = hsla(0.1, 0.3, 0.84, 1.);
             let mask = hsla(0.07, 0.32, 0.32, 1.);
             let slow_sway = 0.01 * (secs * 0.5).sin();
-            let cs = |fx: f32, fy: f32| m.p(fx + slow_sway, fy);
+            let cs = |fx: f32, fy: f32| m.p(fx + slow_sway * (1. - fy), fy);
             ellipse(w, cs(0.5, 0.7), bw * 0.24, s * 0.32, fur);
             ellipse(w, cs(0.5, 0.44), bw * 0.22, s * 0.2, fur);
             ellipse(w, cs(0.5, 0.46), bw * 0.18, s * 0.16, face);

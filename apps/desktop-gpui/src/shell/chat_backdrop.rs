@@ -24,12 +24,13 @@ pub struct ChatBackdrop {
     clock: f32,
     last: Instant,
     pending: bool,
+    life: mascot::MascotLife,
 }
 
 impl ChatBackdrop {
     pub fn new(layer: Layer, cx: &mut Context<Self>) -> Self {
         cx.observe(&SettingsStore::global(cx), |_, _, cx| cx.notify()).detach();
-        Self { layer, clock: 0., last: Instant::now(), pending: false }
+        Self { layer, clock: 0., last: Instant::now(), pending: false, life: mascot::MascotLife::new(fresh_seed()) }
     }
 
     fn resolve(cx: &gpui::App) -> (Option<Scene>, Option<Mascot>, u32) {
@@ -188,9 +189,8 @@ impl Render for ChatBackdrop {
             _ => return div().into_any_element(),
         };
         let now = Instant::now();
-        if window.is_window_active() {
-            self.clock += (now - self.last).as_secs_f32().min(0.25);
-        }
+        let dt = if window.is_window_active() { (now - self.last).as_secs_f32().min(0.25) } else { 0. };
+        self.clock += dt;
         self.last = now;
         // Mode Hemat: bingkai diam pada detik tetap agar adegan tetap terlihat utuh.
         let secs = if animate { self.clock + 3.0 } else { 3.0 };
@@ -228,10 +228,12 @@ impl Render for ChatBackdrop {
                     .into_any_element()
             }
             (Layer::Mascot, _, Some(m)) => {
-                // Mengintip dari balik tepi atas composer: digambar di atas panel chat tetapi dipotong tepat di tepi
-                // atas pembungkus composer, sehingga badan bawahnya tetap tampak "di balik" composer.
+                // Mengintip & hidup di sepanjang tepi atas composer (jalan-jalan, makan, minum, tidur, bermain, musik, membaca).
+                // Dipotong tepat di tepi atas composer (`ay0`) sehingga kaki/badan bawah tampak di balik composer,
+                // sementara partikel (Zzz, not musik, kupu-kupu, uap) bebas mengapung ke atas.
+                let (pos_x, pose) = self.life.advance(dt, m, animate);
                 let (mw, mh) = (f32::from(t.rem(4.)), f32::from(t.rem(3.5)));
-                let (peek, right) = (f32::from(t.rem(MASCOT_PEEK_REM)), f32::from(t.rem(2.5)));
+                let (peek, pad) = (f32::from(t.rem(MASCOT_PEEK_REM)), f32::from(t.rem(1.2)));
                 let anchor = cx.try_global::<Decor>().map(|d| d.anchor.clone());
                 div()
                     .absolute()
@@ -241,10 +243,13 @@ impl Render for ChatBackdrop {
                     .child(
                         canvas(|_, _, _| (), move |slot, _, w, _| {
                             let Some(a) = anchor.as_ref().and_then(|a| a.get()) else { return };
-                            let (ax1, ay0) = (f32::from(a.origin.x + a.size.width), f32::from(a.origin.y));
-                            let mb = Bounds::new(point(gpui::px(ax1 - right - mw), gpui::px(ay0 - peek)), gpui::size(gpui::px(mw), gpui::px(mh)));
+                            let (ax0, ax1, ay0) = (f32::from(a.origin.x), f32::from(a.origin.x + a.size.width), f32::from(a.origin.y));
+                            let min_x = ax0 + pad;
+                            let max_x = (ax1 - pad - mw).max(min_x);
+                            let mx = min_x + (max_x - min_x) * pos_x;
+                            let mb = Bounds::new(point(gpui::px(mx), gpui::px(ay0 - peek)), gpui::size(gpui::px(mw), gpui::px(mh)));
                             let clip = Bounds::from_corners(slot.origin, point(slot.origin.x + slot.size.width, gpui::px(ay0.max(f32::from(slot.origin.y)))));
-                            w.with_content_mask(Some(ContentMask { bounds: clip }), |w| mascot::paint(m, mb, dark, secs, w));
+                            w.with_content_mask(Some(ContentMask { bounds: clip }), |w| mascot::paint_animated(m, mb, pose, dark, secs, w));
                         })
                         .size_full(),
                     )

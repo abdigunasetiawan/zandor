@@ -19,20 +19,25 @@ fn stroke_line(w: &mut Window, a: Point<Pixels>, b: Point<Pixels>, width: f32, c
     }
 }
 
-/// Sabit bayangan sisi malam planet yang tepat mengikuti tepi bola berjari-jari `r`.
-/// `term` mengatur lebar bayangan (`0.35` = sabit tipis, `0.0` = separuh, `-0.25` = sebagian besar gelap).
-fn planet_shadow(w: &mut Window, c: Point<Pixels>, r: f32, rot: f32, term: f32, col: Hsla) {
+/// Sabit bayangan sisi malam planet berbentuk elips (tepat mengikuti bola bulat maupun planet pepat seperti Saturnus/Phobos).
+fn planet_shadow_elliptical(w: &mut Window, c: Point<Pixels>, rx: f32, ry: f32, rot: f32, term: f32, col: Hsla) {
     let n = 18;
     let mut pts = Vec::with_capacity(n * 2 + 2);
     for i in 0..=n {
         let a = -FRAC_PI_2 + PI * i as f32 / n as f32;
-        pts.push(rot_pt(c, a.cos() * r, a.sin() * r, rot));
+        pts.push(rot_pt(c, a.cos() * rx, a.sin() * ry, rot));
     }
     for i in (0..=n).rev() {
         let a = -FRAC_PI_2 + PI * i as f32 / n as f32;
-        pts.push(rot_pt(c, a.cos() * r * term, a.sin() * r, rot));
+        pts.push(rot_pt(c, a.cos() * rx * term, a.sin() * ry, rot));
     }
     poly(w, &pts, col);
+}
+
+/// Sabit bayangan sisi malam planet yang tepat mengikuti tepi bola berjari-jari `r`.
+/// `term` mengatur lebar bayangan (`0.35` = sabit tipis, `0.0` = separuh, `-0.25` = sebagian besar gelap).
+fn planet_shadow(w: &mut Window, c: Point<Pixels>, r: f32, rot: f32, term: f32, col: Hsla) {
+    planet_shadow_elliptical(w, c, r, r, rot, term, col);
 }
 
 /// Kawah permukaan rinci dengan cincin tepi terang, dasar cekung, dan dinding bayangan dalam.
@@ -151,34 +156,37 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
                 dot(w, m2_pt, pr * 0.085, moon2_col);
             }
 
-            // 5. Siluet asteroid kecil melayang perlahan di tepi kiri
+            // 5. Siluet asteroid melayang & berputar perlahan melintasi ruang (wrap mulus lewat c.wrap_x)
             let rock_col = hsla(0.67, 0.2, if dark { 0.28 } else { 0.42 }, if dark { 0.58 } else { 0.36 } * k);
             let rock_hi = hsla(0.6, 0.3, if dark { 0.58 } else { 0.62 }, 0.35 * k);
-            for (idx, (ax, ay, sz, spd)) in [
-                (0.055f32, 0.34f32, 7.5f32, 0.18f32),
-                (0.135, 0.48, 5.2, -0.25),
-                (0.075, 0.62, 6.4, 0.14),
-                (0.155, 0.71, 4.0, -0.2),
+            for (idx, (ax, ay, sz, spin_spd, drift_spd)) in [
+                (0.055f32, 0.34f32, 7.5f32, 0.18f32, 0.0058f32),
+                (0.135, 0.48, 5.2, -0.25, -0.0046),
+                (0.075, 0.62, 6.4, 0.14, 0.0052),
+                (0.84, 0.74, 4.4, -0.2, -0.0042),
             ]
             .into_iter()
             .enumerate()
             {
-                let drift_y = 0.014 * (secs * 0.28 + idx as f32 * 1.9).sin();
-                let drift_x = 0.008 * (secs * 0.2 + idx as f32 * 1.3).cos();
-                let ac = c.p(ax + drift_x, ay + drift_y);
-                let ang = secs * spd + idx as f32 * 1.4;
+                let fx = c.wrap_x(ax, drift_spd, 0.06);
+                let fy = ay + 0.014 * (secs * 0.28 + idx as f32 * 1.9).sin();
+                // redam halus saat melintasi area baca tengah
+                let edge_x = ((0.25 - fx).max(fx - 0.75) / 0.08).clamp(0.0, 1.0);
+                let vis = 0.25 + 0.75 * edge_x;
+                let ac = c.p(fx, fy);
+                let ang = secs * spin_spd + idx as f32 * 1.4;
                 let mut pts = Vec::with_capacity(7);
                 for v in 0..7u32 {
                     let va = ang + v as f32 * TAU / 7.;
                     let rad = sz * (0.72 + rnd(idx as u32 * 13 + v, 568) * 0.45);
                     pts.push(point(ac.x + px(va.cos() * rad), ac.y + px(va.sin() * rad * 0.82)));
                 }
-                poly(w, &pts, rock_col);
-                dot(w, point(ac.x - px(sz * 0.22), ac.y - px(sz * 0.22)), sz * 0.24, rock_hi);
+                poly(w, &pts, Hsla { a: rock_col.a * vis, ..rock_col });
+                dot(w, point(ac.x - px(sz * 0.22), ac.y - px(sz * 0.22)), sz * 0.24, Hsla { a: rock_hi.a * vis, ..rock_hi });
             }
 
-            // 6. Satelit / probe mungil melintas halus di sepertiga atas
-            let prb_x = (0.18 + secs * 0.016) % 1.24 - 0.12;
+            // 6. Satelit / probe mungil melintas halus di sepertiga atas + bintang jatuh berkala
+            let prb_x = c.wrap_x(0.18, 0.016, 0.12);
             let prb_y = 0.085 + 0.025 * (prb_x * 3.2).sin();
             let prb = c.p(prb_x, prb_y);
             let p_rot = 0.22f32;
@@ -196,6 +204,7 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
             stroke_line(w, prb, rot_pt(prb, 0., 5.5, p_rot), 1.0, body);
             let p_blink = 0.35 + 0.65 * ((secs * 2.8).sin() * 0.5 + 0.5);
             dot(w, rot_pt(prb, 0., -2.8, p_rot), 1.5, hsla(0.38, 0.9, 0.72, 0.85 * p_blink * k));
+            c.shooting_star(w, 11.5, hsla(0.56, 0.72, 0.9, 0.72 * k), 569);
         }
 
         Scene::Nebula => {
@@ -299,9 +308,20 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
                 dot(w, sp, 2.4 * sz, hsla(hue, 0.25, 0.98, 0.92 * k));
             }
 
-            // 5. Debu bintang berkilau naik perlahan di tepi kiri & kanan
+            // 5. Debu bintang berkilau naik, untaian bintang parallax melintas, & meteor jauh
             c.rising(w, 26, 0.012, 0.022, 0.8, 1.5, hsla(0.54, 0.65, if dark { 0.88 } else { 0.52 }, 0.46 * k), 569);
             c.rising(w, 16, 0.01, 0.018, 0.9, 1.3, hsla(0.11, 0.8, if dark { 0.84 } else { 0.54 }, 0.42 * k), 571);
+            for i in 0..10u32 {
+                let spd = 0.004 + rnd(i, 573) * 0.006;
+                let fx = c.wrap_x(rnd(i, 574) * 1.1, if i % 2 == 0 { spd } else { -spd }, 0.05);
+                let fy = if i < 5 { 0.08 + rnd(i, 575) * 0.16 } else { 0.8 + rnd(i, 575) * 0.15 };
+                let tw = 0.45 + 0.55 * (secs * (0.7 + rnd(i, 576)) + i as f32).sin();
+                let hue = if i % 2 == 0 { 0.53 } else { 0.88 };
+                let pt = c.p(fx, fy);
+                c.glow_ellipse(w, pt, 14., 4.5, hsla(hue, 0.75, if dark { 0.74 } else { 0.56 }, 0.16 * tw * k));
+                dot(w, pt, 1.1 + rnd(i, 577) * 0.9, hsla(hue, 0.5, if dark { 0.94 } else { 0.56 }, 0.58 * tw * k));
+            }
+            c.shooting_star(w, 10.5, hsla(0.54, 0.82, 0.9, 0.74 * k), 572);
         }
 
         Scene::MoonSurface => {
@@ -310,6 +330,21 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
             let sn = ((bw * bh) / 6200.).clamp(70., 175.) as u32;
             c.stars_rich(w, sn, 0.72, 0.68, 570);
             c.stars_rich(w, 24, 0.55, 0.85, 574);
+            c.shooting_star(w, 12.0, hsla(0.6, 0.35, 0.94, 0.72 * k), 575);
+            // Modul komando / satelit bulan mengorbit melintasi langit berbintang + lampu navigasi berkedip
+            let sat_x = c.wrap_x(0.22, 0.013, 0.08);
+            let sat_y = 0.12 + 0.022 * (sat_x * PI).sin();
+            let sat = c.p(sat_x, sat_y);
+            let sat_col = hsla(0.6, 0.16, if dark { 0.82 } else { 0.42 }, 0.76 * k);
+            let sat_pan = hsla(0.58, 0.65, if dark { 0.6 } else { 0.46 }, 0.62 * k);
+            stroke_line(w, point(sat.x - px(10.), sat.y), point(sat.x + px(10.), sat.y), 1.1, sat_col);
+            w.paint_quad(fill(Bounds::new(point(sat.x - px(10.5), sat.y - px(2.2)), size(px(5.5), px(4.4))), sat_pan));
+            w.paint_quad(fill(Bounds::new(point(sat.x + px(5.0), sat.y - px(2.2)), size(px(5.5), px(4.4))), sat_pan));
+            w.paint_quad(fill(Bounds::new(point(sat.x - px(3.5), sat.y - px(2.0)), size(px(5.5), px(4.0))), sat_col).corner_radii(px(1.)));
+            poly(w, &[point(sat.x + px(2.0), sat.y - px(2.0)), point(sat.x + px(5.0), sat.y), point(sat.x + px(2.0), sat.y + px(2.0))], sat_col);
+            let nav = 0.25 + 0.75 * ((secs * 2.6).sin() * 0.5 + 0.5);
+            c.glow(w, point(sat.x, sat.y - px(3.)), 5.5, hsla(0.02, 0.92, 0.62, 0.35 * nav * k));
+            dot(w, point(sat.x, sat.y - px(3.)), 1.3, hsla(0.02, 0.95, 0.7, 0.9 * nav * k));
 
             // 2. Bumi di kanan atas super detail (atmosfer, lautan, 3 benua, pusaran awan, sabit malam)
             let ec = c.p(0.86, 0.175);
@@ -433,6 +468,8 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
             stroke_line(w, point(ant.x - px(2.), ant.y - px(11.)), point(ant.x - px(7.), ant.y - px(16.)), 1.0, hi);
             let led = 0.35 + 0.65 * ((secs * 1.9).sin() * 0.5 + 0.5);
             dot(w, point(ant.x - px(7.), ant.y - px(16.)), 1.7, hsla(0.52, 0.9, 0.72, 0.82 * led * k));
+            // Kilau halus debu regolith melayang sangat pelan di tepi permukaan bulan
+            c.rising(w, 14, 0.008, 0.014, 0.6, 0.9, hsla(0.6, 0.22, if dark { 0.88 } else { 0.52 }, 0.32 * k), 579);
         }
 
         Scene::Mars => {
@@ -448,14 +485,30 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
             c.glow(w, msun, sr * 3.8, hsla(0.55, 0.55, if dark { 0.8 } else { 0.78 }, 0.34 * k));
             dot(w, msun, sr, hsla(0.54, 0.22, 0.96, 0.88 * k));
 
-            // 3. Phobos & Deimos berdetail kecil di kanan atas
+            // 3. Phobos & Deimos berdetail kecil di kanan atas (bayangan elips cocok bentuk pepat Phobos) + probe orbit Mars
             let phobos = c.p(0.835, 0.145);
             let pr = m * 0.017;
             rot_ellipse(w, phobos, pr * 1.15, pr * 0.86, 0.28, hsla(0.07, 0.26, if dark { 0.72 } else { 0.55 }, 0.72 * k));
             dot(w, point(phobos.x - px(pr * 0.3), phobos.y - px(pr * 0.1)), pr * 0.28, hsla(0.05, 0.25, if dark { 0.42 } else { 0.38 }, 0.58 * k));
-            planet_shadow(w, phobos, pr * 0.92, 0.3, 0.15, hsla(0.04, 0.3, 0.18, 0.48 * k));
+            planet_shadow_elliptical(w, phobos, pr * 1.15, pr * 0.86, 0.28, 0.15, hsla(0.04, 0.3, 0.18, 0.48 * k));
             let deimos = c.p(0.91, 0.215);
             rot_ellipse(w, deimos, m * 0.0095, m * 0.0072, -0.4, hsla(0.08, 0.28, if dark { 0.78 } else { 0.58 }, 0.62 * k));
+            let mp_x = c.wrap_x(0.36, 0.015, 0.06);
+            let mp_y = 0.09 + 0.018 * (mp_x * PI).sin();
+            let mp = c.p(mp_x, mp_y);
+            let mp_col = hsla(0.08, 0.35, if dark { 0.84 } else { 0.46 }, 0.72 * k);
+            let mp_wing = hsla(0.58, 0.65, if dark { 0.62 } else { 0.46 }, 0.58 * k);
+            for s in [-1.0f32, 1.0] {
+                poly(w, &[
+                    rot_pt(mp, s * 2.5, -1.6, 0.18),
+                    rot_pt(mp, s * 9.5, -1.6, 0.18),
+                    rot_pt(mp, s * 9.5, 1.6, 0.18),
+                    rot_pt(mp, s * 2.5, 1.6, 0.18),
+                ], mp_wing);
+            }
+            dot(w, mp, 2.0, mp_col);
+            let mp_led = 0.25 + 0.75 * ((secs * 2.4).sin() * 0.5 + 0.5);
+            dot(w, rot_pt(mp, 0., -2.6, 0.18), 1.4, hsla(0.08, 0.95, 0.72, 0.88 * mp_led * k));
 
             // 4. 3 lapis pegunungan & tebing kawah Olympus / Valles Marineris di kiri & kanan
             let rust_far = hsla(0.045, 0.54, if dark { 0.34 } else { 0.56 }, if dark { 0.3 } else { 0.15 } * k);
@@ -529,9 +582,17 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
             c.glow(w, point(rv.x + px(1.), rv.y - px(3.)), 6.5, hsla(0.36, 0.9, 0.62, 0.35 * blink * k));
             dot(w, point(rv.x + px(1.), rv.y - px(3.)), 1.6, hsla(0.36, 0.9, 0.68, 0.9 * blink * k));
 
-            // 7. Badai debu merah halus tertiup angin (mist_band + partikel debu miring)
+            // 7. Badai debu merah halus tertiup angin (mist_band + garisan angin debu horizontal + partikel miring)
             c.mist_band(w, 0.87, 0.014, 0.08, 0.55, hsla(0.045, 0.62, if dark { 0.48 } else { 0.64 }, if dark { 0.14 } else { 0.11 } * k), 0.4);
             c.mist_band(w, 0.92, 0.01, 0.07, 0.72, hsla(0.035, 0.58, if dark { 0.42 } else { 0.58 }, if dark { 0.16 } else { 0.12 } * k), 2.1);
+            let streak_c = hsla(0.05, 0.66, if dark { 0.68 } else { 0.58 }, 0.24 * k);
+            for i in 0..8u32 {
+                let sx = c.wrap_x(rnd(i, 586) * 1.15, 0.055 + rnd(i, 587) * 0.04, 0.1);
+                let sy = 0.78 + rnd(i, 588) * 0.19;
+                let slen = bw * (0.045 + rnd(i, 589) * 0.055);
+                let a = if sx > 0.24 && sx < 0.76 && sy < 0.87 { 0.45 } else { 1.0 };
+                w.paint_quad(fill(Bounds::new(c.p(sx, sy), size(px(slen), px(1.3))), Hsla { a: streak_c.a * a, ..streak_c }).corner_radii(px(0.8)));
+            }
             c.falling(w, 28, 0.015, 0.025, 0.8, 1.2, 0.075, hsla(0.055, 0.68, if dark { 0.72 } else { 0.58 }, 0.32 * k), 585);
         }
 
@@ -607,9 +668,9 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
             ] {
                 rot_ellipse(w, rot_pt(sc, 0., oy * r * 0.92, tilt), r * wf, r * 0.1, tilt, col);
             }
-            // bayangan halus cincin di permukaan planet + bayangan sisi kanan-bawah
+            // bayangan halus cincin di permukaan planet + bayangan sisi malam pepat tepat mengikuti bola Saturnus
             arc_stroke(w, rot_pt(sc, 0., -r * 0.12, tilt), r * 0.98, r * 0.2, 0.15, PI - 0.15, tilt, 2.2, hsla(0.08, 0.45, 0.14, 0.28 * k));
-            planet_shadow(w, sc, r * 0.98, 0.42, 0.28, hsla(0.09, 0.45, if dark { 0.1 } else { 0.24 }, if dark { 0.62 } else { 0.36 } * k));
+            planet_shadow_elliptical(w, sc, r * 1.04, r * 0.94, tilt, 0.28, hsla(0.09, 0.45, if dark { 0.1 } else { 0.24 }, if dark { 0.62 } else { 0.36 } * k));
             arc_stroke(w, sc, r * 0.96, r * 0.9, PI * 0.82, PI * 1.52, tilt, 1.4, hsla(0.13, 0.7, 0.94, 0.45 * k));
 
             // DEPAN: separuh depan cincin (0..PI) melintas DI DEPAN bola planet!
@@ -622,7 +683,8 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
                 }
             }
 
-            // 4. Kilau partikel es naik lembut di tepi
+            // 4. Kilau partikel es naik lembut di tepi + bintang jatuh berkala
+            c.shooting_star(w, 11.5, hsla(0.13, 0.65, 0.92, 0.72 * k), 596);
             c.rising(w, 22, 0.013, 0.022, 0.85, 1.35, hsla(0.12, 0.55, if dark { 0.9 } else { 0.56 }, 0.42 * k), 595);
         }
 
@@ -719,6 +781,15 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
                 let pcol = hsla(0.05 + hot * 0.08, 0.95, 0.62 + hot * 0.34, (0.48 + hot * 0.42) * k);
                 dot(w, pt, 1.0 + hot * 1.35, pcol);
             }
+            // 9. Kilau bintang melayang halus & bintang jatuh berkala di belahan kanan agar seluruh bingkai hidup
+            c.shooting_star(w, 10.0, hsla(0.12, 0.78, 0.9, 0.72 * k), 608);
+            for i in 0..14u32 {
+                let fx = 0.76 + rnd(i, 609) * 0.22 + 0.01 * (secs * 0.4 + i as f32).sin();
+                let fy = 1.04 - (rnd(i, 610) + secs * (0.012 + rnd(i, 611) * 0.016)).rem_euclid(1.08);
+                let tw = 0.4 + 0.6 * ((secs * (0.8 + rnd(i, 612)) + i as f32 * 1.7).sin() * 0.5 + 0.5);
+                let col = hsla(if i % 3 == 0 { 0.1 } else { 0.56 }, 0.72, if dark { 0.88 } else { 0.54 }, 0.48 * tw * k);
+                dot(w, c.p(fx, fy), 0.9 + rnd(i, 613) * 1.1, col);
+            }
         }
 
         Scene::SpaceStation => {
@@ -738,30 +809,36 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
             let ocean_top = hsla(0.58, 0.78, if dark { 0.44 } else { 0.52 }, if dark { 0.68 } else { 0.21 } * k);
             let ocean_bot = hsla(0.63, 0.7, if dark { 0.18 } else { 0.38 }, if dark { 0.76 } else { 0.22 } * k);
             ellipse(w, ec, erx, ery, vgrad(ocean_top, ocean_bot));
-            // petak daratan & gumpalan awan putih melengkung mengikuti lengkungan Bumi
-            let drift = (secs * 0.004) % 0.16;
+            // petak daratan & gumpalan awan putih mengikuti persamaan lengkungan elips Bumi secara eksak (tak pernah melayang ke ruang hampa)
             let land = hsla(0.36, 0.42, if dark { 0.38 } else { 0.46 }, if dark { 0.34 } else { 0.14 } * k);
             let desert = hsla(0.1, 0.42, if dark { 0.48 } else { 0.52 }, if dark { 0.26 } else { 0.12 } * k);
-            for (fx, fy, rx, ry, rot, col) in [
-                (0.18f32, 0.96f32, bw * 0.08, bh * 0.025, -0.18f32, land),
-                (0.36, 0.925, bw * 0.065, bh * 0.018, -0.08, desert),
-                (0.66, 0.93, bw * 0.085, bh * 0.022, 0.1, land),
-                (0.84, 0.965, bw * 0.075, bh * 0.024, 0.2, land),
+            for (theta, rad_f, rx, ry, col) in [
+                (PI * 1.31f32, 0.935f32, bw * 0.08, bh * 0.025, land),
+                (PI * 1.43, 0.945, bw * 0.065, bh * 0.018, desert),
+                (PI * 1.57, 0.94, bw * 0.085, bh * 0.022, land),
+                (PI * 1.68, 0.93, bw * 0.075, bh * 0.024, land),
             ] {
-                rot_ellipse(w, c.p(fx, fy), rx, ry, rot, col);
+                let (rx_r, ry_r) = (erx * rad_f, ery * rad_f);
+                let pt = point(ec.x + px(theta.cos() * rx_r), ec.y + px(theta.sin() * ry_r));
+                let tang = (ry_r * theta.cos()).atan2(-rx_r * theta.sin());
+                rot_ellipse(w, pt, rx, ry, tang, col);
             }
             let cloud_c = hsla(0.56, 0.25, 0.96, if dark { 0.26 } else { 0.22 } * k);
-            for (idx, (cx_f, cy_f, rx, ry, rot)) in [
-                (0.14f32, 0.955f32, bw * 0.07, bh * 0.012, -0.22f32),
-                (0.32, 0.918, bw * 0.08, bh * 0.01, -0.09),
-                (0.54, 0.908, bw * 0.075, bh * 0.009, 0.03),
-                (0.74, 0.93, bw * 0.085, bh * 0.011, 0.14),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let ox = ((cx_f + drift + idx as f32 * 0.02) % 0.88) + 0.06;
-                rot_ellipse(w, c.p(ox, cy_f), rx, ry, rot, cloud_c);
+            let arc_start = PI * 1.12;
+            let arc_span = PI * 0.76;
+            for (off, rad_f, rx, ry, spd) in [
+                (0.08f32, 0.965f32, bw * 0.07, bh * 0.012, 0.011f32),
+                (0.31, 0.972, bw * 0.08, bh * 0.01, 0.009),
+                (0.56, 0.968, bw * 0.075, bh * 0.0095, 0.0105),
+                (0.81, 0.96, bw * 0.085, bh * 0.011, 0.0085),
+            ] {
+                let u = (off + secs * spd).rem_euclid(1.0);
+                let theta = arc_start + u * arc_span;
+                let edge_fade = (u / 0.1).min((1.0 - u) / 0.1).clamp(0.0, 1.0);
+                let (rx_r, ry_r) = (erx * rad_f, ery * rad_f);
+                let pt = point(ec.x + px(theta.cos() * rx_r), ec.y + px(theta.sin() * ry_r));
+                let tang = (ry_r * theta.cos()).atan2(-rx_r * theta.sin());
+                rot_ellipse(w, pt, rx, ry, tang, Hsla { a: cloud_c.a * edge_fade, ..cloud_c });
             }
             // garis atmosfer biru-cyan berpijar tajam tepat di cakrawala
             arc_stroke(w, ec, erx, ery, PI * 1.16, PI * 1.84, 0., 2.6, hsla(0.53, 0.95, 0.86, if dark { 0.78 } else { 0.45 } * k));
@@ -842,6 +919,35 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
                     dot(w, lp, 2.3, lc);
                 }
             }
+            // 6. Satelit kecil melintas di orbit luar + kilau partikel orbit + bintang jatuh berkala
+            c.shooting_star(w, 12.0, hsla(0.54, 0.75, 0.92, 0.72 * k), 614);
+            let sat_x = c.wrap_x(0.28, 0.017, 0.07);
+            let sat_y = 0.22 - 0.035 * (sat_x * PI).sin();
+            let sat = c.p(sat_x, sat_y);
+            let sat_wing = hsla(0.57, 0.74, if dark { 0.66 } else { 0.48 }, 0.65 * k);
+            for s in [-1.0f32, 1.0] {
+                poly(w, &[
+                    rot_pt(sat, s * 2.5, -1.6, -0.16),
+                    rot_pt(sat, s * 9.0, -1.6, -0.16),
+                    rot_pt(sat, s * 9.0, 1.6, -0.16),
+                    rot_pt(sat, s * 2.5, 1.6, -0.16),
+                ], sat_wing);
+            }
+            dot(w, sat, 2.0, metal_hi);
+            let s_blink = 0.3 + 0.7 * ((secs * 2.5).sin() * 0.5 + 0.5);
+            dot(w, rot_pt(sat, 0., -2.5, -0.16), 1.3, hsla(0.36, 0.92, 0.68, 0.88 * s_blink * k));
+            for i in 0..10u32 {
+                let dx = c.wrap_x(rnd(i, 615) * 1.1, 0.012 + rnd(i, 616) * 0.01, 0.04);
+                let dy = if i < 5 { 0.34 + rnd(i, 617) * 0.46 } else { 0.08 + rnd(i, 617) * 0.16 };
+                let edge_x = ((0.25 - dx).max(dx - 0.75) / 0.07).clamp(0.0, 1.0);
+                let top_y = ((0.26 - dy) / 0.08).clamp(0.0, 1.0);
+                let vis = edge_x.max(top_y);
+                if vis <= 0.01 {
+                    continue;
+                }
+                let tw = 0.35 + 0.65 * ((secs * 2.2 + i as f32 * 1.9).sin() * 0.5 + 0.5);
+                dot(w, c.p(dx, dy), 0.9 + rnd(i, 618) * 0.8, hsla(0.55, 0.5, 0.94, 0.52 * tw * vis * k));
+            }
         }
 
         Scene::Comet => {
@@ -857,10 +963,9 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
             rot_ellipse(w, dg, m * 0.056, m * 0.016, -0.42, hsla(0.64, 0.55, if dark { 0.74 } else { 0.56 }, 0.26 * k));
             rot_ellipse(w, dg, m * 0.018, m * 0.011, -0.42, hsla(0.12, 0.7, if dark { 0.88 } else { 0.62 }, 0.52 * k));
 
-            // 2. Komet utama megah melintas sangat pelan di sepertiga atas dengan DUA ekor realistis
-            let ph = (0.44 + secs * 0.022) % 1.38 - 0.14;
-            let hx_f = ph;
-            let hy_f = 0.155 + 0.035 * (ph * 2.6).sin();
+            // 2. Komet utama megah melintas sangat pelan di sepertiga atas dengan margin lebar agar ekor 0.34*bw keluar layar sepenuhnya
+            let hx_f = c.wrap_x(0.86, 0.022, 0.44);
+            let hy_f = 0.155 + 0.035 * (hx_f * 2.6).sin();
             let head = c.p(hx_f, hy_f);
             let ion_col = hsla(0.54, 0.9, if dark { 0.76 } else { 0.54 }, 1.);
             let dust_col = hsla(0.11, 0.75, if dark { 0.84 } else { 0.6 }, 1.);
@@ -931,9 +1036,10 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
             let sp_tw = 0.8 + 0.2 * (secs * 2.4).sin();
             c.star_sparkle(w, head, m * 0.032 * sp_tw, hsla(0.53, 0.45, 0.98, 0.82 * k));
 
-            // 3. Komet kecil jauh di sudut kiri bawah
-            let ph2 = (0.09 + secs * 0.008) % 0.22;
-            let h2 = c.p(0.04 + ph2, 0.83 - ph2 * 0.18);
+            // 3. Komet kecil jauh melintas mulus penuh dari luar kiri ke luar kanan di pita bawah
+            let h2_x = c.wrap_x(0.24, 0.012, 0.14);
+            let h2_y = 0.86 - 0.06 * (h2_x + 0.14);
+            let h2 = c.p(h2_x, h2_y);
             let t2 = point(h2.x - px(bw * 0.075), h2.y + px(bh * 0.028));
             poly(w, &[h2, point(t2.x, t2.y - px(3.5)), point(t2.x, t2.y + px(3.5))], agrad(248., Hsla { a: 0.32 * k, ..ion_col }, clear(ion_col)));
             c.glow(w, h2, m * 0.024, Hsla { a: 0.26 * k, ..ion_col });
@@ -1023,6 +1129,26 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
             c.glow(w, gc, m * 0.036, hsla(0.13, 0.9, 0.9, 0.58 * k));
             dot(w, gc, m * 0.014, hsla(0.13, 0.35, 0.99, 0.94 * k));
             c.star_sparkle(w, gc, m * 0.03, hsla(0.13, 0.5, 0.98, 0.65 * k));
+
+            // 4. Bintang jatuh berkala, debu cahaya bintang melayang, & probe penjelajah jauh melintas mulus
+            c.shooting_star(w, 12.5, hsla(0.6, 0.65, 0.92, 0.72 * k), 643);
+            c.rising(w, 18, 0.009, 0.015, 0.7, 1.1, hsla(0.62, 0.58, if dark { 0.88 } else { 0.54 }, 0.38 * k), 644);
+            let gp_x = c.wrap_x(0.24, 0.014, 0.06);
+            let gp_y = 0.11 + 0.02 * (gp_x * PI).sin();
+            let gp = c.p(gp_x, gp_y);
+            let gp_wing = hsla(0.58, 0.72, if dark { 0.66 } else { 0.48 }, 0.62 * k);
+            let gp_body = hsla(0.12, 0.55, if dark { 0.84 } else { 0.54 }, 0.74 * k);
+            for s in [-1.0f32, 1.0] {
+                poly(w, &[
+                    rot_pt(gp, s * 2.5, -1.5, 0.15),
+                    rot_pt(gp, s * 8.5, -1.5, 0.15),
+                    rot_pt(gp, s * 8.5, 1.5, 0.15),
+                    rot_pt(gp, s * 2.5, 1.5, 0.15),
+                ], gp_wing);
+            }
+            dot(w, gp, 1.9, gp_body);
+            let gp_blink = 0.3 + 0.7 * ((secs * 2.6).sin() * 0.5 + 0.5);
+            dot(w, rot_pt(gp, 0., -2.4, 0.15), 1.3, hsla(0.52, 0.92, 0.76, 0.88 * gp_blink * k));
         }
 
         Scene::MeteorShower => {
@@ -1079,7 +1205,7 @@ pub(super) fn paint(scene: Scene, c: &Ctx, w: &mut Window) -> bool {
                     let hy = rad_y + ang.sin() * d_head * (bw / bh.max(1.)).clamp(0.7, 1.35) * 0.55;
                     let tx = rad_x + ang.cos() * d_tail;
                     let ty = rad_y + ang.sin() * d_tail * (bw / bh.max(1.)).clamp(0.7, 1.35) * 0.55;
-                    if hx < -0.05 || hx > 1.05 || hy > 0.72 {
+                    if hx < -0.25 || hx > 1.25 || hy > 0.72 {
                         continue;
                     }
                     let head = c.p(hx, hy);

@@ -34,9 +34,14 @@ pub(super) fn paint(kind: Mascot, m: &MCtx, w: &mut Window) -> bool {
             }
             ellipse(w, c(0.5, 0.72 + bob), bw * 0.22, s * 0.28, green);
             ellipse(w, c(0.5, 0.42 + bob), bw * 0.22, s * 0.2, green);
-            // 3 mata lucu
+            // 3 mata lucu (semua ikut berkedip/tidur)
             m.eyes(w, sway, 0.4, 0.6, 0.42 + bob, s * 0.04, 0.6, None);
-            dot(w, c(0.5, 0.33 + bob), s * 0.032, hsla(0., 0., 0.1, 1.));
+            let open3 = m.eye_open(0.6);
+            if open3 > 0.35 {
+                ellipse(w, c(0.5 + m.look_dx(), 0.33 + bob + m.look_dy()), s * 0.032, s * 0.034 * open3, hsla(0., 0., 0.1, 1.));
+            } else {
+                m.closed_eye(w, c(0.5, 0.33 + bob), s * 0.032, hsla(0., 0., 0.1, 1.));
+            }
             m.smile(w, sway, 0.5, 0.5 + bob, 0.1, 0.04);
         }
         Mascot::MoonCat => {
@@ -64,9 +69,11 @@ pub(super) fn paint(kind: Mascot, m: &MCtx, w: &mut Window) -> bool {
             if let Ok(path) = pb.build() {
                 w.paint_path(path, metal);
             }
-            w.paint_quad(fill(Bounds::new(c(0.28, 0.64), size(px(bw * 0.44), px(s * 0.28))), body).corner_radii(px(6.)));
-            // kepala kamera
-            w.paint_quad(fill(Bounds::new(c(0.32, 0.28), size(px(bw * 0.36), px(s * 0.22))), body).corner_radii(px(6.)).border_widths(px(1.5)).border_color(metal));
+            m.rect_centered(w, c(0.5, 0.78), bw * 0.44, s * 0.28, 6., body);
+            // kepala kamera (flip-safe)
+            let hc = c(0.5, 0.39);
+            let hb = Bounds::new(point(hc.x - px(bw * 0.18), hc.y - px(s * 0.11)), size(px(bw * 0.36), px(s * 0.22)));
+            w.paint_quad(fill(hb, body).corner_radii(px(6.)).border_widths(px(1.5)).border_color(metal));
             m.eyes(w, sway, 0.43, 0.57, 0.39, s * 0.044, 1.4, Some(hsla(0.54, 0.85, 0.65, 1.)));
             dot(w, c(0.62, 0.33), s * 0.022, hsla(0.0, 0.85, 0.58, 1.));
         }
@@ -109,9 +116,9 @@ pub(super) fn paint(kind: Mascot, m: &MCtx, w: &mut Window) -> bool {
                 w.paint_path(path, body);
             }
             dot(w, c(0.5, 0.13), s * 0.036, cyan);
-            w.paint_quad(fill(Bounds::new(c(0.3, 0.6), size(px(bw * 0.4), px(s * 0.34))), body).corner_radii(px(8.)));
-            w.paint_quad(fill(Bounds::new(c(0.26, 0.25), size(px(bw * 0.48), px(s * 0.33))), body).corner_radii(px(10.)));
-            w.paint_quad(fill(Bounds::new(c(0.32, 0.31), size(px(bw * 0.36), px(s * 0.21))), screen).corner_radii(px(6.)));
+            m.rect_centered(w, c(0.5, 0.77), bw * 0.4, s * 0.34, 8., body);
+            m.rect_centered(w, c(0.5, 0.415), bw * 0.48, s * 0.33, 10., body);
+            m.rect_centered(w, c(0.5, 0.415), bw * 0.36, s * 0.21, 6., screen);
             m.eyes(w, sway, 0.42, 0.58, 0.41, s * 0.038, 2.6, Some(cyan));
         }
         Mascot::Phoenix => {
@@ -202,11 +209,16 @@ pub(super) fn paint(kind: Mascot, m: &MCtx, w: &mut Window) -> bool {
         Mascot::Hedgehog => {
             let spine = hsla(0.07, 0.35, if dark { 0.38 } else { 0.28 }, 1.);
             let face = hsla(0.1, 0.42, 0.8, 1.);
-            // duri membulat di belakang kepala
+            // duri simetris membulat di belakang kepala
+            let ctr = c(0.5, 0.46);
             for i in -3..=3 {
                 let a = -std::f32::consts::FRAC_PI_2 + i as f32 * 0.36;
-                let tip = point(c(0.5, 0.46).x + px(a.cos() * bw * 0.3), c(0.5, 0.46).y + px(a.sin() * s * 0.3));
-                poly(w, &[c(0.5, 0.46), tip, point(tip.x + px(4.), tip.y + px(6.))], spine);
+                let tip = point(ctr.x + px(a.cos() * bw * 0.3), ctr.y + px(a.sin() * s * 0.3));
+                let px_n = -a.sin() * s * 0.055;
+                let py_n = a.cos() * s * 0.055;
+                let b1 = point(ctr.x + px(a.cos() * bw * 0.14 + px_n), ctr.y + px(a.sin() * s * 0.14 + py_n));
+                let b2 = point(ctr.x + px(a.cos() * bw * 0.14 - px_n), ctr.y + px(a.sin() * s * 0.14 - py_n));
+                poly(w, &[b1, tip, b2], spine);
             }
             ellipse(w, c(0.5, 0.64), bw * 0.26, s * 0.34, spine);
             ellipse(w, c(0.5, 0.48), bw * 0.2, s * 0.18, face);
@@ -274,8 +286,8 @@ pub(super) fn paint(kind: Mascot, m: &MCtx, w: &mut Window) -> bool {
             m.pointy_ears(w, sway, 0.15, 0.14, 0.34, body, mag);
             ellipse(w, c(0.5, 0.72), bw * 0.22, s * 0.28, body);
             ellipse(w, c(0.5, 0.44), bw * 0.2, s * 0.19, body);
-            // visor neon tipis di mata
-            w.paint_quad(fill(Bounds::new(c(0.34, 0.37), size(px(bw * 0.32), px(s * 0.11))), neon).corner_radii(px(4.)));
+            // visor neon tipis di mata (flip-safe)
+            m.rect_centered(w, c(0.5, 0.425), bw * 0.32, s * 0.11, 4., neon);
             m.eyes(w, sway, 0.42, 0.58, 0.42, s * 0.03, 0.7, None);
             m.nose_tri(w, sway, 0.5, 0.5, 0.025, 0.022, mag);
         }
@@ -398,9 +410,9 @@ pub(super) fn paint(kind: Mascot, m: &MCtx, w: &mut Window) -> bool {
             ellipse(w, c(0.5, 0.72), bw * 0.25, s * 0.3, fur);
             ellipse(w, c(0.5, 0.44), bw * 0.22, s * 0.2, fur);
             ellipse(w, c(0.5, 0.5), bw * 0.12, s * 0.08, muzzle);
-            // dua gigi depan lucu
-            w.paint_quad(fill(Bounds::new(c(0.465, 0.53), size(px(bw * 0.03), px(s * 0.07))), hsla(0., 0., 0.96, 1.)).corner_radii(px(1.5)));
-            w.paint_quad(fill(Bounds::new(c(0.505, 0.53), size(px(bw * 0.03), px(s * 0.07))), hsla(0., 0., 0.96, 1.)).corner_radii(px(1.5)));
+            // dua gigi depan lucu (flip-safe)
+            m.rect_centered(w, c(0.48, 0.565), bw * 0.03, s * 0.07, 1.5, hsla(0., 0., 0.96, 1.));
+            m.rect_centered(w, c(0.52, 0.565), bw * 0.03, s * 0.07, 1.5, hsla(0., 0., 0.96, 1.));
             m.eyes(w, sway, 0.41, 0.59, 0.4, s * 0.036, 1.3, None);
             dot(w, c(0.5, 0.48), s * 0.034, hsla(0., 0., 0.12, 1.));
         }
@@ -442,7 +454,8 @@ pub(super) fn paint(kind: Mascot, m: &MCtx, w: &mut Window) -> bool {
             m.pointy_ears(w, sway, 0.16, 0.12, 0.34, grey, cheek);
             ellipse(w, c(0.5, 0.72), bw * 0.23, s * 0.3, grey);
             ellipse(w, c(0.5, 0.44), bw * 0.22, s * 0.19, grey);
-            poly(w, &[c(0.32, 0.46), c(0.5, 0.57), c(0.68, 0.46), c(0.62, 0.56), c(0.38, 0.56)], cheek);
+            // pipi terang khas serigala (urutan keliling tanpa potongan diri)
+            poly(w, &[c(0.32, 0.46), c(0.38, 0.55), c(0.5, 0.58), c(0.62, 0.55), c(0.68, 0.46), c(0.5, 0.49)], cheek);
             m.eyes(w, sway, 0.41, 0.59, 0.41, s * 0.038, 2.9, Some(hsla(0.13, 0.9, 0.6, 1.)));
             dot(w, c(0.5, 0.5), s * 0.032, hsla(0., 0., 0.12, 1.));
         }
