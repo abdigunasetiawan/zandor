@@ -12,6 +12,9 @@ use super::activities::{Diet, EyeMode, MascotActivity, MascotLife, MascotMood, M
 use super::{paint_animated, Mascot};
 use gpui::{fill, hsla, point, px, size, Bounds, Hsla, PathBuilder, Window};
 
+#[path = "mascot_troupe_extra.rs"]
+mod extra;
+
 pub const MIN_MASCOTS: usize = 1;
 pub const MAX_MASCOTS: usize = 8;
 
@@ -149,6 +152,9 @@ impl MascotTrait {
                     | GroupEventKind::ChaseButterfly
                     | GroupEventKind::JumpRopeTogether
                     | GroupEventKind::SnowballFight
+                    | GroupEventKind::Volleyball
+                    | GroupEventKind::BallLostCry
+                    | GroupEventKind::HulaHoopContest
             ),
             Self::Mischievous => matches!(
                 kind,
@@ -158,6 +164,9 @@ impl MascotTrait {
                     | GroupEventKind::HideAndSeek
                     | GroupEventKind::SnowballFight
                     | GroupEventKind::TagChase
+                    | GroupEventKind::ThrowFriend
+                    | GroupEventKind::PortalDrop
+                    | GroupEventKind::PortalLoop
             ),
             Self::Chill => matches!(
                 kind,
@@ -167,7 +176,9 @@ impl MascotTrait {
                     | GroupEventKind::FishingTogether
                     | GroupEventKind::CampfireStory
                     | GroupEventKind::ComfortHug
-                    | GroupEventKind::RainUmbrellaShare
+                    | GroupEventKind::TrainRide
+                    | GroupEventKind::KiteFly
+                    | GroupEventKind::Seesaw
             ),
             Self::Brainy => matches!(
                 kind,
@@ -176,6 +187,8 @@ impl MascotTrait {
                     | GroupEventKind::PaperPlaneFleet
                     | GroupEventKind::BubblePopParty
                     | GroupEventKind::CampfireStory
+                    | GroupEventKind::PortalLoop
+                    | GroupEventKind::GroupPhoto
             ),
             Self::Showoff => matches!(
                 kind,
@@ -185,6 +198,10 @@ impl MascotTrait {
                     | GroupEventKind::BalloonFlight
                     | GroupEventKind::TowerBounce
                     | GroupEventKind::CarRace
+                    | GroupEventKind::MagicShow
+                    | GroupEventKind::GroupAerobics
+                    | GroupEventKind::RopeTug
+                    | GroupEventKind::BirthdayCake
             ),
         }
     }
@@ -233,7 +250,7 @@ impl SceneBiome {
 
     fn favors_event(self, kind: GroupEventKind) -> bool {
         match self {
-            Self::Rainy => matches!(kind, GroupEventKind::RainUmbrellaShare | GroupEventKind::SwimmingPool | GroupEventKind::ComfortHug | GroupEventKind::PlayVideoGame),
+            Self::Rainy => matches!(kind, GroupEventKind::SwimmingPool | GroupEventKind::ComfortHug | GroupEventKind::PlayVideoGame | GroupEventKind::TrainRide | GroupEventKind::MagicShow),
             Self::Snowy => matches!(kind, GroupEventKind::SnowballFight | GroupEventKind::CampfireStory | GroupEventKind::GroupNapPile | GroupEventKind::ComfortHug),
             Self::Coastal => matches!(kind, GroupEventKind::SwimmingPool | GroupEventKind::FishingTogether | GroupEventKind::BallRollEdge | GroupEventKind::SharePicnic | GroupEventKind::BubblePopParty),
             Self::Cosmic => matches!(kind, GroupEventKind::StarWatchTogether | GroupEventKind::BalloonFlight | GroupEventKind::CampfireStory | GroupEventKind::DanceParty | GroupEventKind::MusicBand),
@@ -299,7 +316,7 @@ pub enum ClickResult {
     Tossed(TossedPropKind),
 }
 
-/// Adegan sosial bersama (berkelompok 2–4 maskot atau ramai-ramai seluruh rombongan): 28 variasi lucu & hidup.
+/// Adegan sosial bersama (berkelompok 2–4 maskot atau ramai-ramai seluruh rombongan): 41 variasi lucu & hidup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum GroupEventKind {
     // 14 event sosial awal
@@ -329,13 +346,27 @@ pub enum GroupEventKind {
     SnowballFight,
     JumpRopeTogether,
     ComfortHug,
-    RainUmbrellaShare,
     MusicBand,
     PaperPlaneFleet,
+    // 14 event tambahan (Desember 2026)
+    TrainRide,
+    PortalDrop,
+    PortalLoop,
+    KiteFly,
+    BallLostCry,
+    ThrowFriend,
+    GroupAerobics,
+    RopeTug,
+    Volleyball,
+    Seesaw,
+    GroupPhoto,
+    BirthdayCake,
+    MagicShow,
+    HulaHoopContest,
 }
 
 impl GroupEventKind {
-    pub const ALL: [GroupEventKind; 28] = [
+    pub const ALL: [GroupEventKind; 41] = [
         Self::ChaseButterfly,
         Self::BallRollEdge,
         Self::FoodTugOfWar,
@@ -361,9 +392,22 @@ impl GroupEventKind {
         Self::SnowballFight,
         Self::JumpRopeTogether,
         Self::ComfortHug,
-        Self::RainUmbrellaShare,
         Self::MusicBand,
         Self::PaperPlaneFleet,
+        Self::TrainRide,
+        Self::PortalDrop,
+        Self::PortalLoop,
+        Self::KiteFly,
+        Self::BallLostCry,
+        Self::ThrowFriend,
+        Self::GroupAerobics,
+        Self::RopeTug,
+        Self::Volleyball,
+        Self::Seesaw,
+        Self::GroupPhoto,
+        Self::BirthdayCake,
+        Self::MagicShow,
+        Self::HulaHoopContest,
     ];
 
     /// Rentang jumlah peserta ideal `(min, max)`.
@@ -372,7 +416,14 @@ impl GroupEventKind {
             Self::PrankTickle => (2, 2),
             Self::CartoonFight => (2, 3),
             Self::FoodTugOfWar | Self::ComfortHug => (2, 4),
-            Self::PlayVideoGame | Self::FishingTogether | Self::CampfireStory | Self::RainUmbrellaShare => (2, 5),
+            Self::PlayVideoGame | Self::FishingTogether | Self::CampfireStory => (2, 5),
+            Self::Seesaw => (2, 2),
+            Self::PortalLoop => (2, 3),
+            Self::PortalDrop | Self::ThrowFriend => (2, 4),
+            Self::KiteFly | Self::BallLostCry | Self::MagicShow => (2, 5),
+            Self::TrainRide | Self::Volleyball | Self::HulaHoopContest => (2, 6),
+            Self::RopeTug => (4, 8),
+            Self::GroupAerobics | Self::GroupPhoto | Self::BirthdayCake => (3, 8),
             Self::JumpRopeTogether | Self::TowerBounce => (3, 7),
             Self::HideAndSeek
             | Self::BubblePopParty
@@ -418,7 +469,11 @@ impl GroupEventKind {
                 | Self::SnowballFight
                 | Self::MusicBand
                 | Self::PaperPlaneFleet
-                | Self::RainUmbrellaShare
+                | Self::TrainRide
+                | Self::GroupAerobics
+                | Self::RopeTug
+                | Self::GroupPhoto
+                | Self::BirthdayCake
         )
     }
 
@@ -433,6 +488,12 @@ impl GroupEventKind {
             Self::SoccerMatch | Self::SnowballFight => 8.6 + r * 2.6,
             Self::PlayVideoGame | Self::FishingTogether | Self::SwimmingPool | Self::BalloonFlight => 8.8 + r * 2.8,
             Self::GroupNapPile => 9.5 + r * 3.5,
+            Self::TrainRide | Self::PortalDrop | Self::BirthdayCake | Self::MagicShow => 11.0 + r * 2.0,
+            Self::PortalLoop => 12.5 + r * 2.0,
+            Self::KiteFly | Self::BallLostCry | Self::ThrowFriend | Self::Volleyball | Self::GroupPhoto => 10.0 + r * 2.0,
+            Self::GroupAerobics | Self::HulaHoopContest => 10.0 + r * 3.0,
+            Self::RopeTug => 8.5 + r * 2.0,
+            Self::Seesaw => 9.0 + r * 2.0,
             _ => 8.0 + r * 2.6,
         }
     }
@@ -1093,7 +1154,12 @@ impl MascotTroupe {
                 GroupEventKind::SoccerMatch | GroupEventKind::BallRollEdge => BubbleIcon::Ball,
                 GroupEventKind::GroupNapPile => BubbleIcon::Sleep,
                 GroupEventKind::ComfortHug => BubbleIcon::Heart,
-                GroupEventKind::HideAndSeek => BubbleIcon::Question,
+                GroupEventKind::HideAndSeek | GroupEventKind::MagicShow => BubbleIcon::Question,
+                GroupEventKind::BirthdayCake => BubbleIcon::Heart,
+                GroupEventKind::GroupAerobics | GroupEventKind::HulaHoopContest => BubbleIcon::Music,
+                GroupEventKind::Volleyball | GroupEventKind::BallLostCry => BubbleIcon::Ball,
+                GroupEventKind::PortalDrop | GroupEventKind::PortalLoop | GroupEventKind::ThrowFriend => BubbleIcon::Exclaim,
+                GroupEventKind::RopeTug => BubbleIcon::Bolt,
                 _ => BubbleIcon::Star,
             };
             self.push_bubble(first_id, icon, 2.3);
@@ -2508,22 +2574,6 @@ fn apply_event_choreography(ev: &GroupEvent, members: &mut [Member], dt: f32) {
                 }
             }
         }
-        GroupEventKind::RainUmbrellaShare => {
-            // Hujan turun mini → maskot berkumpul merapat berbagi payung warna-warni!
-            for (rank, &mid) in ev.members.iter().enumerate() {
-                if let Some(m) = members.iter_mut().find(|m| m.id == mid) {
-                    let offset = (rank as f32 - (n as f32 - 1.0) * 0.5) * 0.068;
-                    m.pos_x = steer(m.pos_x, (ev.anchor_x + offset).clamp(0.06, 0.94), 0.24, dt);
-                    m.facing_left = offset > 0.;
-                    let sway = (t * 2.8 + rank as f32).sin();
-                    m.pose = mk_pose(
-                        MascotActivity::Idle, p, t, m.facing_left,
-                        -0.015 * sway.abs(), 1.0, 1.0, sway * 0.05,
-                        EyeMode::Happy, 0., if rank == 0 { MascotMood::Shy } else { MascotMood::Cheerful },
-                    );
-                }
-            }
-        }
         GroupEventKind::MusicBand => {
             // Konser band mini bersama: gitar, drum, headphone, dan penari ceria!
             for (rank, &mid) in ev.members.iter().enumerate() {
@@ -2570,6 +2620,7 @@ fn apply_event_choreography(ev: &GroupEvent, members: &mut [Member], dt: f32) {
                 }
             }
         }
+        _ => extra::choreograph(ev, members, dt),
     }
 }
 
@@ -2745,6 +2796,7 @@ fn paint_chat_bubble(b: ChatBubble, ledge: ComposerLedge, dark: bool, w: &mut Wi
 /// seperti bola yang menggelinding lalu jatuh dari sudut composer!
 pub fn paint_troupe_overflow(frame: &TroupeFrame, ledge: ComposerLedge, dark: bool, w: &mut Window) {
     for ev in &frame.events {
+        extra::paint_overflow(ev, ledge, w);
         if ev.kind == GroupEventKind::BallRollEdge && ev.progress >= 0.62 && ev.progress < 0.88 {
             let fp = ((ev.progress - 0.62) / 0.26).clamp(0., 1.);
             let s = ledge.mw / 56.0;
@@ -2947,7 +2999,7 @@ fn paint_event_underlay(ev: &EventSnapshot, ledge: ComposerLedge, dark: bool, w:
                 dot(w, point(px(sx), px(sy)), 2.2 * s, col);
             }
         }
-        _ => {}
+        _ => extra::paint_underlay(ev, ledge, dark, w),
     }
 }
 
@@ -3391,43 +3443,6 @@ fn paint_event_overlay(ev: &EventSnapshot, ledge: ComposerLedge, dark: bool, w: 
                 paint_mini_heart(w, hx, hy, 3.8 * s, hsla(col.h, col.s, col.l, (1.0 - hp) * 0.92));
             }
         }
-        GroupEventKind::RainUmbrellaShare => {
-            // Awan hujan mini + rintik hujan + payung warna-warni di atas rombongan!
-            let cx = ledge.cx(ev.anchor_x);
-            let cloud_y = ledge.ay0 - ledge.peek - 28.0 * s;
-            let cloud = if dark { hsla(0.60, 0.24, 0.56, 0.86) } else { hsla(0.60, 0.22, 0.48, 0.84) };
-            for ox in [-18.0f32, 0.0, 18.0] {
-                dot(w, point(px(cx + ox * s), px(cloud_y)), (if ox == 0. { 11.0 } else { 8.5 }) * s, cloud);
-            }
-            let rain = hsla(0.56, 0.86, if dark { 0.76 } else { 0.54 }, 0.75);
-            for k in 0..6 {
-                let rp = (t * 2.4 + k as f32 * 0.17) % 1.0;
-                let rx = cx + (k as f32 - 2.5) * 11.0 * s;
-                let ry = cloud_y + 8.0 * s + rp * 26.0 * s;
-                ellipse(w, point(px(rx), px(ry)), 1.0 * s, 2.8 * s, hsla(rain.h, rain.s, rain.l, (1.0 - rp) * 0.8));
-            }
-            // Payung besar warna-warni menaungi mereka!
-            let uy = ledge.ay0 - ledge.peek - 4.0 * s;
-            let mut spb = PathBuilder::stroke(px(1.6 * s));
-            spb.move_to(point(px(cx), px(uy)));
-            spb.line_to(point(px(cx), px(ledge.ay0 - 8.0 * s)));
-            if let Ok(path) = spb.build() {
-                w.paint_path(path, hsla(0.08, 0.35, 0.40, 0.92));
-            }
-            let canopy = hsla(0.95, 0.84, if dark { 0.62 } else { 0.54 }, 0.94);
-            let r_u = (ev.member_xs.len().max(2) as f32 * 13.0 * s).clamp(24.0 * s, 54.0 * s);
-            poly(
-                w,
-                &[
-                    point(px(cx - r_u), px(uy + 3.0 * s)),
-                    point(px(cx - r_u * 0.55), px(uy - 10.0 * s)),
-                    point(px(cx), px(uy - 13.5 * s)),
-                    point(px(cx + r_u * 0.55), px(uy - 10.0 * s)),
-                    point(px(cx + r_u), px(uy + 3.0 * s)),
-                ],
-                canopy,
-            );
-        }
         GroupEventKind::PaperPlaneFleet => {
             if p >= 0.22 {
                 let fp = ((p - 0.22) / 0.78).clamp(0., 1.);
@@ -3452,6 +3467,7 @@ fn paint_event_overlay(ev: &EventSnapshot, ledge: ComposerLedge, dark: bool, w: 
                 }
             }
         }
+        _ => extra::paint_overlay(ev, ledge, dark, w),
     }
 }
 

@@ -1355,7 +1355,7 @@ mod tests {
         assert_eq!(Mascot::resolve("auto", Some(Scene::SpiderCity)), Some(Mascot::SpiderHero));
         assert!(Mascot::ALL.len() >= 161);
         assert_eq!(Mascot::Cat.diet(), Diet::Snack);
-        assert_eq!(MascotActivity::ALL.len(), 59);
+        assert_eq!(MascotActivity::ALL.len(), 67);
         let mut ids = std::collections::HashSet::new();
         for m in Mascot::ALL {
             assert!(ids.insert(m.id()), "id maskot duplikat: {}", m.id());
@@ -1396,8 +1396,8 @@ mod tests {
     }
     #[test]
     fn rombongan_maskot_dinamis_dan_sosial() {
-        assert_eq!(MascotMood::ALL.len(), 14);
-        assert_eq!(GroupEventKind::ALL.len(), 28);
+        assert_eq!(MascotMood::ALL.len(), 19);
+        assert_eq!(GroupEventKind::ALL.len(), 41);
 
         // 1) Saat ganti suasana/sesi, jumlah awal & posisi awal acak (bukan titik tetap!)
         let mut init_counts = std::collections::HashSet::new();

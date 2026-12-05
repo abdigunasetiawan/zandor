@@ -70,13 +70,23 @@ pub enum MascotActivity {
     Cheer,
     WaveHello,
     MagicWand,
-    HoldUmbrella,
     Sunglasses,
     BalloonFloat,
+    // F. Olahraga & hobi tambahan (8) + prop khusus event (1)
+    LiftWeights,
+    HulaHoop,
+    Boxing,
+    Basketball,
+    Meditate,
+    Sweep,
+    Trumpet,
+    Tennis,
+    /// Memegang senjata portal — hanya dipakai di event kelompok portal, tidak diundi sebagai aktivitas solo.
+    HoldPortalGun,
 }
 
 impl MascotActivity {
-    pub const ALL: [MascotActivity; 59] = [
+    pub const ALL: [MascotActivity; 67] = [
         Self::Idle,
         Self::Walk,
         Self::Eat,
@@ -133,10 +143,23 @@ impl MascotActivity {
         Self::Cheer,
         Self::WaveHello,
         Self::MagicWand,
-        Self::HoldUmbrella,
         Self::Sunglasses,
         Self::BalloonFloat,
+        Self::LiftWeights,
+        Self::HulaHoop,
+        Self::Boxing,
+        Self::Basketball,
+        Self::Meditate,
+        Self::Sweep,
+        Self::Trumpet,
+        Self::Tennis,
+        Self::HoldPortalGun,
     ];
+
+    /// Apakah aktivitas boleh diundi untuk maskot yang sedang sendiri (prop event-only tidak).
+    pub fn solo_ok(self) -> bool {
+        !matches!(self, Self::HoldPortalGun)
+    }
 
     /// Apakah aktivitas ini berpindah posisi di sepanjang tepi atas composer.
     pub fn is_travel(self) -> bool {
@@ -185,10 +208,20 @@ pub enum MascotMood {
     Confused,
     Smug,
     Dizzy,
+    /// Tertawa terbahak-bahak sampai keluar air mata.
+    Laughing,
+    /// Kesal/sebal (awan kusut di atas kepala).
+    Annoyed,
+    /// Takut/panik (keringat dingin & gemetar).
+    Scared,
+    /// Bangga (dada membusung, bintang emas).
+    Proud,
+    /// Bosan (titik-titik "…").
+    Bored,
 }
 
 impl MascotMood {
-    pub const ALL: [MascotMood; 14] = [
+    pub const ALL: [MascotMood; 19] = [
         Self::Neutral,
         Self::Cheerful,
         Self::Excited,
@@ -203,6 +236,11 @@ impl MascotMood {
         Self::Confused,
         Self::Smug,
         Self::Dizzy,
+        Self::Laughing,
+        Self::Annoyed,
+        Self::Scared,
+        Self::Proud,
+        Self::Bored,
     ];
 
     /// Ekspresi mata khas dari mood ini (dipakai saat aktivitas tidak memaksa mata tidur).
@@ -221,6 +259,11 @@ impl MascotMood {
             Self::Confused => Some(EyeMode::Look(0.45, -0.35)),
             Self::Smug => Some(EyeMode::Smug),
             Self::Dizzy => Some(EyeMode::Dizzy),
+            Self::Laughing => Some(EyeMode::Happy),
+            Self::Annoyed => Some(EyeMode::Fierce),
+            Self::Scared => Some(EyeMode::Surprised),
+            Self::Proud => Some(EyeMode::Smug),
+            Self::Bored => Some(EyeMode::Sleepy),
         }
     }
 
@@ -274,6 +317,31 @@ impl MascotMood {
             }
             Self::Sleepy => {
                 pose.dy += 0.02 + 0.01 * (t * 1.8).sin();
+            }
+            Self::Laughing => {
+                let ha = (t * 13.0).sin().abs();
+                pose.dy -= 0.04 * ha;
+                pose.tilt += -0.06 + (t * 13.0).sin() * 0.05;
+                pose.sy *= 1.0 + 0.03 * ha;
+            }
+            Self::Annoyed => {
+                pose.sx *= 1.02;
+                pose.dy -= 0.02 * (t * 7.0).sin().max(0.);
+                pose.tilt += 0.03;
+            }
+            Self::Scared => {
+                pose.tilt += (t * 34.0).sin() * 0.025;
+                pose.sy *= 0.96;
+                pose.dy += 0.015;
+            }
+            Self::Proud => {
+                pose.tilt -= 0.06;
+                pose.sy *= 1.03;
+                pose.dy -= 0.01;
+            }
+            Self::Bored => {
+                pose.dy += 0.025;
+                pose.tilt += 0.06 + (t * 0.8).sin() * 0.02;
             }
             _ => {}
         }
@@ -436,6 +504,9 @@ impl MascotLife {
         if next == self.activity {
             let pos = MascotActivity::ALL.iter().position(|a| *a == next).unwrap_or(0);
             next = MascotActivity::ALL[(pos + 1 + (h as usize % 7)) % MascotActivity::ALL.len()];
+        }
+        if !next.solo_ok() {
+            next = MascotActivity::Laugh;
         }
 
         self.activity = next;
@@ -642,6 +713,14 @@ impl MascotLife {
                 pose.tilt = 0.035 * (t * 4.4).cos();
                 pose.eye_mode = EyeMode::Look(0.85, 0.4 - bounce * 0.9);
             }
+            MascotActivity::FlyKite if self.step % 3 == 0 && p > 0.6 => {
+                // Momen lucu: tali layangan putus! Melongo lalu sedih melihat layangan terbang.
+                pose.munch = 0.6;
+                pose.dy = 0.03 - 0.06 * (t * 9.0).sin().abs() * (1.0 - (p - 0.6) / 0.4).max(0.);
+                pose.tilt = -0.05;
+                pose.eye_mode = if p < 0.72 { EyeMode::Surprised } else { EyeMode::Crying };
+                pose.mood = MascotMood::Sad;
+            }
             MascotActivity::PlayButterfly | MascotActivity::Juggle | MascotActivity::FlyKite | MascotActivity::PaperPlane => {
                 let orbit = t * 2.2;
                 let hop = (t * 3.8).sin().abs();
@@ -735,9 +814,65 @@ impl MascotLife {
                 pose.sy = 1.0 - 0.045 * (1.0 - bob) + 0.05 * bob;
                 pose.eye_mode = EyeMode::Happy;
             }
-            MascotActivity::HoldUmbrella => {
-                pose.tilt = 0.025 * (t * 1.4).sin();
-                pose.eye_mode = EyeMode::Look(0.3, -0.5);
+            MascotActivity::LiftWeights => {
+                // Angkat barbel: jongkok menahan → dorong ke atas kepala → tahan → turun (siklus 2,2 d).
+                let cyc = (t / 2.2).fract();
+                let lift = if cyc < 0.35 { cyc / 0.35 } else if cyc < 0.7 { 1.0 } else { 1.0 - (cyc - 0.7) / 0.3 };
+                let strain = (t * 30.0).sin() * 0.012 * (1.0 - lift);
+                pose.sy = 0.90 + 0.12 * lift;
+                pose.sx = 1.06 - 0.06 * lift;
+                pose.dy = 0.03 * (1.0 - lift) - 0.03 * lift;
+                pose.tilt = strain;
+                pose.eye_mode = if lift > 0.9 { EyeMode::Sparkle } else { EyeMode::Fierce };
+            }
+            MascotActivity::HulaHoop => {
+                let wig = (t * 9.0).sin();
+                pose.sx = 1.0 + 0.04 * wig;
+                pose.tilt = 0.07 * wig;
+                pose.dy = -0.01 * wig.abs();
+                pose.eye_mode = EyeMode::Happy;
+            }
+            MascotActivity::Boxing => {
+                let jab = (t * 6.0).sin();
+                pose.dy = -0.03 * (t * 12.0).sin().abs();
+                pose.tilt = 0.08 * jab.max(0.);
+                pose.sx = 1.0 + 0.04 * jab.max(0.);
+                pose.eye_mode = EyeMode::Fierce;
+            }
+            MascotActivity::Basketball => {
+                let dribble = (t * 6.2).sin().abs();
+                pose.dy = -0.02 * dribble;
+                pose.tilt = 0.05;
+                pose.eye_mode = if p > 0.62 { EyeMode::Sparkle } else { EyeMode::Look(0.6, 0.6) };
+            }
+            MascotActivity::Meditate => {
+                let rise = (t / 1.2).min(1.0) * ((self.duration - t) / 0.8).clamp(0., 1.);
+                pose.dy = -0.10 * rise - 0.02 * (t * 1.6).sin() * rise;
+                pose.sy = 1.0 + 0.02 * (t * 1.1).sin();
+                pose.eye_mode = EyeMode::Sleep;
+            }
+            MascotActivity::Sweep => {
+                let sw = (t * 3.4).sin();
+                pose.tilt = 0.08 * sw;
+                pose.dy = 0.01;
+                pose.eye_mode = EyeMode::Look(0.7, 0.8);
+            }
+            MascotActivity::Trumpet => {
+                let blow = (t * 4.0).sin().abs();
+                pose.sx = 1.0 + 0.06 * blow;
+                pose.tilt = -0.06 - 0.03 * blow;
+                pose.munch = 0.3;
+                pose.eye_mode = EyeMode::Sleep;
+            }
+            MascotActivity::Tennis => {
+                let hit = (t * 3.2).sin();
+                pose.tilt = 0.06 * hit;
+                pose.dy = -0.02 * hit.abs();
+                pose.eye_mode = EyeMode::Look(0.5, -0.8);
+            }
+            MascotActivity::HoldPortalGun => {
+                pose.tilt = 0.03 * (t * 2.0).sin();
+                pose.eye_mode = EyeMode::Smug;
             }
             MascotActivity::Sunglasses => {
                 let cool = (t * 2.2).sin();
@@ -1084,10 +1219,25 @@ pub(super) fn paint_activity_overlay(kind: Mascot, m: &MCtx, w: &mut Window) {
             }
         }
         MascotActivity::FlyKite => {
-            let kx = 0.5 + d * 0.44 + 0.07 * (t * 1.9).sin();
-            let ky = -0.14 + 0.06 * (t * 2.7).cos();
+            // `munch > 0.5` = tali layangan putus (diset `MascotLife`): layangan terbang menjauh & memudar.
+            let snapped = m.pose.munch > 0.5;
+            let age = if snapped { ((p - 0.6) / 0.4).clamp(0., 1.) } else { 0. };
+            let kx = 0.5 + d * (0.44 + age * 0.9) + 0.07 * (t * 1.9).sin();
+            let ky = -0.14 - age * 0.7 + 0.06 * (t * 2.7).cos();
             let kc = m.raw(kx, ky);
-            stroke_line(w, m.raw(0.5 + d * 0.18, 0.50), kc, 1.1, hsla(0., 0., if m.dark { 0.85 } else { 0.35 }, 0.7));
+            let fade = 1.0 - age;
+            let string_c = hsla(0., 0., if m.dark { 0.85 } else { 0.35 }, 0.7);
+            if snapped {
+                // Sisa tali menjuntai dari tangan + potongan tali ikut terbang bersama layangan.
+                stroke_line(w, m.raw(0.5 + d * 0.18, 0.50), m.raw(0.5 + d * 0.30, 0.30 + 0.04 * (t * 5.0).sin()), 1.1, string_c);
+                stroke_line(w, kc, m.raw(kx - d * 0.12, ky + 0.22), 1.0, Hsla { a: 0.6 * fade, ..string_c });
+                if fade < 0.05 {
+                    return;
+                }
+                poly(w, &[point(kc.x, kc.y - px(s * 0.11)), point(kc.x + px(s * 0.085), kc.y), point(kc.x, kc.y + px(s * 0.12)), point(kc.x - px(s * 0.085), kc.y)], hsla(0.02, 0.88, 0.58, 0.96 * fade));
+                return;
+            }
+            stroke_line(w, m.raw(0.5 + d * 0.18, 0.50), kc, 1.1, string_c);
             poly(w, &[point(kc.x, kc.y - px(s * 0.11)), point(kc.x + px(s * 0.085), kc.y), point(kc.x, kc.y + px(s * 0.12)), point(kc.x - px(s * 0.085), kc.y)], hsla(0.02, 0.88, 0.58, 0.96));
             poly(w, &[point(kc.x, kc.y - px(s * 0.11)), point(kc.x + px(s * 0.085), kc.y), point(kc.x, kc.y)], hsla(0.14, 0.94, 0.64, 0.96));
         }
@@ -1277,22 +1427,115 @@ pub(super) fn paint_activity_overlay(kind: Mascot, m: &MCtx, w: &mut Window) {
                 dot(w, pt, s * 0.024, hsla((0.78 + i as f32 * 0.11).rem_euclid(1.0), 0.92, 0.74, (1. - ph) * 0.95));
             }
         }
-        MascotActivity::HoldUmbrella => {
-            let uc = m.raw(0.5, 0.04);
-            stroke_line(w, m.raw(0.5 + d * 0.12, 0.58), uc, 1.8, hsla(0.08, 0.45, 0.42, 0.96));
-            // Kanopi payung cerah di atas kepala + rintik hujan kecil di atas payung
-            let mut pts = Vec::with_capacity(14);
-            for i in 0..=12 {
-                let a = std::f32::consts::PI + std::f32::consts::PI * i as f32 / 12.0;
-                pts.push(point(uc.x + px(a.cos() * s * 0.36), uc.y + px(a.sin() * s * 0.19)));
+        MascotActivity::LiftWeights => {
+            // Barbel dengan dua pasang piringan; naik turun sinkron dengan pose + keringat saat menahan.
+            let cyc = (t / 2.2).fract();
+            let lift = if cyc < 0.35 { cyc / 0.35 } else if cyc < 0.7 { 1.0 } else { 1.0 - (cyc - 0.7) / 0.3 };
+            let by = 0.50 - 0.52 * lift;
+            let bar = hsla(0., 0., if m.dark { 0.82 } else { 0.40 }, 0.98);
+            stroke_line(w, m.raw(0.06, by), m.raw(0.94, by), 2.4, bar);
+            for (fx, k) in [(0.10f32, 1.0f32), (0.90, 1.0), (0.16, 0.7), (0.84, 0.7)] {
+                ellipse(w, m.raw(fx, by), s * 0.035, s * 0.11 * k, hsla(0., 0., if m.dark { 0.30 } else { 0.18 }, 0.96));
             }
-            poly(w, &pts, hsla(0.98, 0.84, 0.58, 0.95));
-            for i in 0..4u32 {
-                let ph = (t * 2.4 + i as f32 * 0.25).rem_euclid(1.0);
-                let rx = 0.22 + i as f32 * 0.18;
-                let ry = -0.26 + ph * 0.22;
-                stroke_line(w, m.raw(rx, ry), m.raw(rx - 0.02, ry + 0.05), 1.2, hsla(0.57, 0.85, 0.74, (1. - ph) * 0.8));
+            if lift < 0.6 {
+                let ph = (t * 1.8).fract();
+                dot(w, m.raw(0.5 + d * (0.26 + ph * 0.06), 0.22 + ph * 0.16), s * 0.024, hsla(0.55, 0.85, 0.72, (1. - ph) * 0.9));
+            } else if lift >= 1.0 {
+                mini_sparkle(w, m.raw(0.5 - d * 0.30, 0.02), s * 0.05, hsla(0.14, 0.96, 0.70, 0.9));
             }
+        }
+        MascotActivity::HulaHoop => {
+            // Simpai berputar di pinggang; bagian depan lebih tebal agar terasa melingkar.
+            let wig = (t * 9.0).sin();
+            let c = m.raw(0.5 + 0.05 * wig, 0.50 + 0.02 * (t * 9.0).cos());
+            let col = hsla((t * 0.12).fract(), 0.85, if m.dark { 0.66 } else { 0.54 }, 0.95);
+            arc_stroke(w, c, s * 0.40, s * 0.08, std::f32::consts::PI, std::f32::consts::TAU, 0.06 * wig, 1.4, Hsla { a: 0.55, ..col });
+            arc_stroke(w, c, s * 0.40, s * 0.08, 0., std::f32::consts::PI, 0.06 * wig, 2.6, col);
+        }
+        MascotActivity::Boxing => {
+            // Sarung tinju bergantian menjotos samsak yang berayun.
+            let jab = (t * 6.0).sin();
+            let hit = jab.max(0.);
+            let sway = (t * 6.0 - 0.6).sin().max(0.) * 0.05;
+            let bag_x = 0.5 + d * (0.66 + sway);
+            stroke_line(w, m.raw(0.5 + d * 0.66, -0.20), m.raw(bag_x, 0.08), 1.2, hsla(0., 0., if m.dark { 0.8 } else { 0.35 }, 0.8));
+            let top = m.raw(bag_x, 0.08);
+            let bb = Bounds::new(point(top.x - px(s * 0.09), top.y), size(px(s * 0.18), px(s * 0.40)));
+            w.paint_quad(fill(bb, hsla(0.0, 0.62, if m.dark { 0.46 } else { 0.40 }, 0.97)).corner_radii(px(s * 0.06)));
+            let glove = hsla(0.99, 0.86, 0.54, 0.98);
+            dot(w, m.raw(0.5 + d * (0.24 + 0.16 * hit), 0.40), s * 0.07, glove);
+            dot(w, m.raw(0.5 + d * (0.20 + 0.14 * (-jab).max(0.)), 0.50), s * 0.065, glove);
+            if hit > 0.93 {
+                mini_sparkle(w, m.raw(bag_x - d * 0.08, 0.30), s * 0.08, hsla(0.13, 0.96, 0.70, 0.95));
+            }
+        }
+        MascotActivity::Basketball => {
+            let orange = hsla(0.07, 0.88, 0.55, 0.98);
+            let seam = hsla(0.05, 0.6, 0.22, 0.9);
+            if p < 0.62 {
+                let bounce = (t * 6.2).sin().abs();
+                let bc = m.raw(front_x, 0.36 + 0.21 * bounce);
+                dot(w, bc, s * 0.075, orange);
+                stroke_line(w, point(bc.x - px(s * 0.075), bc.y), point(bc.x + px(s * 0.075), bc.y), 1.0, seam);
+            } else {
+                // Gaya akhir: bola berputar di ujung jari di atas kepala!
+                let bc = m.raw(0.5 + d * 0.10, -0.06);
+                dot(w, bc, s * 0.085, orange);
+                let a = t * 14.0;
+                stroke_line(w, point(bc.x - px(a.cos() * s * 0.085), bc.y - px(a.sin() * s * 0.03)), point(bc.x + px(a.cos() * s * 0.085), bc.y + px(a.sin() * s * 0.03)), 1.0, seam);
+                stroke_line(w, m.raw(0.5 + d * 0.10, 0.03), m.raw(0.5 + d * 0.14, 0.30), 1.4, hsla(0., 0., if m.dark { 0.85 } else { 0.35 }, 0.6));
+                mini_sparkle(w, m.raw(0.5 + d * 0.30, -0.10), s * 0.05, hsla(0.14, 0.96, 0.70, 0.9));
+            }
+        }
+        MascotActivity::Meditate => {
+            // Bantal duduk + aura lembut + titik cahaya yang mengorbit pelan.
+            ellipse(w, m.raw(0.5, 0.63), s * 0.30, s * 0.05, hsla(0.76, 0.55, if m.dark { 0.55 } else { 0.62 }, 0.85));
+            let aura = hsla(0.50, 0.70, if m.dark { 0.75 } else { 0.55 }, 0.28 + 0.12 * (t * 1.4).sin().abs());
+            arc_stroke(w, m.raw(0.5, 0.36), s * 0.46, s * 0.40, 0., std::f32::consts::TAU, 0., 1.4, aura);
+            for k in 0..3 {
+                let a = t * 1.1 + k as f32 * 2.094;
+                dot(w, m.raw(0.5 + 0.44 * a.cos(), 0.34 + 0.34 * a.sin()), s * 0.022, hsla(0.14, 0.9, 0.72, 0.85));
+            }
+        }
+        MascotActivity::Sweep => {
+            let sw = (t * 3.4).sin();
+            let head = m.raw(0.5 + d * (0.42 + 0.12 * sw), 0.60);
+            stroke_line(w, m.raw(0.5 + d * 0.12, 0.34), head, 2.0, hsla(0.08, 0.50, 0.42, 0.96));
+            poly(w, &[point(head.x - px(s * 0.09), head.y + px(s * 0.02)), point(head.x + px(s * 0.09), head.y + px(s * 0.02)), point(head.x + px(s * 0.04), head.y - px(s * 0.09)), point(head.x - px(s * 0.04), head.y - px(s * 0.09))], hsla(0.12, 0.70, 0.58, 0.96));
+            for i in 0..3u32 {
+                let ph = (t * 2.0 + i as f32 * 0.33).fract();
+                dot(w, point(head.x + px(d * s * (0.06 + ph * 0.16)), head.y - px(s * ph * 0.14)), s * (0.02 + ph * 0.02), hsla(0.1, 0.12, if m.dark { 0.8 } else { 0.55 }, (1. - ph) * 0.5));
+            }
+        }
+        MascotActivity::Trumpet => {
+            let gold = hsla(0.12, 0.88, 0.56, 0.98);
+            stroke_line(w, m.raw(0.5 + d * 0.18, 0.50), m.raw(0.5 + d * 0.50, 0.44), 2.6, gold);
+            let bell = m.raw(0.5 + d * 0.54, 0.43);
+            poly(w, &[point(bell.x - px(d * s * 0.06), bell.y - px(s * 0.02)), point(bell.x + px(d * s * 0.05), bell.y - px(s * 0.09)), point(bell.x + px(d * s * 0.05), bell.y + px(s * 0.07)), point(bell.x - px(d * s * 0.06), bell.y + px(s * 0.02))], gold);
+            for i in 0..2u32 {
+                let ph = (t * 0.9 + i as f32 * 0.5).fract();
+                mini_note(w, m.raw(0.5 + d * (0.62 + ph * 0.22), 0.36 - ph * 0.30), s * 0.08, hsla(0.12 + i as f32 * 0.4, 0.85, if m.dark { 0.74 } else { 0.50 }, (1. - ph) * 0.95));
+            }
+        }
+        MascotActivity::Tennis => {
+            let hit = (t * 3.2).sin();
+            let hc = m.raw(0.5 + d * 0.40, 0.28 + 0.05 * hit);
+            stroke_line(w, m.raw(0.5 + d * 0.18, 0.52), hc, 2.0, hsla(0.0, 0.0, if m.dark { 0.85 } else { 0.30 }, 0.95));
+            ellipse(w, hc, s * 0.10, s * 0.12, hsla(0.58, 0.6, 0.6, 0.25));
+            arc_stroke(w, hc, s * 0.10, s * 0.12, 0., std::f32::consts::TAU, 0., 1.6, hsla(0.98, 0.80, 0.52, 0.98));
+            let ball_y = 0.16 - 0.34 * (t * 3.2).sin().abs();
+            dot(w, m.raw(0.5 + d * 0.40, ball_y), s * 0.045, hsla(0.20, 0.90, 0.58, 0.98));
+        }
+        MascotActivity::HoldPortalGun => {
+            // Senjata portal: badan putih-abu, cincin oranye, ujung laras biru berdenyut.
+            let pulse = 0.6 + 0.4 * (t * 7.0).sin().abs();
+            let body = [m.raw(0.5 + d * 0.12, 0.44), m.raw(0.5 + d * 0.50, 0.42), m.raw(0.5 + d * 0.50, 0.54), m.raw(0.5 + d * 0.12, 0.56)];
+            poly(w, &body, hsla(0.0, 0.0, if m.dark { 0.88 } else { 0.94 }, 0.98));
+            stroke_line(w, m.raw(0.5 + d * 0.30, 0.42), m.raw(0.5 + d * 0.30, 0.55), 2.2, hsla(0.08, 0.95, 0.56, 0.98));
+            stroke_line(w, m.raw(0.5 + d * 0.12, 0.56), m.raw(0.5 + d * 0.16, 0.66), 2.4, hsla(0., 0., 0.30, 0.95));
+            let tip = m.raw(0.5 + d * 0.54, 0.48);
+            dot(w, tip, s * 0.07 * pulse, hsla(0.57, 0.95, 0.62, 0.35));
+            dot(w, tip, s * 0.035, hsla(0.57, 0.95, 0.70, 0.98));
         }
         MascotActivity::Sunglasses => {
             // Kacamata hitam keren tepat di garis mata (`fy ≈ 0.41`) + kilau silang di lensa
@@ -1655,6 +1898,69 @@ pub(super) fn paint_mood_overlay(m: &MCtx, w: &mut Window) {
                 let sx = head.x + px(ang.cos() * s * 0.18);
                 let sy = cy + px(ang.sin() * s * 0.055);
                 dot(w, point(sx, sy), s * 0.032, col);
+            }
+        }
+        MascotMood::Laughing => {
+            // Tertawa terbahak: air mata bahagia memercik keluar + garis "ha-ha" bergetar di atas kepala.
+            let tear = hsla(0.55, 0.90, if dark { 0.78 } else { 0.58 }, 0.9);
+            for (side, fx) in [(-1.0f32, 0.33f32), (1.0, 0.67)] {
+                let tp = (t * 2.6 + if side > 0. { 0.5 } else { 0. }).fract();
+                let e = m.p(fx, 0.40);
+                dot(w, point(e.x + px(side * s * (0.06 + tp * 0.12)), e.y - px(s * (tp * 0.10 - tp * tp * 0.16))), s * 0.022, Hsla { a: tear.a * (1.0 - tp), ..tear });
+            }
+            let col = if dark { hsla(0.13, 0.94, 0.74, 0.9) } else { hsla(0.10, 0.90, 0.48, 0.9) };
+            for k in 0..3 {
+                let jig = (t * 18.0 + k as f32).sin() * s * 0.012;
+                let x = head.x + px(s * (-0.12 + k as f32 * 0.12));
+                let y = head.y - px(s * (0.12 + (k % 2) as f32 * 0.04)) + px(jig);
+                stroke_line(w, point(x - px(s * 0.03), y), point(x + px(s * 0.03), y - px(s * 0.04)), 1.5, col);
+            }
+        }
+        MascotMood::Annoyed => {
+            // Awan kusut kecil (coretan melingkar) di atas kepala.
+            let col = if dark { hsla(0.0, 0.0, 0.72, 0.85) } else { hsla(0.0, 0.0, 0.32, 0.85) };
+            let c = point(top_r.x + px(s * 0.02), top_r.y - px(s * 0.10));
+            for k in 0..4 {
+                let a = t * 6.0 + k as f32 * 1.7;
+                let off = point(c.x + px(a.cos() * s * 0.03), c.y + px(a.sin() * s * 0.02));
+                arc_stroke(w, off, s * (0.04 + k as f32 * 0.008), s * 0.03, 0., std::f32::consts::TAU, a * 0.3, 1.1, col);
+            }
+        }
+        MascotMood::Scared => {
+            // Tetes keringat dingin besar di sisi kepala + garis gemetar.
+            let sweat = hsla(0.56, 0.85, if dark { 0.76 } else { 0.60 }, 0.92);
+            let sp = (t * 1.2).fract();
+            let c = point(top_l.x - px(s * 0.02), top_l.y + px(s * (0.04 + sp * 0.10)));
+            ellipse(w, c, s * 0.03, s * 0.045, sweat);
+            poly(w, &[point(c.x - px(s * 0.025), c.y - px(s * 0.02)), point(c.x + px(s * 0.025), c.y - px(s * 0.02)), point(c.x, c.y - px(s * 0.08))], sweat);
+            let line = if dark { hsla(0.6, 0.3, 0.8, 0.6) } else { hsla(0.6, 0.3, 0.4, 0.6) };
+            for side in [-1.0f32, 1.0] {
+                let base = m.p(if side < 0. { 0.10 } else { 0.90 }, 0.36);
+                let j = (t * 30.0).sin() * s * 0.01;
+                stroke_line(w, point(base.x + px(side * s * 0.04 + j), base.y - px(s * 0.04)), point(base.x + px(side * s * 0.08 + j), base.y - px(s * 0.02)), 1.2, line);
+                stroke_line(w, point(base.x + px(side * s * 0.04 - j), base.y + px(s * 0.03)), point(base.x + px(side * s * 0.08 - j), base.y + px(s * 0.03)), 1.2, line);
+            }
+        }
+        MascotMood::Proud => {
+            // Bintang emas berkilau di atas kepala + kilau kecil di sampingnya.
+            let gold = if dark { hsla(0.13, 0.96, 0.66, 0.95) } else { hsla(0.11, 0.92, 0.50, 0.95) };
+            let c = point(head.x, head.y - px(s * (0.16 + 0.02 * (t * 3.0).sin())));
+            let r = s * 0.07;
+            let mut pts = Vec::with_capacity(10);
+            for k in 0..10 {
+                let a = -std::f32::consts::FRAC_PI_2 + k as f32 * std::f32::consts::PI / 5.0;
+                let rr = if k % 2 == 0 { r } else { r * 0.45 };
+                pts.push(point(c.x + px(a.cos() * rr), c.y + px(a.sin() * rr)));
+            }
+            poly(w, &pts, gold);
+            mini_sparkle(w, point(c.x + px(s * 0.14), c.y + px(s * 0.04)), s * 0.035 * (0.6 + 0.4 * (t * 5.0).sin().abs()), gold);
+        }
+        MascotMood::Bored => {
+            // Titik-titik "…" muncul satu per satu di samping kepala.
+            let col = if dark { hsla(0.0, 0.0, 0.78, 0.85) } else { hsla(0.0, 0.0, 0.38, 0.85) };
+            let shown = ((t * 1.2).fract() * 4.0) as usize;
+            for k in 0..shown.min(3) {
+                dot(w, point(top_r.x + px(s * (0.04 + k as f32 * 0.06)), top_r.y - px(s * 0.04)), s * 0.02, col);
             }
         }
     }
