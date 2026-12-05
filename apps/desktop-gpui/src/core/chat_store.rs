@@ -56,6 +56,8 @@ pub struct ChatStore {
     pub work_modes: HashMap<String, super::work_mode::WorkMode>,
     /// Mode untuk sesi baru yang belum dibuat (halaman sesi baru).
     pub draft_mode: super::work_mode::WorkMode,
+    /// Override izin sesi sebelum pengaman Grill me/Plan dipasang (dikembalikan saat kembali ke Build).
+    work_prev_perm: HashMap<String, Option<String>>,
     /// Antrean pesan per sesi (port queues/queuePaused di store.ts).
     pub queues: HashMap<String, Vec<QueuedMessage>>,
     pub queue_paused: std::collections::HashSet<String>,
@@ -194,7 +196,7 @@ impl Global for ChatHandle {}
 impl ChatStore {
     pub fn init(cx: &mut App) -> Entity<ChatStore> {
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<Msg>();
-        let e = cx.new(|_| ChatStore { delta_pending: false, api: None, sessions: HashMap::new(), dirs: HashMap::new(), subs: HashMap::new(), seen: HashMap::new(), released: Default::default(), tx, model: None, activity: Default::default(), permission_mode: read_pref("zandor.permissionMode").filter(|m| super::composer::PERMISSION_MODES.contains(&m.as_str())).unwrap_or_else(|| super::composer::DEFAULT_PERMISSION_MODE.into()), variant: read_pref("zandor.variant").filter(|v| !v.is_empty()), session_models: HashMap::new(), session_permission: HashMap::new(), work_modes: parse_work_modes(read_pref(WORK_MODES_PREF).as_deref()), draft_mode: Default::default(), queues: HashMap::new(), queue_paused: Default::default(), force_next: Default::default(), q_seq: 0, pinned_messages: parse_pinned(read_pref(PINNED_MSG_PREF).as_deref()), pinned_models: parse_keys(read_pref("zandor.pinnedModels").as_deref()), recent_models: parse_keys(read_pref("zandor.recentModels").as_deref()).into_iter().take(MAX_RECENT).collect(), retitled_at: HashMap::new(), next_steps: HashMap::new(), ns_for: HashMap::new(), ctx: ContextState::default() });
+        let e = cx.new(|_| ChatStore { delta_pending: false, api: None, sessions: HashMap::new(), dirs: HashMap::new(), subs: HashMap::new(), seen: HashMap::new(), released: Default::default(), tx, model: None, activity: Default::default(), permission_mode: read_pref("zandor.permissionMode").filter(|m| super::composer::PERMISSION_MODES.contains(&m.as_str())).unwrap_or_else(|| super::composer::DEFAULT_PERMISSION_MODE.into()), variant: read_pref("zandor.variant").filter(|v| !v.is_empty()), session_models: HashMap::new(), session_permission: HashMap::new(), work_modes: parse_work_modes(read_pref(WORK_MODES_PREF).as_deref()), draft_mode: Default::default(), work_prev_perm: HashMap::new(), queues: HashMap::new(), queue_paused: Default::default(), force_next: Default::default(), q_seq: 0, pinned_messages: parse_pinned(read_pref(PINNED_MSG_PREF).as_deref()), pinned_models: parse_keys(read_pref("zandor.pinnedModels").as_deref()), recent_models: parse_keys(read_pref("zandor.recentModels").as_deref()).into_iter().take(MAX_RECENT).collect(), retitled_at: HashMap::new(), next_steps: HashMap::new(), ns_for: HashMap::new(), ctx: ContextState::default() });
         cx.set_global(ChatHandle(e.clone()));
         super::acp::host().set_permission_mode(&e.read(cx).permission_mode);
         // Agent CLI aktif yang daftar modelnya belum pernah diambil: ambil di latar sekali saat mulai.
@@ -1191,17 +1193,35 @@ impl ChatStore {
     pub fn set_work_mode(&mut self, id: Option<&str>, mode: super::work_mode::WorkMode, cx: &mut Context<Self>) {
         match id {
             Some(id) => {
+                let was = self.work_mode(Some(id));
+                if was != mode && mode == super::work_mode::WorkMode::Build {
+                    if let Some(prev) = self.work_prev_perm.remove(id) {
+                        self.set_session_permission(id, prev, cx);
+                    }
+                }
                 if mode == super::work_mode::WorkMode::Build {
                     self.work_modes.remove(id);
                 } else {
                     self.work_modes.insert(id.to_string(), mode);
                 }
+                self.guard_work_mode(id, cx);
                 let json: serde_json::Map<String, serde_json::Value> = self.work_modes.iter().map(|(k, v)| (k.clone(), serde_json::json!(v.id()))).collect();
                 write_pref(WORK_MODES_PREF, &serde_json::Value::Object(json).to_string());
             }
             None => self.draft_mode = mode,
         }
         cx.notify();
+    }
+
+    /// Pengaman Grill me/Plan: selama mode itu aktif, izin sesi dipaksa "ask" agar setiap perubahan berkas atau
+    /// perintah meminta persetujuan pengguna. Override sebelumnya disimpan untuk dikembalikan saat ke Build.
+    fn guard_work_mode(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.work_mode(Some(id)) == super::work_mode::WorkMode::Build || self.effective_permission_mode(id) == "ask" {
+            return;
+        }
+        let prev = self.session_permission.get(id).cloned();
+        self.work_prev_perm.entry(id.to_string()).or_insert(prev);
+        self.set_session_permission(id, Some("ask".into()), cx);
     }
 
     /// Sesi baru dari halaman sesi baru: mode draf pindah ke sesi itu, halaman baru kembali ke Build.
@@ -1213,6 +1233,7 @@ impl ChatStore {
     }
 
     pub fn send_with(&mut self, id: &str, text: String, files: Vec<super::attachments::FileAttachment>, cx: &mut Context<Self>) {
+        self.guard_work_mode(id, cx);
         let synthetic: Vec<String> = self.work_mode(Some(id)).instruction().map(|s| vec![s.to_string()]).unwrap_or_default();
         if let Some(st) = self.sessions.get_mut(id) {
             st.error = None;

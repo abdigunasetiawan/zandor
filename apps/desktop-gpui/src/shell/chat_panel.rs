@@ -112,6 +112,10 @@ pub struct ChatPanel {
     sugg_loading: Option<String>,
     /// Menu pil lingkup terbuka: 1 = folder, 2 = cabang git.
     scope_menu: Option<u8>,
+    /// Daftar worktree repo project (dimuat saat menu Worktree dibuka).
+    wt_list: Vec<crate::core::worktree::Worktree>,
+    /// Daftar server MCP diubah tetapi engine belum dimulai ulang.
+    plugins_dirty: bool,
     /// Pilihan memori/skill tertunda di halaman sesi-baru Chat: (memori, skill) — diterapkan saat sesi dibuat (ADR-060).
     pending_memory: (Option<bool>, Option<bool>),
     /// Cache pengaturan memori (memory/settings.json) untuk sakelar composer.
@@ -337,6 +341,8 @@ impl ChatPanel {
             sugg_ctx: None,
             sugg_loading: None,
             scope_menu: None,
+            wt_list: Vec::new(),
+            plugins_dirty: false,
             pending_memory: (None, None),
             mem_settings: crate::core::mem::parse_settings(&super::memory_page::read(crate::core::mem::FILE_SETTINGS)),
             models: vec![],

@@ -78,7 +78,7 @@ fn load_ctx(root: &str) -> WelcomeCtx {
 
 impl ChatPanel {
     /// Path project terpilih (None = Chat tanpa project).
-    fn welcome_root(&self, cx: &App) -> Option<(String, String)> {
+    pub(super) fn welcome_root(&self, cx: &App) -> Option<(String, String)> {
         let s = self.store.read(cx);
         let key = s.selection.key.clone().unwrap_or_else(|| CHAT_KEY.to_string());
         if key == CHAT_KEY {
@@ -88,7 +88,7 @@ impl ChatPanel {
     }
 
     /// Konteks project (dimuat sekali per folder; dimuat ulang saat folder berganti).
-    fn welcome_ctx(&mut self, cx: &mut Context<Self>) -> Option<WelcomeCtx> {
+    pub(super) fn welcome_ctx(&mut self, cx: &mut Context<Self>) -> Option<WelcomeCtx> {
         let (_, root) = self.welcome_root(cx)?;
         if let Some((r, c)) = &self.sugg_ctx {
             if *r == root {

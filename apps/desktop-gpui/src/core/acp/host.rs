@@ -391,7 +391,10 @@ impl AcpHost {
         if std::env::var_os("ZANDOR_ACP_NO_MCP").is_some() {
             return json!([]);
         }
-        json!(mcp::acp_server(&self.zandor_paths().data, zsid, dir).into_iter().collect::<Vec<_>>())
+        let data = self.zandor_paths().data;
+        let mut v: Vec<Value> = mcp::acp_server(&data, zsid, dir).into_iter().collect();
+        v.extend(crate::core::mcp_user::acp_servers(&crate::core::mcp_user::load(&data)));
+        json!(v)
     }
 
     fn sess_path(&self, zsid: &str) -> PathBuf {

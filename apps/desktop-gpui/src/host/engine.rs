@@ -279,6 +279,16 @@ pub fn config_content(
             }
         });
     }
+    // Server MCP milik pengguna (Plugins di baki composer).
+    let user = crate::core::mcp_user::engine_section(&crate::core::mcp_user::load(memory.parent().unwrap_or(memory)));
+    if !user.is_empty() {
+        if !cfg["mcp"].is_object() {
+            cfg["mcp"] = serde_json::json!({});
+        }
+        for (k, v) in user {
+            cfg["mcp"][k] = v;
+        }
+    }
     cfg.to_string()
 }
 

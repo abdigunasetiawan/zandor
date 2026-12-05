@@ -41,7 +41,9 @@ pub mod attention;
 pub mod quota;
 pub mod channel;
 pub mod v2;
+pub mod mcp_user;
 pub mod work_mode;
+pub mod worktree;
 #[cfg(test)]
 mod v2_e2e;
 pub mod pricing;
