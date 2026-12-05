@@ -53,7 +53,7 @@ pub(super) struct AssistState {
 
 fn builtin_icon(name: &str) -> &'static str {
     match name {
-        "btw" => "sparkles",
+        "btw" => "chat",
         "new" => "plus",
         "clear" => "trash",
         "clear-screen" => "eye_off",

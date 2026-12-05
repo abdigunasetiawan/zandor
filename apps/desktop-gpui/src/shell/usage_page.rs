@@ -564,7 +564,7 @@ impl UsagePage {
     fn breakdown(&self, t: &Theme, i: &I18n, r: &UsageReport, cost_view: bool, cx: &Context<Self>, me: WeakEntity<Self>) -> AnyElement {
         let c = &t.colors;
         let hourly = self.range == UsageRange::Day;
-        let details = [(Detail::Model, "model", "sparkles"), (Detail::Day, if hourly { "hour" } else { "day" }, "clock"), (Detail::Project, "project", "folder"), (Detail::Session, "session", "chat")];
+        let details = [(Detail::Model, "model", "brain"), (Detail::Day, if hourly { "hour" } else { "day" }, "clock"), (Detail::Project, "project", "folder"), (Detail::Session, "session", "chat")];
         let cur = details.iter().find(|d| d.0 == self.detail).map(|d| d.1).unwrap_or("model");
         let dtabs = tabs("usage-detail", details.iter().map(|(_, id, ic)| TabItem { value: (*id).into(), label: i.t(&format!("usage.page.detail.{id}")).into(), icon: Some(*ic), disabled: false }).collect(), cur).on_change(move |v, _, cx| {
             let d = match v.as_ref() {

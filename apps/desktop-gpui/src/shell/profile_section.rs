@@ -190,7 +190,7 @@ impl Render for ProfileSection {
         let tab_items = vec![
             TabItem { value: "initials".into(), label: i.t("profile.avatar.initials").into(), icon: Some("user"), disabled: false },
             TabItem { value: "image".into(), label: i.t("profile.avatar.image").into(), icon: Some("image"), disabled: false },
-            TabItem { value: "illustration".into(), label: i.t("profile.avatar.illustration").into(), icon: Some("sparkles"), disabled: false },
+            TabItem { value: "illustration".into(), label: i.t("profile.avatar.illustration").into(), icon: Some("palette"), disabled: false },
         ];
         // v2: seragam — grup kartu berjudul H3; pilihan jenis avatar = segmented sebagai kontrol baris.
         let kind_row = crate::ui::settings_row(

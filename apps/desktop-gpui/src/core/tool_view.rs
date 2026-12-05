@@ -58,7 +58,7 @@ pub fn kind_icon(k: ToolKind) -> &'static str {
         ToolKind::Search => "search",
         ToolKind::Web => "globe",
         ToolKind::Task => "bot",
-        ToolKind::Skill => "sparkles",
+        ToolKind::Skill => "hammer",
         ToolKind::Plan => "list",
         ToolKind::Ask => "chat",
         ToolKind::Memory => "brain",

@@ -16,7 +16,7 @@ use gpui::{div, prelude::*, px, AnyElement, Context, Entity, FontWeight, Hsla, I
 
 const SECTIONS: [(&str, &str, &str); 10] = [
     ("tokens", "Tokens & Tema", "palette"),
-    ("atoms", "Atom", "sparkles"),
+    ("atoms", "Atom", "customize"),
     ("molecules", "Molekul", "smart_layout"),
     ("organisms", "Organisme Harness", "bot"),
     ("panels", "Layout Workspace", "layout"),
@@ -27,7 +27,7 @@ const SECTIONS: [(&str, &str, &str); 10] = [
     ("shortcuts", "Pintasan", "terminal"),
 ];
 
-const ALL_ICONS: [&str; 93] = [
+const ALL_ICONS: [&str; 92] = [
     "activity", "app_logo", "archive", "arrow_left", "arrow_right", "arrow_up", "badge_check", "bell", "bookmark",
     "bot", "brain", "chat", "check", "chevron_down", "chevron_right", "chevron_up", "clipboard_paste", "clock",
     "close", "code", "collapse_all", "copy", "customize", "database", "diff", "download", "edit", "expand_all",
@@ -36,7 +36,7 @@ const ALL_ICONS: [&str; 93] = [
     "list_checks", "maximize", "mic", "minimize", "monitor", "more", "octagon_x", "palette", "panel_doc",
     "panel_left", "panel_rail", "panel_right", "paperclip", "pin", "ping", "play", "plus", "refresh", "restore",
     "rotate_square", "save", "scissors", "search", "server", "settings", "shield", "shuffle", "sigma", "smart_layout",
-    "smartphone", "sparkles", "spinner_arc", "spinner_ring", "stop", "table", "tablet", "terminal", "trajectory",
+    "smartphone", "spinner_arc", "spinner_ring", "stop", "table", "tablet", "terminal", "trajectory",
     "trash", "triangle_alert", "undo", "upload", "user", "wrap", "wrench",
 ];
 
@@ -1380,7 +1380,7 @@ impl DesignSystemPage {
             ("/settings", "Pengaturan", "Konfigurasi profil, model, tema, pintasan, dan data.", "settings"),
             ("/memory", "Memori & Skill", "Catatan konteks, antrean persetujuan, dan daftar skill.", "bookmark"),
             ("/automation", "Automasi", "Jadwal tugas harian, berkala, dan sekali jalan.", "clock"),
-            ("/labs", "Labs", "Area uji komponen eksperimental.", "sparkles"),
+            ("/labs", "Labs", "Area uji komponen eksperimental.", "wrench"),
             ("/screens", "Screens", "Galeri screenshot seluruh layar aplikasi (Light & Dark).", "image"),
             ("/welcome", "Orientasi", "Alur penyiapan awal bahasa, tema, provider, dan sistem.", "compass"),
         ];

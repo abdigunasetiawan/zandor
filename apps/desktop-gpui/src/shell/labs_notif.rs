@@ -121,7 +121,7 @@ fn preview(t: &Theme, l: &Look, tone: ToastTone, title: String, desc: Option<Str
         ["info", "badge_check", "octagon_x", "triangle_alert"],
         ["info", "check", "close", "triangle_alert"],
         ["info", "check", "stop", "info"],
-        ["bell", "sparkles", "shield", "ping"],
+        ["bell", "star", "shield", "ping"],
     ][l.gs as usize][kind];
     let icon_c = match l.icc {
         0 => tone_c,

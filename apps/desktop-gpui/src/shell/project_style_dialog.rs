@@ -469,7 +469,7 @@ impl Render for ProjectStyleDialog {
         let me = cx.entity().downgrade();
         let bg_tabs = tabs(
             "pst-bg",
-            [("none", "close"), ("color", "palette"), ("gradient", "sparkles"), ("image", "image")]
+            [("none", "close"), ("color", "palette"), ("gradient", "customize"), ("image", "image")]
                 .iter()
                 .map(|(v, ic)| TabItem { value: (*v).into(), label: i.t(&format!("pstyle.bg.{v}")).into(), icon: Some(*ic), disabled: false })
                 .collect(),

@@ -35,7 +35,7 @@ const SECTIONS: [(&str, &str, &str); 15] = [
     ("tools", "settings.tools", "wrench"),
     ("engines", "settings.engines", "globe"),
     ("memory", "settings.more.memory", "bookmark"),
-    ("skills", "settings.skills", "sparkles"),
+    ("skills", "settings.skills", "hammer"),
     ("automation", "settings.more.automation", "clock"),
     ("data", "settings.data", "database"),
 ];
@@ -600,7 +600,7 @@ impl Render for SettingsPage {
         if show("models") && matches_q(&q, &[&i.t("settings.models"), &i.t("ms.defaults"), &i.t("ms.providers"), &i.t("acp.title"), &i.t("acp.keywords")]) {
             // Tiga tab agar halaman tidak memanjang: langganan (paling mudah untuk pemula), kunci API, model bawaan.
             let searching = !q.is_empty();
-            let subs: [(&'static str, &str, &str); 3] = [("agents", "ms.tab.agents", "sparkles"), ("providers", "ms.tab.providers", "server"), ("defaults", "ms.tab.defaults", "settings")];
+            let subs: [(&'static str, &str, &str); 3] = [("agents", "ms.tab.agents", "bot"), ("providers", "ms.tab.providers", "server"), ("defaults", "ms.tab.defaults", "settings")];
             let mut rows = vec![];
             if !searching {
                 let me = cx.entity().downgrade();
