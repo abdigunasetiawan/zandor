@@ -1037,6 +1037,7 @@ mod tests {
                 parent_id: None,
                 agent: None,
                 provider_id: Some(provider.into()),
+                variant: None,
                 model_id: Some(model.into()),
                 finish: Some("stop".into()),
                 error: None,

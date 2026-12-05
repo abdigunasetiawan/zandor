@@ -483,7 +483,7 @@ mod tests {
     use crate::core::types::{MessageError, MessageInfo, MessagePart, ToolState};
 
     fn info(id: &str, role: Role, created: f64, completed: Option<f64>) -> MessageInfo {
-        MessageInfo { id: id.into(), session_id: "s".into(), role, created, completed, parent_id: None, agent: Some("build".into()), provider_id: Some("p".into()), model_id: Some("m".into()), finish: None, error: None, tokens: Some(TokenUsage { input: 10., output: 5., reasoning: 0., cache_read: 0., cache_write: 0., total: 15., cache_reported: false }), cost: Some(0.01) }
+        MessageInfo { id: id.into(), session_id: "s".into(), role, created, completed, parent_id: None, agent: Some("build".into()), provider_id: Some("p".into()), variant: None, model_id: Some("m".into()), finish: None, error: None, tokens: Some(TokenUsage { input: 10., output: 5., reasoning: 0., cache_read: 0., cache_write: 0., total: 15., cache_reported: false }), cost: Some(0.01) }
     }
     fn part(id: &str, mid: &str, kind: PartKind) -> MessagePart {
         MessagePart { id: id.into(), message_id: mid.into(), session_id: "s".into(), kind }

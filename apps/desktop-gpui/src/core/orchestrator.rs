@@ -1972,7 +1972,7 @@ mod tests {
     #[test]
     fn balasan_sejak_prompt() {
         let mk = |role: Role, created: f64| ChatMessage {
-            info: MessageInfo { id: "m".into(), session_id: "s".into(), role, created, completed: None, parent_id: None, agent: None, provider_id: None, model_id: None, finish: None, error: None, tokens: None, cost: None },
+            info: MessageInfo { id: "m".into(), session_id: "s".into(), role, created, completed: None, parent_id: None, agent: None, provider_id: None, variant: None, model_id: None, finish: None, error: None, tokens: None, cost: None },
             parts: vec![],
         };
         // Hanya pesan pengguna (brief) = engine belum memulai giliran: belum selesai.
@@ -1995,6 +1995,7 @@ mod tests {
                 parent_id: None,
                 agent: None,
                 provider_id: None,
+                variant: None,
                 model_id: None,
                 finish: None,
                 error: None,

@@ -254,7 +254,7 @@ mod tests {
         MessagePart { id: id.into(), message_id: "m".into(), session_id: "s".into(), kind: PartKind::Tool { tool: name.into(), call_id: id.into(), state: ToolState { status, input, output: Some("ok".into()), error: None, title: None, metadata: None, time: Some(t) } } }
     }
     fn msg(id: &str, role: Role, parts: Vec<MessagePart>) -> ChatMessage {
-        ChatMessage { info: MessageInfo { id: id.into(), session_id: "s".into(), role, created: 1., completed: Some(5.), parent_id: None, agent: None, provider_id: None, model_id: None, finish: None, error: None, tokens: None, cost: None }, parts }
+        ChatMessage { info: MessageInfo { id: id.into(), session_id: "s".into(), role, created: 1., completed: Some(5.), parent_id: None, agent: None, provider_id: None, variant: None, model_id: None, finish: None, error: None, tokens: None, cost: None }, parts }
     }
     #[test]
     fn berkas_dan_garis_waktu() {

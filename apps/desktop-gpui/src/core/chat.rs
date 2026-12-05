@@ -159,6 +159,7 @@ impl ChatState {
                         parent_id: None,
                         agent: None,
                         provider_id: None,
+                        variant: None,
                         model_id: None,
                         finish: None,
                         error: None,
@@ -356,7 +357,7 @@ mod turn_tests {
     use super::*;
     fn msg(id: &str, role: Role, created: f64, completed: Option<f64>) -> ChatMessage {
         ChatMessage {
-            info: MessageInfo { id: id.into(), session_id: "s".into(), role, created, completed, parent_id: None, agent: None, provider_id: None, model_id: Some(id.into()), finish: None, error: None, tokens: None, cost: Some(1.) },
+            info: MessageInfo { id: id.into(), session_id: "s".into(), role, created, completed, parent_id: None, agent: None, provider_id: None, variant: None, model_id: Some(id.into()), finish: None, error: None, tokens: None, cost: Some(1.) },
             parts: vec![MessagePart { id: format!("p{id}"), message_id: id.into(), session_id: "s".into(), kind: PartKind::Text { text: id.into(), synthetic: false } }],
         }
     }

@@ -868,7 +868,19 @@ impl ChatPanel {
                     return wrap(div().w_full().mb(t.rem(t.chat.gap.unwrap_or(1.25))).child(card).into_any_element());
                 }
                 let tb = self.message_toolbar(&t, i, turn, &c.sid, &c.key, false, cx);
-                user_msg(&t, i, m, &c.dir, SharedString::from(format!("m-{}", m.info.id)), tb, bub_user).unwrap_or_else(|| div().into_any_element())
+                let body = user_msg(&t, i, m, &c.dir, SharedString::from(format!("m-{}", m.info.id)), tb, bub_user).unwrap_or_else(|| div().into_any_element());
+                // Penanda ganti model/penalaran dibanding pesan pengguna sebelumnya.
+                let models = &self.models;
+                let default_variant = |p: &str, mid: &str| models.iter().find(|x| x.provider_id == p && x.model_id == mid).and_then(|x| x.default_variant.clone());
+                let switch = crate::core::model_switch::around(c.turns[..k].iter().map(|tn| &tn.message.info), c.turns[k + 1..].iter().map(|tn| &tn.message.info))
+                    .and_then(|(prev, next)| crate::core::model_switch::between(prev, next, &default_variant));
+                match switch {
+                    Some(sw) => {
+                        let name_of = |p: &str, mid: &str| models.iter().find(|x| x.provider_id == p && x.model_id == mid).map(|x| x.name.clone()).unwrap_or_else(|| mid.to_string());
+                        div().flex().flex_col().w_full().child(chat_parts::model_switch_row(&t, i, cx, &sw, &name_of, &m.info.id)).child(body).into_any_element()
+                    }
+                    None => body,
+                }
             }
             Role::Assistant => {
                 let pid = m.info.provider_id.clone();

@@ -30,6 +30,7 @@ pub mod skill_sources;
 pub mod skills_catalog;
 pub mod model_logo;
 pub mod model_prefs;
+pub mod model_switch;
 pub mod tool_view;
 pub mod resume;
 pub mod system_prompts;

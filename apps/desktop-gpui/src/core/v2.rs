@@ -271,6 +271,9 @@ pub fn info_v1(session: &str, m: &Value, parent: Option<&str>) -> Option<Value> 
         if let Some(model) = m.get("model") {
             o["providerID"] = json!(sv(model, "providerID"));
             o["modelID"] = json!(sv(model, "id"));
+            if let Some(v) = nonempty(sv(model, "variant")) {
+                o["variant"] = json!(v);
+            }
         }
         for k in ["finish", "cost", "tokens"] {
             if let Some(v) = m.get(k) {

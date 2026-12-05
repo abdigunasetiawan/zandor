@@ -40,6 +40,8 @@ pub struct MessageInfo {
     pub parent_id: Option<String>,
     pub agent: Option<String>,
     pub provider_id: Option<String>,
+    /// Varian model (tingkat penalaran) yang diminta pesan pengguna; None = bawaan/tidak tercatat.
+    pub variant: Option<String>,
     pub model_id: Option<String>,
     pub finish: Option<String>,
     pub error: Option<MessageError>,
@@ -336,6 +338,7 @@ pub fn to_message_info(raw: Option<&Value>) -> Option<MessageInfo> {
         parent_id: ne(o, "parentID"),
         agent: ne(o, "agent"),
         provider_id: ne(o, "providerID").or_else(|| ne(model, "providerID")),
+        variant: ne(o, "variant").or_else(|| ne(model, "variant")),
         model_id: ne(o, "modelID").or_else(|| ne(model, "modelID")),
         finish: ne(o, "finish"),
         error: to_message_error(o.get("error")),

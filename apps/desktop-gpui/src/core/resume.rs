@@ -128,7 +128,7 @@ mod tests {
     use crate::core::types::{Priority, ToolState};
 
     fn info(id: &str, role: Role, completed: Option<f64>) -> MessageInfo {
-        MessageInfo { id: id.into(), session_id: "s".into(), role, created: 1., completed, parent_id: None, agent: None, provider_id: None, model_id: None, finish: None, error: None, tokens: None, cost: None }
+        MessageInfo { id: id.into(), session_id: "s".into(), role, created: 1., completed, parent_id: None, agent: None, provider_id: None, variant: None, model_id: None, finish: None, error: None, tokens: None, cost: None }
     }
     fn tool(id: &str, name: &str, status: ToolStatus, cmd: &str, out: Option<&str>, time: (f64, Option<f64>)) -> MessagePart {
         let mut input = serde_json::Map::new();

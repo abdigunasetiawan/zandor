@@ -1267,9 +1267,16 @@ impl AcpHost {
         for n in synthetic {
             parts.push(convert::text_part(&ascending("prt"), &uid, zsid, "text", n, true));
         }
-        let user = json!({ "info": convert::message_info(&uid, zsid, Role::User, t, None, Some(provider_id), Some(model_id)), "parts": parts });
+        let mut user = json!({ "info": convert::message_info(&uid, zsid, Role::User, t, None, Some(provider_id), Some(model_id)), "parts": parts });
+        // Varian dicatat agar penanda ganti model di chat bisa menunjukkan perubahan penalaran.
+        if let Some(v) = variant.filter(|v| !v.is_empty()) {
+            user["info"]["variant"] = json!(v);
+        }
         let aid = ascending("msg");
-        let asst = json!({ "info": convert::message_info(&aid, zsid, Role::Assistant, t + 1., Some(&uid), Some(provider_id), Some(model_id)), "parts": [] });
+        let mut asst = json!({ "info": convert::message_info(&aid, zsid, Role::Assistant, t + 1., Some(&uid), Some(provider_id), Some(model_id)), "parts": [] });
+        if let Some(v) = variant.filter(|v| !v.is_empty()) {
+            asst["info"]["variant"] = json!(v);
+        }
         s.messages.push(user.clone());
         s.messages.push(asst.clone());
         s.turn = Some(Turn { mid: aid.clone(), cur: None, tools: HashMap::new(), cancelled: false });

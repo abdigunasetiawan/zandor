@@ -223,7 +223,7 @@ mod transcript_tests {
     use serde_json::json;
 
     fn msg(id: &str, role: Role, parts: Vec<PartKind>) -> ChatMessage {
-        let info = MessageInfo { id: id.into(), session_id: "s".into(), role, created: 0., completed: None, parent_id: None, agent: None, provider_id: None, model_id: None, finish: None, error: None, tokens: None, cost: None };
+        let info = MessageInfo { id: id.into(), session_id: "s".into(), role, created: 0., completed: None, parent_id: None, agent: None, provider_id: None, variant: None, model_id: None, finish: None, error: None, tokens: None, cost: None };
         ChatMessage { info, parts: parts.into_iter().enumerate().map(|(i, kind)| MessagePart { id: format!("{id}p{i}"), message_id: id.into(), session_id: "s".into(), kind }).collect() }
     }
     fn tool(name: &str, path: &str, diff: &str, status: ToolStatus) -> PartKind {
@@ -255,7 +255,7 @@ mod apply_patch_tests {
     fn apply_patch_membaca_metadata_files() {
         let meta = json!({"files": [{"filePath": "C:/w/a.css", "type": "update", "diff": "@@ -1 +1 @@\n-x\n+y\n", "additions": 1, "deletions": 1}, {"relativePath": "b.css", "type": "add", "diff": "", "additions": 3, "deletions": 0}]});
         let state = ToolState { status: ToolStatus::Completed, input: Default::default(), output: None, error: None, title: None, metadata: meta.as_object().cloned(), time: None };
-        let info = MessageInfo { id: "m2".into(), session_id: "s".into(), role: Role::Assistant, created: 0., completed: None, parent_id: None, agent: None, provider_id: None, model_id: None, finish: None, error: None, tokens: None, cost: None };
+        let info = MessageInfo { id: "m2".into(), session_id: "s".into(), role: Role::Assistant, created: 0., completed: None, parent_id: None, agent: None, provider_id: None, variant: None, model_id: None, finish: None, error: None, tokens: None, cost: None };
         let m = ChatMessage { info, parts: vec![MessagePart { id: "p".into(), message_id: "m2".into(), session_id: "s".into(), kind: PartKind::Tool { tool: "apply_patch".into(), call_id: "c".into(), state } }] };
         let c = changes_from_messages(&[m], "m1");
         assert_eq!(c.len(), 2);
@@ -273,7 +273,7 @@ mod write_tests {
     #[test]
     fn write_berkas_baru_bisa_dibalik_jadi_hapus() {
         let state = ToolState { status: ToolStatus::Completed, input: json!({"filePath": "rewind-uji.txt", "content": "satu\ndua\ntiga"}).as_object().cloned().unwrap(), output: None, error: None, title: None, metadata: json!({"exists": false}).as_object().cloned(), time: None };
-        let info = MessageInfo { id: "m2".into(), session_id: "s".into(), role: Role::Assistant, created: 0., completed: None, parent_id: None, agent: None, provider_id: None, model_id: None, finish: None, error: None, tokens: None, cost: None };
+        let info = MessageInfo { id: "m2".into(), session_id: "s".into(), role: Role::Assistant, created: 0., completed: None, parent_id: None, agent: None, provider_id: None, variant: None, model_id: None, finish: None, error: None, tokens: None, cost: None };
         let m = ChatMessage { info, parts: vec![MessagePart { id: "p".into(), message_id: "m2".into(), session_id: "s".into(), kind: PartKind::Tool { tool: "write".into(), call_id: "c".into(), state } }] };
         let c = merge_changes(vec![changes_from_messages(&[m], "m1")]);
         assert_eq!((c[0].status.as_str(), c[0].additions), ("added", 3));

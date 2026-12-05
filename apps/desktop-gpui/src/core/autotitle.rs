@@ -117,6 +117,7 @@ mod tests {
                 parent_id: None,
                 agent: None,
                 provider_id: None,
+                variant: None,
                 model_id: None,
                 finish: None,
                 error: None,

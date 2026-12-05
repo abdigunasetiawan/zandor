@@ -759,6 +759,57 @@ pub(super) fn assistant_msg(t: &Theme, i: &I18n, cx: &App, me: &WeakEntity<ChatP
     col.into_any_element()
 }
 
+// ---------------- Penanda ganti model ----------------
+
+/// Penanda ganti model/penalaran di atas pesan pengguna: rata kiri dengan logo model, garis tipis mengisi sisa
+/// lebar. Hanya bagian yang berubah yang ditulis; pindah engine diberi lencana "riwayat dioper" (+ tooltip).
+pub(super) fn model_switch_row(t: &Theme, i: &I18n, cx: &App, sw: &crate::core::model_switch::Switch, name_of: &dyn Fn(&str, &str) -> String, key: &str) -> AnyElement {
+    use crate::core::model_switch::Side;
+    let logo = |s: &Side, id: &str| crate::shell::widgets::model_logo_sized(t, cx, Some(&s.provider_id), Some(&s.model_id), "", false, id, rem::ICON_SM);
+    let arrow = || icon("arrow_right").size(IconSize::Sm).color(t.colors.fg_muted);
+    let name = |s: &Side| div().flex_none().text_color(t.colors.fg).child(name_of(&s.provider_id, &s.model_id));
+    let var = |s: &Side| div().flex_none().child(s.variant.clone().unwrap_or_default());
+    let dot = || div().flex_none().child("·");
+    let mut row = div().flex().flex_wrap().items_center().gap(t.space(1)).min_w_0().small(t).text_color(t.colors.fg_muted);
+    if sw.model_changed {
+        row = row.child(logo(&sw.from, &format!("swf-{key}"))).child(name(&sw.from));
+        if sw.variant_changed {
+            row = row.child(dot()).child(var(&sw.from));
+        }
+        row = row.child(arrow()).child(logo(&sw.to, &format!("swt-{key}"))).child(name(&sw.to));
+        if sw.variant_changed {
+            row = row.child(dot()).child(var(&sw.to));
+        }
+    } else {
+        row = row.child(logo(&sw.to, &format!("swt-{key}"))).child(name(&sw.to)).child(dot()).child(i.t("chat.switch.reasoning")).child(var(&sw.from)).child(arrow()).child(var(&sw.to));
+    }
+    if sw.handoff {
+        row = row.child(
+            div()
+                .id(SharedString::from(format!("swh-{key}")))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(t.space(1))
+                .px(t.space(2))
+                .rounded(t.rem(rem::RADIUS_FULL))
+                .bg(t.colors.hover)
+                .child(icon("shuffle").size(IconSize::Sm).color(t.colors.fg_muted))
+                .child(i.t("chat.switch.handoff"))
+                .tooltip(crate::ui::tooltip::text_tooltip(i.t("chat.switch.handoffTip").into())),
+        );
+    }
+    div()
+        .flex()
+        .items_center()
+        .gap(t.space(2))
+        .w_full()
+        .mb(t.space(3))
+        .child(row)
+        .child(div().flex_1().min_w(t.space(4)).border_t_1().border_color(t.colors.border))
+        .into_any_element()
+}
+
 // ---------------- MessageToolbar.tsx + PinnedBar ----------------
 
 /// Nama berkas ekspor `respons-YYYYMMDD-HHMMSS.md` (exportFileName).
