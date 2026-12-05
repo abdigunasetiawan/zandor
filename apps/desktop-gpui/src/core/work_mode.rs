@@ -121,22 +121,18 @@ pub fn last_turn_text(msgs: &[&super::types::ChatMessage]) -> String {
     msgs[start..].iter().map(|m| super::chat::message_text(m)).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n")
 }
 
-/// Simpan rencana sebagai Markdown di folder data Zandor (`plans/<sesi>/<judul>.md`; revisi menimpa berkas yang sama)
+/// Nama berkas rencana di folder sesi (seperti konvensi `plan.md`/`prd.md`).
+pub const PLAN_FILE: &str = "plan.md";
+
+/// Simpan rencana sebagai Markdown di folder data Zandor (`plans/<sesi>/plan.md`; revisi menimpa berkas yang sama)
 /// lalu kembalikan jalurnya. Tidak menulis ke folder project agar repo pengguna tetap bersih.
 pub fn save_plan(sid: &str, title: &str, body: &str) -> std::io::Result<std::path::PathBuf> {
     let sub: String = sid.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
     let dir = super::services::app_data_dir().join("plans").join(sub);
     std::fs::create_dir_all(&dir)?;
-    let path = dir.join(format!("{}.md", file_stem(title)));
+    let path = dir.join(PLAN_FILE);
     std::fs::write(&path, plan_markdown(title, body))?;
     Ok(path)
-}
-
-/// Nama berkas aman untuk Windows dari judul (karakter terlarang dibuang, maks 60 karakter).
-pub fn file_stem(title: &str) -> String {
-    let s: String = title.chars().filter(|c| !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') && !c.is_control()).take(60).collect();
-    let s = s.trim().trim_end_matches('.').trim().to_string();
-    if s.is_empty() { "Rencana".into() } else { s }
 }
 
 pub fn plan_markdown(title: &str, body: &str) -> String {

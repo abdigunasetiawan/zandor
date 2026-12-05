@@ -421,8 +421,12 @@ impl ChatPanel {
             _ => (i.t("workmode.followPlan"), i.t(if doc.is_some() { "workmode.followPlanDescSaved" } else { "workmode.followPlanDesc" })),
         };
         let doc_btn = doc.map(|path| {
-            crate::ui::icon_button("wm-plan-doc", "file_text", i.t("workmode.planDoc"))
+            button("wm-plan-doc")
                 .size(ControlSize::Sm)
+                .variant(ButtonVariant::Outline)
+                .leading_icon("file_text")
+                .label(crate::core::work_mode::PLAN_FILE)
+                .tooltip_text(i.t("workmode.planDoc"))
                 .on_click(move |_, _, cx| crate::shell::agent_control::open_documents(vec![path.clone()], cx))
         });
         let go = |id: &'static str, label: String, ic: &'static str, solid: bool, next: WorkMode, prompt: Option<&'static str>| {
