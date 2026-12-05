@@ -688,7 +688,8 @@ impl EngineApi {
             zandor::add_candidate(&paths, dir, id, t, Some(text), None);
         }
         let hint = hint.or_else(|| super::v2::take_hint(id));
-        let block = zandor::context_block(&paths, dir, id, true, hint, 0);
+        // Engine OpenCode punya tool `question` sendiri (tampil sebagai kartu yang sama): tanpa petunjuk zandor_question.
+        let block = zandor::context_block_for(&paths, dir, id, true, hint, 0, false);
         let Some(h) = zandor::changed(&block, super::v2::ctx_hash(id)) else { return };
         let put = self.send_at("PUT", &format!("/api/experimental/session/{id}/instructions/entries/zandor"), Some(dir), Some(json!({ "value": block })));
         if put.is_err() {
