@@ -140,7 +140,7 @@ impl ChatPanel {
                 .cursor_pointer()
                 .small(t)
                 .text_color(t.colors.fg_muted)
-                .hover(|s| s.bg(t.colors.hover))
+                .bg(t.colors.hover).hover(|s| s.bg(t.colors.active))
                 .tooltip(crate::ui::tooltip::text_tooltip(i.t("worktree.tip").into()))
                 .on_click(cx.listener(move |s, _, _, cx| {
                     if s.scope_menu == Some(3) {
@@ -284,7 +284,7 @@ impl ChatPanel {
                 .cursor_pointer()
                 .small(t)
                 .text_color(t.colors.fg_muted)
-                .hover(|s| s.bg(t.colors.hover))
+                .bg(t.colors.hover).hover(|s| s.bg(t.colors.active))
                 .tooltip(crate::ui::tooltip::text_tooltip(i.t("plugins.tip").into()))
                 .on_click(cx.listener(|s, _, _, cx| {
                     s.scope_menu = if s.scope_menu == Some(4) { None } else { Some(4) };

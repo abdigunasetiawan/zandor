@@ -205,7 +205,7 @@ impl ChatPanel {
                 .px(t.space(2))
                 .rounded_full()
                 .cursor_pointer()
-                .hover(|s| s.bg(t.colors.hover))
+                .bg(t.colors.hover).hover(|s| s.bg(t.colors.active))
                 .on_click(move |_, _, cx| {
                     me.update(cx, |s, cx| {
                         s.scope_menu = if s.scope_menu == Some(which) { None } else { Some(which) };
