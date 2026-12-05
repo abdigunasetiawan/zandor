@@ -8,7 +8,8 @@ use crate::ui::{button, list_row, ButtonVariant, ControlSize, TextInput, TypeExt
 use gpui::{div, prelude::*, AnyElement, Context, Entity, FontStyle, FontWeight, Hsla, IntoElement, SharedString, StyledText, UnderlineStyle, Window};
 
 /// Halaman lab yang tersedia: (id, kunci i18n judul).
-const PAGES: [(&str, &str); 4] = [
+const PAGES: [(&str, &str); 5] = [
+    ("update-art", "labs.page.updateArt"),
     ("inline-code", "labs.page.inlineCode"),
     ("notification", "labs.page.notification"),
     ("components", "labs.page.components"),
@@ -238,6 +239,7 @@ impl Render for LabsPage {
             "notification" => super::labs_notif::view(&t, &i),
             "components" => super::labs_components::view(&t),
             "banner" => super::labs_banner::view(&t, &i),
+            "update-art" => super::labs_update_art::view(&t, &i),
             _ => self.inline_code(&t, &i, cx),
         };
         div()

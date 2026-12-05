@@ -130,7 +130,9 @@ fn main() {
             shell::chat_panel::bind_keys(cx);
             cx.set_global(Theme::new(ThemeMode::Dark, true, 1.0));
             cx.set_global(I18n::new(detect_locale(std::env::var("LANG").ok().as_deref())));
-            AppState::init("/", cx);
+            // Build debug: `ZANDOR_START_ROUTE` membuka halaman tertentu saat mulai (uji tampilan tanpa klik).
+            let start = std::env::var("ZANDOR_START_ROUTE").ok().filter(|r| cfg!(debug_assertions) && r.starts_with('/')).unwrap_or_else(|| "/".into());
+            AppState::init(&start, cx);
             core::services::init(cx);
             core::update::Updater::init(cx);
             cx.on_app_quit(|cx| {
