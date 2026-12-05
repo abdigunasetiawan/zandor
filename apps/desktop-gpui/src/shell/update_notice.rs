@@ -237,7 +237,7 @@ impl UpdateNotice {
                     .variant(ButtonVariant::Solid)
                     .size(ControlSize::Sm)
                     .full_width(true)
-                    .leading_icon("sparkles")
+                    .leading_icon("file_text")
                     .label(i.t("update.card.whatsNew"))
                     .on_click(cx.listener(|s, _, _, cx| s.open(cx))),
             )
