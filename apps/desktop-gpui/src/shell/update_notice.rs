@@ -5,12 +5,8 @@ use crate::core::services::{busy_work, BusyWork};
 use crate::core::update::{Phase, Updater};
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
-use crate::ui::{backdrop, banner, button, icon_button, BannerTone, ButtonVariant, ControlSize, ModalGuard, TypeExt};
+use crate::ui::{banner, button, icon_button, BannerTone, ButtonVariant, ControlSize, ModalGuard, TypeExt};
 use gpui::{canvas, div, prelude::*, AnyElement, App, Context, Entity, Window};
-
-/// Latar ilustrasi kartu & modal: aurora, satu bingkai diam agar tidak memakan CPU.
-const SCENE: backdrop::Scene = backdrop::Scene::Aurora;
-const SCENE_SECS: f32 = 3.0;
 
 pub struct UpdateNotice {
     updater: Option<Entity<Updater>>,
@@ -54,35 +50,76 @@ impl UpdateNotice {
     }
 }
 
-/// Ilustrasi: latar aurora + logo Zandor di tengah. Berbingkai membulat (GPUI tidak memotong anak mengikuti sudut:
-/// sudut ditutup ulang dengan warna wadah).
-fn hero(t: &Theme, radius_rem: f32, cover: gpui::Hsla, logo_rem: f32) -> AnyElement {
-    let dark = t.dark;
-    let r = f32::from(t.rem(radius_rem));
+/// Banner rilis sederhana ala GitHub: gradasi halus dari warna tema, pola titik tipis, logo + "Rilis baru", dan nomor
+/// versi besar. Tanpa ilustrasi (preferensi pemilik 05-12-2026).
+fn release_banner(t: &Theme, i: &I18n, version: &str, radius_rem: f32, big: bool) -> AnyElement {
+    let c = &t.colors;
+    let (hi, lo) = (crate::theme::mix(c.fg, 0.09, c.bg), crate::theme::mix(c.fg, 0.025, c.bg));
+    let dot = gpui::Hsla { a: if t.dark { 0.07 } else { 0.09 }, ..c.fg };
+    let step = f32::from(t.rem(0.75));
+    let inset = f32::from(t.rem(radius_rem));
+    let grid = canvas(|_, _, _| (), move |b, _, w, _| {
+        let (x0, y0) = (f32::from(b.origin.x), f32::from(b.origin.y));
+        let (x1, y1) = (x0 + f32::from(b.size.width), y0 + f32::from(b.size.height));
+        let mut y = y0 + inset;
+        while y < y1 - inset * 0.5 {
+            let mut x = x0 + inset;
+            while x < x1 - inset * 0.5 {
+                let q = gpui::Bounds::new(gpui::point(gpui::px(x - 0.75), gpui::px(y - 0.75)), gpui::size(gpui::px(1.5), gpui::px(1.5)));
+                w.paint_quad(gpui::fill(q, dot).corner_radii(gpui::px(0.75)));
+                x += step;
+            }
+            y += step;
+        }
+    })
+    .absolute()
+    .inset_0()
+    .size_full();
+    let logo = div()
+        .flex_none()
+        .size(t.rem(1.25))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(t.rem(rem::RADIUS_SM))
+        .bg(c.accent)
+        .child(crate::ui::icon("app_logo").size(crate::ui::IconSize::Sm).color(c.on_accent));
+    let pill = div()
+        .flex_none()
+        .px(t.space(2))
+        .rounded(t.rem(rem::RADIUS_FULL))
+        .border_1()
+        .border_color(c.border)
+        .bg(c.bg)
+        .small(t)
+        .text_color(c.fg_muted)
+        .child(i.t("update.banner.new"));
     div()
         .relative()
         .size_full()
+        .rounded(t.rem(radius_rem))
+        .border_1()
+        .border_color(c.border_soft)
+        .bg(gpui::linear_gradient(135., gpui::linear_color_stop(hi, 0.), gpui::linear_color_stop(lo, 1.)))
+        .child(grid)
         .child(
-            canvas(|_, _, _| (), move |b, _, w, _| {
-                backdrop::paint(SCENE, b, dark, SCENE_SECS, w);
-                backdrop::round_corners(b, r, cover, cover, w);
-            })
-            .absolute()
-            .inset_0()
-            .size_full(),
-        )
-        .child(
-            div().absolute().inset_0().flex().items_center().justify_center().child(
-                div()
-                    .size(t.rem(logo_rem))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(t.rem(logo_rem * 0.28))
-                    .bg(t.colors.accent)
-                    .shadow(t.elev_popover())
-                    .child(crate::ui::icon("app_logo").size(crate::ui::IconSize::Lg).color(t.colors.on_accent)),
-            ),
+            div()
+                .relative()
+                .size_full()
+                .flex()
+                .flex_col()
+                .justify_between()
+                .p(t.space(3))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(t.space(2))
+                        .child(logo)
+                        .child(div().flex_1().small(t).text_color(c.fg_muted).child("Zandor"))
+                        .child(pill),
+                )
+                .child(div().typo(t, if big { crate::theme::H1 } else { crate::theme::H2 }).text_color(c.fg).child(format!("v{version}"))),
         )
         .into_any_element()
 }
@@ -146,23 +183,7 @@ impl UpdateNotice {
     fn card(&self, t: &Theme, i: &I18n, version: &str, phase: &Phase, cx: &mut Context<Self>) -> AnyElement {
         let pad = rem::SPACE[3];
         let img_r = rem::inner_radius_rem(rem::RADIUS_LG, pad);
-        let img = div()
-            .relative()
-            .h(t.rem(5.5))
-            .w_full()
-            .child(hero(t, img_r, t.colors.composer, 2.5))
-            .child(
-                div()
-                    .absolute()
-                    .left(t.space(2))
-                    .bottom(t.space(2))
-                    .px(t.space(2))
-                    .rounded(t.rem(rem::RADIUS_FULL))
-                    .bg(gpui::Hsla { a: 0.85, ..t.colors.composer })
-                    .small(t)
-                    .text_color(t.colors.fg)
-                    .child(format!("v{version}")),
-            );
+        let img = div().h(t.rem(5.5)).w_full().child(release_banner(t, i, version, img_r, false));
         let progress = match phase {
             Phase::Downloading { done, total, .. } => {
                 let p = if *total > 0 { (*done as f32 / *total as f32).clamp(0., 1.) } else { 0. };
@@ -269,13 +290,13 @@ impl UpdateNotice {
             .p(t.rem(pad))
             .bg(c.surface)
             .rounded_l(t.rem(rem::RADIUS_XL) - gpui::px(1.))
-            .child(div().h(t.rem(9.)).w_full().child(hero(t, rem::inner_radius_rem(rem::RADIUS_XL, pad), c.surface, 3.5)))
+            .child(div().h(t.rem(9.)).w_full().child(release_banner(t, i, version, rem::inner_radius_rem(rem::RADIUS_XL, pad), true)))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(t.space(1))
-                    .child(div().typo(t, crate::theme::H2).child(i.tp("update.modal.title", &[("version", version)])))
+                    .child(div().typo(t, crate::theme::H2).child(i.t("update.card.title")))
                     .child(div().small(t).text_color(c.fg_muted).child(i.t("update.modal.subtitle"))),
             )
             .child(meta);
