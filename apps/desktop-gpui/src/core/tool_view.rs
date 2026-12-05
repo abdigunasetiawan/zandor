@@ -544,6 +544,8 @@ pub fn count_steps(process: &[&MessagePart]) -> usize {
 #[derive(Debug)]
 pub enum Segment<'a> {
     Text(&'a MessagePart),
+    /// Satu blok berpikir: baris sendiri (pratinjau satu baris), tidak dikelompokkan dengan tool.
+    Think(&'a MessagePart),
     Work(Vec<&'a MessagePart>),
 }
 
@@ -558,6 +560,10 @@ pub fn segments<'a>(parts: &[&'a MessagePart]) -> Vec<Segment<'a>> {
     for p in parts {
         if is_narration(p) {
             out.push(Segment::Text(p));
+        } else if let PartKind::Reasoning { text } = &p.kind {
+            if !text.trim().is_empty() {
+                out.push(Segment::Think(p));
+            }
         } else if is_process_part(p) {
             match out.last_mut() {
                 Some(Segment::Work(v)) => v.push(p),
@@ -582,6 +588,120 @@ pub fn step_failure(p: &MessagePart) -> Option<String> {
 
 pub fn count_failed(parts: &[&MessagePart]) -> usize {
     parts.iter().filter(|p| step_failure(p).is_some()).count()
+}
+
+/// Isi kalimat ringkasan kelompok langkah ala t3code ("Menjalankan 2 perintah, membaca 3 berkas, dan 1 aksi lain"):
+/// (kunci i18n `work.ph.*`, jumlah) dengan urutan tetap. Berkas yang diedit/dibuat dihitung sekali per path.
+pub fn phrase_counts(parts: &[&MessagePart]) -> Vec<(&'static str, usize)> {
+    let (mut shell, mut read, mut edit, mut write, mut search, mut web, mut task, mut skill, mut memory, mut plan, mut other) = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    let mut edited = std::collections::HashSet::new();
+    for p in parts {
+        let PartKind::Tool { tool, state, .. } = &p.kind else { continue };
+        let v = describe_tool(tool, state);
+        match v.kind {
+            ToolKind::Shell => shell += 1,
+            ToolKind::Read => read += 1,
+            ToolKind::Edit | ToolKind::Write => {
+                if edited.insert(v.path.as_ref().map(|x| x.full.clone()).unwrap_or_else(|| p.id.clone())) {
+                    if v.kind == ToolKind::Write {
+                        write += 1
+                    } else {
+                        edit += 1
+                    }
+                }
+            }
+            ToolKind::Search => search += 1,
+            ToolKind::Web => web += 1,
+            ToolKind::Task => task += 1,
+            ToolKind::Skill => skill += 1,
+            ToolKind::Memory => memory += 1,
+            ToolKind::Plan => plan += 1,
+            ToolKind::Ask | ToolKind::Generic => other += 1,
+        }
+    }
+    [("shell", shell), ("read", read), ("edit", edit), ("write", write), ("search", search), ("web", web), ("task", task), ("skill", skill), ("memory", memory), ("plan", plan), ("other", other)]
+        .into_iter()
+        .filter(|(_, n)| *n > 0)
+        .collect()
+}
+
+/// Ikon kepala kelompok: ikon jenisnya bila semua tool sejenis, selain itu palu.
+pub fn group_icon(parts: &[&MessagePart]) -> &'static str {
+    let mut kinds = parts.iter().filter_map(|p| match &p.kind {
+        PartKind::Tool { tool, .. } => Some(tool_kind(tool)),
+        _ => None,
+    });
+    match kinds.next() {
+        Some(k) if kinds.all(|x| x == k) => kind_icon(k),
+        _ => "hammer",
+    }
+}
+
+const IMAGE_EXTS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
+
+pub fn is_image_path(path: &str) -> bool {
+    let last = path.rsplit(['\\', '/']).next().unwrap_or("");
+    last.rsplit_once('.').is_some_and(|(_, e)| IMAGE_EXTS.contains(&e.to_lowercase().as_str()))
+}
+
+fn resolve(path: &str, base_dir: &str) -> String {
+    let p = clean_path(path);
+    let abs = p.starts_with('/') || p.as_bytes().get(1) == Some(&b':');
+    if abs || base_dir.is_empty() {
+        p
+    } else {
+        format!("{}/{}", clean_path(base_dir).trim_end_matches('/'), p.trim_start_matches("./"))
+    }
+}
+
+/// Gambar yang "dilihat" agent pada satu langkah: berkas gambar yang dibaca (tool baca) dan screenshot Browser
+/// (path gambar di keluaran tool browser/screenshot). Path relatif diselesaikan terhadap `base_dir`; keberadaan berkas
+/// diperiksa pemanggil. Keluaran tool lain (mis. `ls`) sengaja tidak dipindai agar daftar berkas tidak jadi galeri.
+pub fn step_images(p: &MessagePart, base_dir: &str) -> Vec<String> {
+    let PartKind::Tool { tool, state, .. } = &p.kind else { return vec![] };
+    if state.status != ToolStatus::Completed {
+        return vec![];
+    }
+    let mut out: Vec<String> = vec![];
+    let v = describe_tool(tool, state);
+    if v.kind == ToolKind::Read {
+        if let Some(sp) = &v.path {
+            if is_image_path(&sp.full) {
+                out.push(resolve(&sp.full, base_dir));
+            }
+        }
+    }
+    let t = tool.to_lowercase();
+    if t.contains("browser") || t.contains("screenshot") {
+        for tok in state.output.as_deref().unwrap_or("").split(|c: char| c.is_whitespace() || "\"'`()[]<>,".contains(c)) {
+            let tok = tok.trim_end_matches(['.', ':', ';']);
+            if is_image_path(tok) {
+                let r = resolve(tok, base_dir);
+                if !out.contains(&r) {
+                    out.push(r);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Semua gambar langkah dalam urutan kejadian, tanpa duplikat.
+pub fn turn_images(parts: &[&MessagePart], base_dir: &str) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for p in parts {
+        for x in step_images(p, base_dir) {
+            if !out.contains(&x) {
+                out.push(x);
+            }
+        }
+    }
+    out
+}
+
+/// Proses hanya berisi berpikir (tanpa tool): kepala berbunyi "Berpikir {t}".
+pub fn only_thinking(parts: &[&MessagePart]) -> bool {
+    parts.iter().any(|p| matches!(p.kind, PartKind::Reasoning { .. })) && !parts.iter().any(|p| matches!(p.kind, PartKind::Tool { .. }))
 }
 
 pub fn elapsed_seconds(ms: f64) -> u64 {
@@ -710,6 +830,33 @@ mod tests {
         e.error = Some("\nberkas tidak ada\ndetail".into());
         assert_eq!(step_failure(&part("t4", "read", e)).as_deref(), Some("berkas tidak ada"));
         assert_eq!(count_failed(&parts), 1);
+    }
+
+    #[test]
+    fn berpikir_kalimat_kelompok_dan_gambar() {
+        let think = MessagePart { id: "r1".into(), message_id: "m1".into(), session_id: "s1".into(), kind: PartKind::Reasoning { text: "Cek dulu.".into() } };
+        let a = part("t1", "read", st(json!({"filePath": "a.rs"}), None, None));
+        let b = part("t2", "bash", st(json!({"command": "ls"}), None, None));
+        let c = part("t3", "bash", st(json!({"command": "pwd"}), None, None));
+        let e1 = part("t4", "edit", st(json!({"filePath": "a.rs"}), None, None));
+        let e2 = part("t5", "edit", st(json!({"filePath": "a.rs"}), None, None));
+        let x = part("t6", "apa", st(json!({}), None, None));
+        let segs = segments(&[&think, &a, &b]);
+        assert!(matches!(&segs[0], Segment::Think(p) if p.id == "r1"));
+        assert!(matches!(&segs[1], Segment::Work(v) if v.len() == 2));
+        assert_eq!(phrase_counts(&[&b, &a, &c, &e1, &e2, &x]), vec![("shell", 2), ("read", 1), ("edit", 1), ("other", 1)]);
+        assert_eq!(group_icon(&[&b, &c]), "terminal");
+        assert_eq!(group_icon(&[&b, &a]), "hammer");
+        assert!(only_thinking(&[&think]) && !only_thinking(&[&think, &a]));
+
+        let img = part("t7", "read", st(json!({"filePath": "shots/a.PNG"}), None, None));
+        assert_eq!(step_images(&img, "C:\\w"), vec!["C:/w/shots/a.PNG".to_string()]);
+        let mut sh = st(json!({"action": "screenshot"}), None, None);
+        sh.output = Some("Screenshot disimpan: browser-shots/shot-1.png.".into());
+        assert_eq!(step_images(&part("t8", "zandor_browser", sh), "C:/w"), vec!["C:/w/browser-shots/shot-1.png".to_string()]);
+        let mut ls = st(json!({"command": "ls"}), None, None);
+        ls.output = Some("a.png b.png".into());
+        assert!(step_images(&part("t9", "bash", ls), "C:/w").is_empty());
     }
 
     const EDIT_DIFF: &str = "Index: C:\\w\\a.txt\n===================================================================\n--- C:\\w\\a.txt\n+++ C:\\w\\a.txt\n@@ -1,5 +1,5 @@\n satu\n-dua\n+DUA-BARU\n tiga\n empat\n lima\n";

@@ -134,6 +134,9 @@ pub struct ChatPanel {
     info_session_detail: bool,
     /// Pratinjau lampiran composer: (judul, penampil; None = data tidak terbaca).
     att_preview: Option<(String, Option<Entity<super::docs_panel::DocsPanel>>)>,
+    /// Galeri gambar giliran asisten (path absolut) + indeks yang sedang ditampilkan di popup pratinjau.
+    gallery: Vec<String>,
+    gallery_idx: usize,
     mp_search: Entity<TextInput>,
     voice_devices: Vec<crate::voice::AudioInput>,
     voice_device: String,
@@ -347,6 +350,8 @@ impl ChatPanel {
             info_other_quotas: false,
             info_session_detail: false,
             att_preview: None,
+            gallery: Vec::new(),
+            gallery_idx: 0,
             voice_devices: vec![],
             voice_device: crate::core::chat_store::read_pref(crate::voice::DEVICE_KEY).unwrap_or_default(),
             voice_run: None,
@@ -1452,18 +1457,30 @@ impl Render for ChatPanel {
         let att_dialog = self.att_preview.clone().map(|(title, view)| {
             crate::ui::dialog(title)
                 .width_rem(rem::SPACE[7] * 20.)
-                .on_dismiss(cx.listener(|s, _, _, cx| {
-                    s.att_preview = None;
-                    cx.notify();
-                }))
+                .on_dismiss(cx.listener(|s, _, _, cx| s.close_preview(cx)))
                 .child(match view {
                     Some(v) => div().id("att-pv").w_full().h(pv_h).overflow_scroll().rounded(t.rem(rem::RADIUS_MD)).child(v).into_any_element(),
                     None => div().small(&t).text_color(t.colors.danger).child(i.t("chat.attachmentPreviewError")).into_any_element(),
                 })
-                .footer(div().flex().justify_end().child(crate::ui::button("att-pv-close").size(ControlSize::Sm).label(i.t("ui.close")).on_click(cx.listener(|s, _, _, cx| {
-                    s.att_preview = None;
-                    cx.notify();
-                }))))
+                .footer({
+                    let n = self.gallery.len();
+                    let mut row = div().flex().w_full().items_center().gap(t.space(1));
+                    if n > 1 {
+                        row = row
+                            .child(crate::ui::icon_button("gal-prev", "arrow_left", i.t("chat.gallery.prev")).size(ControlSize::Sm).variant(ButtonVariant::Ghost).on_click(cx.listener(|s, _, _, cx| s.step_gallery(-1, cx))))
+                            .child(crate::ui::icon_button("gal-next", "arrow_right", i.t("chat.gallery.next")).size(ControlSize::Sm).variant(ButtonVariant::Ghost).on_click(cx.listener(|s, _, _, cx| s.step_gallery(1, cx))))
+                            .child(div().small(&t).text_color(t.colors.fg_muted).child(i.tp("chat.gallery.count", &[("n", &(self.gallery_idx + 1).to_string()), ("total", &n.to_string())])));
+                    }
+                    row = row.child(div().flex_1());
+                    if let Some(path) = self.gallery.get(self.gallery_idx).cloned() {
+                        row = row.child(crate::ui::button("gal-doc").size(ControlSize::Sm).variant(ButtonVariant::Ghost).leading_icon("panel_doc").label(i.t("chat.gallery.openDoc")).on_click(cx.listener(move |s, _, _, cx| {
+                            let p = path.clone();
+                            crate::shell::docs_panel::DocsState::global(cx).update(cx, |d, cx| d.open_file(p, cx));
+                            s.close_preview(cx);
+                        })));
+                    }
+                    row.child(crate::ui::button("att-pv-close").size(ControlSize::Sm).label(i.t("ui.close")).on_click(cx.listener(|s, _, _, cx| s.close_preview(cx))))
+                })
         });
         if welcome {
             // ---- halaman sesi baru (port DraftChat/Greeting/SessionScope + saran) ----
@@ -1680,6 +1697,37 @@ impl ChatPanel {
             cx.new(|cx| super::docs_panel::DocsPanel::preview(n, b, cx))
         });
         self.att_preview = Some((name, view));
+        cx.notify();
+    }
+
+    /// Buka galeri gambar yang dilihat agent (path absolut) mulai dari `idx`.
+    pub(super) fn open_gallery(&mut self, paths: Vec<String>, idx: usize, cx: &mut Context<Self>) {
+        if paths.is_empty() {
+            return;
+        }
+        self.gallery_idx = idx.min(paths.len() - 1);
+        self.gallery = paths;
+        self.show_gallery_item(cx);
+    }
+
+    fn show_gallery_item(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.gallery.get(self.gallery_idx).cloned() else { return };
+        let f = crate::core::attachments::attachment_from_path(&path, false);
+        let f = crate::core::attachments::FileAttachment { url: path, ..f };
+        self.open_preview(&f, cx);
+    }
+
+    fn step_gallery(&mut self, d: isize, cx: &mut Context<Self>) {
+        let n = self.gallery.len() as isize;
+        if n > 1 {
+            self.gallery_idx = ((self.gallery_idx as isize + d).rem_euclid(n)) as usize;
+            self.show_gallery_item(cx);
+        }
+    }
+
+    fn close_preview(&mut self, cx: &mut Context<Self>) {
+        self.att_preview = None;
+        self.gallery.clear();
         cx.notify();
     }
 }

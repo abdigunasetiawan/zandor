@@ -259,7 +259,7 @@ fn step_line(t: &Theme, id: String, ic: &'static str, fail: bool) -> gpui::State
         .rounded(t.rem(rem::RADIUS_SM))
         .text_color(t.colors.fg_muted)
         .cursor_pointer()
-        .hover(|s| s.bg(t.colors.hover))
+        .hover(|s| s.bg(t.colors.hover).text_color(t.colors.fg))
         .child(div().flex_none().child(icon(ic).size(IconSize::Sm).color(if fail { t.colors.danger } else { t.colors.fg_muted })))
 }
 
@@ -380,15 +380,17 @@ fn tool_row(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, p: &MessagePart, to
     div().flex().flex_col().min_w_0().child(row).when(open, |d| d.child(step_detail(t, body(t, i, &p.id, tool, st, &v)))).into_any_element()
 }
 
-/// Langkah "Berpikir": baris dengan pratinjau satu baris; isi lengkap tampil saat dibuka.
+/// Langkah "Berpikir": baris sendiri dengan pratinjau satu baris (gaya t3code); label + isi lengkap saat dibuka.
 fn think_row(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, p: &MessagePart, text: &str, expanded: &HashSet<String>) -> AnyElement {
     let key = format!("think:{}", p.id);
     let open = is_open(expanded, &key, false);
     let preview = single_line(text.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or(""));
+    let closed_label = !open && !preview.is_empty();
     let row = step_line(t, format!("rs-{}", p.id), "brain", false)
         .on_click(toggle_open(me, key, open))
-        .child(div().flex_none().text_color(t.colors.fg).child(i.t("chat.thinking")))
-        .when(!open, |d| d.child(div().flex_1().min_w_0().truncate().small(t).text_color(t.colors.fg_subtle).child(preview)));
+        .when(!closed_label, |d| d.child(div().flex_none().text_color(t.colors.fg).child(i.t("chat.thinking"))))
+        .when(closed_label, |d| d.child(div().flex_1().min_w_0().truncate().text_color(t.colors.fg_subtle).child(preview)))
+        .child(div().flex_none().child(icon(if open { "chevron_down" } else { "chevron_right" }).size(IconSize::Sm).color(t.colors.fg_subtle)));
     div()
         .flex()
         .flex_col()
@@ -407,62 +409,82 @@ fn step_el(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, p: &MessagePart, exp
     }
 }
 
-/// Kelompok langkah berurutan. Lebih dari satu langkah → kepala ringkasan "n langkah · tally · n gagal" yang bisa
-/// dilipat; satu langkah cukup barisnya sendiri.
+/// Kalimat ringkasan kelompok ala t3code: "Menjalankan 2 perintah, membaca 3 berkas, dan 1 aksi lain".
+fn group_sentence(i: &I18n, counts: &[(&'static str, usize)]) -> String {
+    let bits: Vec<String> = counts.iter().map(|(k, n)| i.tp(&format!("work.ph.{k}{}", if *n == 1 { ".one" } else { "" }), &[("n", &n.to_string())])).collect();
+    let and = i.t("work.and");
+    let s = match bits.len() {
+        0 => String::new(),
+        1 => bits[0].clone(),
+        2 => format!("{} {and} {}", bits[0], bits[1]),
+        n => format!("{}, {and} {}", bits[..n - 1].join(", "), bits[n - 1]),
+    };
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+/// Gambar yang dilihat agent (berkas gambar yang dibaca, screenshot Browser) sebagai kisi pratinjau. Klik membuka galeri
+/// berisi semua gambar giliran (`all`). Hanya berkas yang benar-benar ada di disk yang ditampilkan.
+fn image_grid(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, paths: &[String], all: &[String], cols: usize, h: f32, key: &str) -> Option<AnyElement> {
+    let shown: Vec<&String> = paths.iter().filter(|p| all.contains(p)).collect();
+    if shown.is_empty() {
+        return None;
+    }
+    let cols = cols.min(shown.len()).max(1);
+    let mut grid = div().grid().grid_cols(cols as u16).gap(t.space(2)).w_full().min_w_0().my(t.space(1)).when(shown.len() == 1, |d| d.max_w(t.rem(22.)));
+    for (n, p) in shown.iter().enumerate() {
+        let idx = all.iter().position(|x| x == *p).unwrap_or(0);
+        let (me, list) = (me.clone(), all.to_vec());
+        let name = crate::core::attachments::base_name_of(p).to_string();
+        grid = grid.child(
+            div()
+                .id(SharedString::from(format!("img-{key}-{n}")))
+                .h(t.rem(h))
+                .w_full()
+                .min_w_0()
+                .overflow_hidden()
+                .rounded(t.rem(rem::RADIUS_MD))
+                .border_1()
+                .border_color(t.colors.border)
+                .bg(t.colors.surface)
+                .cursor_pointer()
+                .hover(|s| s.border_color(t.colors.fg_subtle))
+                .tooltip(crate::ui::tooltip::text_tooltip(i.tp("chat.gallery.open", &[("name", &name)]).into()))
+                .on_click(move |_, _, cx| {
+                    let list = list.clone();
+                    me.update(cx, |s, cx| s.open_gallery(list, idx, cx)).ok();
+                })
+                .child(gpui::img(std::path::PathBuf::from(p.as_str())).size_full().rounded(t.rem(rem::RADIUS_MD)).object_fit(gpui::ObjectFit::Cover)),
+        );
+    }
+    Some(grid.into_any_element())
+}
+
+/// Kelompok tool berurutan. Lebih dari satu langkah → kepala kalimat ringkasan ("Menjalankan 2 perintah dan membaca 3
+/// berkas") yang bisa dilipat; satu langkah cukup barisnya sendiri. Gambar yang dilihat di kelompok ini selalu tampil
+/// di bawahnya, walau kelompok terlipat.
 #[allow(clippy::too_many_arguments)]
-fn work_group(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, parts: &[&MessagePart], default_open: bool, expanded: &HashSet<String>, dir: &str, live: bool) -> AnyElement {
+fn work_group(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, parts: &[&MessagePart], default_open: bool, expanded: &HashSet<String>, dir: &str, live: bool, imgs: &[String]) -> AnyElement {
     let rows: Vec<AnyElement> = parts.iter().filter_map(|p| step_el(t, i, me, p, expanded, dir, live)).collect();
+    let gid = parts.first().map(|p| p.id.clone()).unwrap_or_default();
+    let pics = image_grid(t, i, me, &tv::turn_images(parts, dir), imgs, 2, 9., &gid);
     let steps = tv::count_steps(parts);
     if steps <= 1 {
-        return div().flex().flex_col().children(rows).into_any_element();
+        return div().flex().flex_col().children(rows).children(pics).into_any_element();
     }
-    let gid = parts.first().map(|p| p.id.clone()).unwrap_or_default();
     let key = format!("grp:{gid}");
     let open = is_open(expanded, &key, default_open);
     let failed = tv::count_failed(parts);
-    let head = div()
-        .id(SharedString::from(format!("wg-{gid}")))
-        .flex()
-        .w_full()
-        .min_w_0()
-        .items_center()
-        .gap(t.space(2))
-        .h(t.rem(rem::CONTROL_SM))
-        .px(t.space(1))
-        .rounded(t.rem(rem::RADIUS_SM))
-        .text_color(t.colors.fg_muted)
-        .cursor_pointer()
-        .hover(|s| s.bg(t.colors.hover).text_color(t.colors.fg))
+    let counts = tv::phrase_counts(parts);
+    let sentence = if counts.is_empty() { i.tp("work.steps", &[("n", &steps.to_string())]) } else { group_sentence(i, &counts) };
+    let running = live && parts.iter().any(|p| matches!(&p.kind, PartKind::Tool { state, .. } if matches!(state.status, ToolStatus::Pending | ToolStatus::Running)));
+    let head = step_line(t, format!("wg-{gid}"), tv::group_icon(parts), failed > 0)
         .on_click(toggle_open(me, key, open))
-        .child(div().flex_none().child(icon(if open { "chevron_down" } else { "chevron_right" }).size(IconSize::Sm).color(t.colors.fg_muted)))
-        .child(div().flex_none().child(i.tp("work.steps", &[("n", &steps.to_string())])))
-        .children(tally(t, i, parts))
-        .when(failed > 0, |d| d.child(div().flex_none().small(t).text_color(t.colors.danger).child(i.tp("work.failed", &[("n", &failed.to_string())]))));
-    div().flex().flex_col().min_w_0().child(head).when(open, |d| d.child(div().flex().flex_col().pl(t.space(3)).children(rows))).into_any_element()
-}
-
-/// Tally: "12 dibaca · 3 diedit +45 −12 · 8 perintah".
-fn tally(t: &Theme, i: &I18n, process: &[&MessagePart]) -> Option<gpui::Div> {
-    let k = tv::tally_process(process);
-    let mut bits = vec![];
-    for (n, key) in [(k.read, "read"), (k.edit, "edit"), (k.write, "write"), (k.shell, "shell"), (k.search, "search"), (k.web, "web"), (k.task, "task")] {
-        if n > 0 {
-            bits.push(i.tp(&format!("work.tally.{key}"), &[("n", &n.to_string())]));
-        }
-    }
-    if bits.is_empty() && k.adds == 0 && k.dels == 0 {
-        return None;
-    }
-    Some(
-        div()
-            .flex()
-            .min_w_0()
-            .overflow_hidden()
-            .small(t)
-            .text_color(t.colors.fg_subtle)
-            .child(div().truncate().child(bits.join(" · ")))
-            .children(if k.adds > 0 || k.dels > 0 { changes(t, (k.adds > 0).then_some(k.adds), (k.dels > 0).then_some(k.dels)) } else { None }),
-    )
+        .child(div().flex_1().min_w_0().truncate().child(sentence))
+        .when(failed > 0, |d| d.child(div().flex_none().small(t).text_color(t.colors.danger).child(i.tp("work.failed", &[("n", &failed.to_string())]))))
+        .when(running && !open, |d| d.child(working(SharedString::from(format!("wgw-{gid}"))).variant(WorkingVariant::Grid).size(WorkingSize::Sm)))
+        .child(div().flex_none().child(icon(if open { "chevron_down" } else { "chevron_right" }).size(IconSize::Sm).color(t.colors.fg_subtle)));
+    div().flex().flex_col().min_w_0().child(head).when(open, |d| d.child(div().flex().flex_col().pl(t.space(5)).children(rows))).children(pics).into_any_element()
 }
 
 fn now_ms() -> f64 {
@@ -551,75 +573,70 @@ fn interrupted_notice(_t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, ctx: &Tu
     b.into_any_element()
 }
 
-/// Proses giliran (gaya t3code). Selagi bekerja: linimasa narasi + kelompok langkah sesuai urutan (kelompok yang
-/// sudah lewat terlipat, yang berjalan terbuka). Setelah selesai: semuanya terlipat jadi satu baris
-/// "Selesai · n langkah · waktu · n gagal · tally" yang bisa dibuka.
+/// Proses giliran (gaya t3code). Kepala "Bekerja selama {t}" (berkilau) selagi bekerja, dengan garis tipis pemisah dan
+/// linimasa narasi + baris berpikir + kelompok langkah sesuai urutan (kelompok yang sudah lewat terlipat, yang berjalan
+/// terbuka). Setelah selesai: semuanya terlipat ke kepala "Bekerja {t} ⌄" yang bisa dibuka; gambar yang dilihat agent
+/// tetap tampil di bawah kepala walau terlipat.
 #[allow(clippy::too_many_arguments)]
 fn process_timeline(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, process: &[&MessagePart], working_now: bool, info: &MessageInfo, turn_id: &str, expanded: &HashSet<String>, dir: &str, ctx: &TurnCtx) -> Option<AnyElement> {
-    if process.is_empty() && ctx.resume_note.is_none() {
+    let live = working_now && !ctx.interrupted;
+    if process.is_empty() && ctx.resume_note.is_none() && !live {
         return None;
     }
     let segs = tv::segments(process);
     let last = segs.len().saturating_sub(1);
-    let live = working_now && !ctx.interrupted;
+    let imgs: Vec<String> = tv::turn_images(process, dir).into_iter().filter(|p| std::path::Path::new(p).is_file()).collect();
     let mut col = div().flex().flex_col().gap(t.space(1)).w_full().min_w_0();
-    if !working_now {
+    let head = div()
+        .id(SharedString::from(format!("wsum-{turn_id}")))
+        .flex()
+        .w_full()
+        .min_w_0()
+        .items_center()
+        .gap(t.space(2))
+        .py(t.space(1))
+        .text_color(t.colors.fg_muted);
+    if live {
+        col = col.child(
+            head.child(working(SharedString::from(format!("wk-{turn_id}"))).variant(WorkingVariant::Grid).size(WorkingSize::Sm))
+                .child(shimmer(t, &format!("wsh-{turn_id}"), i.tp("work.for", &[("time", &fmt_secs(i, tv::elapsed_seconds(now_ms() - info.created)))]))),
+        );
+    } else {
         let key = format!("proc:{turn_id}");
         let open = is_open(expanded, &key, false);
         // Giliran terputus tak pernah punya `completed`: hentikan durasi di aktivitas terakhir, bukan "sekarang".
         let end = info.completed.unwrap_or_else(|| crate::core::resume::last_activity(process).unwrap_or(info.created).max(info.created));
-        let secs = tv::elapsed_seconds(end - info.created);
-        let steps = tv::count_steps(process);
+        let time = fmt_secs(i, tv::elapsed_seconds(end - info.created));
+        let label = if ctx.interrupted { "work.head.stopped" } else if tv::only_thinking(process) { "work.head.thought" } else { "work.head.done" };
         let failed = tv::count_failed(process);
         col = col.child(
-            div()
-                .id(SharedString::from(format!("wsum-{turn_id}")))
-                .flex()
-                .w_full()
-                .min_w_0()
-                .items_center()
-                .gap(t.space(2))
-                .h(t.rem(rem::CONTROL_SM))
-                .px(t.space(1))
-                .rounded(t.rem(rem::RADIUS_SM))
-                .text_color(t.colors.fg_muted)
-                .cursor_pointer()
-                .hover(|s| s.bg(t.colors.hover).text_color(t.colors.fg))
+            head.cursor_pointer()
+                .hover(|s| s.text_color(t.colors.fg))
                 .on_click(toggle_open(me, key, open))
-                .child(div().flex_none().child(icon(if open { "chevron_down" } else { "chevron_right" }).size(IconSize::Sm).color(t.colors.fg_muted)))
-                .child(div().flex_none().child(i.tp("work.done", &[("n", &steps.to_string()), ("time", &fmt_secs(i, secs))])))
-                .when(failed > 0, |d| d.child(div().flex_none().small(t).text_color(t.colors.danger).child(i.tp("work.failed", &[("n", &failed.to_string())]))))
-                .children(tally(t, i, process)),
+                .child(div().flex_none().child(i.tp(label, &[("time", &time)])))
+                .when(failed > 0, |d| d.child(div().flex_none().text_color(t.colors.danger).child(i.tp("work.failed", &[("n", &failed.to_string())]))))
+                .child(div().flex_none().child(icon(if open { "chevron_down" } else { "chevron_right" }).size(IconSize::Sm).color(t.colors.fg_subtle))),
         );
         if !open {
-            return Some(col.into_any_element());
+            return Some(col.children(image_grid(t, i, me, &imgs, &imgs, 3, 7., &format!("all-{turn_id}"))).into_any_element());
         }
     }
-    let mut body = div().flex().flex_col().gap(t.space(1)).w_full().min_w_0().when(!working_now, |d| d.pl(t.space(3)).mb(t.space(2)));
+    if segs.is_empty() && ctx.resume_note.is_none() {
+        return Some(col.into_any_element());
+    }
+    let mut body = div().flex().flex_col().gap(t.space(1)).w_full().min_w_0().pt(t.space(2)).border_t_1().border_color(t.colors.border).when(!live, |d| d.mb(t.space(2)));
     if let Some(note) = &ctx.resume_note {
         body = body.child(resume_step(t, i, me, note, turn_id, expanded));
     }
     for (n, seg) in segs.iter().enumerate() {
         let el = match seg {
             tv::Segment::Text(p) => part_el(t, i, p, true),
-            tv::Segment::Work(parts) => Some(work_group(t, i, me, parts, live && n == last, expanded, dir, live)),
+            tv::Segment::Think(p) => step_el(t, i, me, p, expanded, dir, live),
+            tv::Segment::Work(parts) => Some(work_group(t, i, me, parts, live && n == last, expanded, dir, live, &imgs)),
         };
         body = body.children(el);
     }
     Some(col.child(body).into_any_element())
-}
-
-/// Baris "Bekerja selama {t}" di ujung giliran yang sedang berjalan.
-fn working_row(t: &Theme, i: &I18n, info: &MessageInfo, turn_id: &str) -> AnyElement {
-    let secs = tv::elapsed_seconds(now_ms() - info.created);
-    div()
-        .flex()
-        .items_center()
-        .gap(t.space(2))
-        .px(t.space(1))
-        .child(working(SharedString::from(format!("wk-{turn_id}"))).variant(WorkingVariant::Grid).size(WorkingSize::Sm))
-        .child(shimmer(t, &format!("wsh-{turn_id}"), i.tp("work.for", &[("time", &fmt_secs(i, secs))])))
-        .into_any_element()
 }
 
 /// .work__shimmer: teks dengan kilau bergerak (gradien teks CSS) — dianimasikan sebagai pulsa warna fg_subtle↔fg.
@@ -702,9 +719,6 @@ pub(super) fn assistant_msg(t: &Theme, i: &I18n, cx: &App, me: &WeakEntity<ChatP
     }
     if has_answer {
         col = col.child(ans);
-    }
-    if streaming && !ctx.interrupted {
-        col = col.child(working_row(t, i, info, &turn_id));
     }
     if ctx.interrupted {
         col = col.child(interrupted_notice(t, i, me, ctx, &turn_id));
