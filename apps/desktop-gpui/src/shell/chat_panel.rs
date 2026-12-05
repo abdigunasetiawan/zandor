@@ -45,6 +45,8 @@ mod chat_tabs;
 mod chat_scrollbar;
 #[path = "chat_welcome.rs"]
 mod chat_welcome;
+#[path = "composer_tray.rs"]
+mod composer_tray;
 #[path = "chat_backdrop.rs"]
 pub mod chat_backdrop;
 use chat_welcome::greeting;
@@ -731,7 +733,10 @@ impl ChatPanel {
                             }, cx);
                         }
                         me.sync(cx);
-                        me.chat.update(cx, |c, cx| c.send_with(&s.id, text, files, cx));
+                        me.chat.update(cx, |c, cx| {
+                            c.adopt_draft_mode(&s.id, cx);
+                            c.send_with(&s.id, text, files, cx)
+                        });
                     }
                     Err(e) => {
                         crate::ui::Toasts::show(
@@ -1422,7 +1427,14 @@ impl Render for ChatPanel {
         let psuggest = self.render_project_suggest(&t, i, cx);
         let child_banner = cur.as_ref().and_then(|c| self.render_child_banner(&c.1.clone(), cx));
         let agents_dock = cur.as_ref().and_then(|c| self.render_agents_dock(&c.1.clone(), cx));
-        let composer = div().w_full().when(!welcome_layout, |d| d.px(t.space(3)).pb(t.space(3))).flex().flex_col().gap(t.space(2)).children(psuggest).children(child_banner).children(agents_dock).children(qdock).children(sug_el).children(chips).child(
+        let tray = self.composer_tray(&t, i, cur.as_ref().map(|c| c.1.clone()), cx);
+        let mode_follow = cur.as_ref().and_then(|c| self.work_mode_followup(&t, i, &c.1.clone(), cx));
+        let composer = div().w_full().when(!welcome_layout, |d| d.px(t.space(3)).pb(t.space(3))).flex().flex_col().gap(t.space(2)).capture_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, _, cx| {
+            if e.keystroke.key == "tab" && e.keystroke.modifiers.shift && !e.keystroke.modifiers.control && !e.keystroke.modifiers.alt {
+                s.cycle_work_mode(cx);
+                cx.stop_propagation();
+            }
+        })).children(mode_follow).children(psuggest).children(child_banner).children(agents_dock).children(qdock).children(sug_el).children(chips).child(
             surface(&t, SurfaceKind::Composer)
                 .relative()
                 .flex()
@@ -1499,8 +1511,7 @@ impl Render for ChatPanel {
                         .children(add_btn)
                         .child(div().flex_none().child(send_btn)),
                 ),
-        );
-
+        ).child(tray);
         let welcome = match (&state, &cur) {
             (None, _) => true,
             // Sesi kosong yang riwayatnya belum termuat langsung memakai tata letak sesi baru agar composer tak melompat.
@@ -1541,7 +1552,6 @@ impl Render for ChatPanel {
         });
         if welcome {
             // ---- halaman sesi baru (port DraftChat/Greeting/SessionScope + saran) ----
-            let scope = self.session_scope(&t, i, cx);
             let chips = self.suggestion_chips(&t, i, cx);
             return div()
                 .flex()
@@ -1562,7 +1572,6 @@ impl Render for ChatPanel {
                         .gap(t.space(4))
                         .p(t.space(4))
                         .child(greeting(&t, i, engine_ready || engine_sleeping, cx))
-                        .child(scope)
                         .child(div().relative().w_full().max_w(t.rem(cw * ratio)).child(chat_backdrop::anchor_probe(cx)).child(composer))
                         .children(chips),
                 )

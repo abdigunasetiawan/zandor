@@ -20,6 +20,14 @@ enum Msg {
     Reconnected(String),
 }
 
+const WORK_MODES_PREF: &str = "zandor.workModes";
+
+fn parse_work_modes(raw: Option<&str>) -> HashMap<String, super::work_mode::WorkMode> {
+    raw.and_then(|r| serde_json::from_str::<HashMap<String, String>>(r).ok())
+        .map(|m| m.into_iter().map(|(k, v)| (k, super::work_mode::WorkMode::parse(&v))).filter(|(_, v)| *v != super::work_mode::WorkMode::Build).collect())
+        .unwrap_or_default()
+}
+
 pub struct ChatStore {
     /// Ada notify yang tertunda untuk delta token (penggabungan render).
     delta_pending: bool,
@@ -44,6 +52,10 @@ pub struct ChatStore {
     pub session_models: HashMap<String, (ModelRef, Option<String>)>,
     /// Override mode izin per sesi (dipakai agent anak mode Orkestrator, ADR-086).
     pub session_permission: HashMap<String, String>,
+    /// Mode kerja per sesi (Grill me / Plan / Build), disimpan di prefs `zandor.workModes`.
+    pub work_modes: HashMap<String, super::work_mode::WorkMode>,
+    /// Mode untuk sesi baru yang belum dibuat (halaman sesi baru).
+    pub draft_mode: super::work_mode::WorkMode,
     /// Antrean pesan per sesi (port queues/queuePaused di store.ts).
     pub queues: HashMap<String, Vec<QueuedMessage>>,
     pub queue_paused: std::collections::HashSet<String>,
@@ -182,7 +194,7 @@ impl Global for ChatHandle {}
 impl ChatStore {
     pub fn init(cx: &mut App) -> Entity<ChatStore> {
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<Msg>();
-        let e = cx.new(|_| ChatStore { delta_pending: false, api: None, sessions: HashMap::new(), dirs: HashMap::new(), subs: HashMap::new(), seen: HashMap::new(), released: Default::default(), tx, model: None, activity: Default::default(), permission_mode: read_pref("zandor.permissionMode").filter(|m| super::composer::PERMISSION_MODES.contains(&m.as_str())).unwrap_or_else(|| super::composer::DEFAULT_PERMISSION_MODE.into()), variant: read_pref("zandor.variant").filter(|v| !v.is_empty()), session_models: HashMap::new(), session_permission: HashMap::new(), queues: HashMap::new(), queue_paused: Default::default(), force_next: Default::default(), q_seq: 0, pinned_messages: parse_pinned(read_pref(PINNED_MSG_PREF).as_deref()), pinned_models: parse_keys(read_pref("zandor.pinnedModels").as_deref()), recent_models: parse_keys(read_pref("zandor.recentModels").as_deref()).into_iter().take(MAX_RECENT).collect(), retitled_at: HashMap::new(), next_steps: HashMap::new(), ns_for: HashMap::new(), ctx: ContextState::default() });
+        let e = cx.new(|_| ChatStore { delta_pending: false, api: None, sessions: HashMap::new(), dirs: HashMap::new(), subs: HashMap::new(), seen: HashMap::new(), released: Default::default(), tx, model: None, activity: Default::default(), permission_mode: read_pref("zandor.permissionMode").filter(|m| super::composer::PERMISSION_MODES.contains(&m.as_str())).unwrap_or_else(|| super::composer::DEFAULT_PERMISSION_MODE.into()), variant: read_pref("zandor.variant").filter(|v| !v.is_empty()), session_models: HashMap::new(), session_permission: HashMap::new(), work_modes: parse_work_modes(read_pref(WORK_MODES_PREF).as_deref()), draft_mode: Default::default(), queues: HashMap::new(), queue_paused: Default::default(), force_next: Default::default(), q_seq: 0, pinned_messages: parse_pinned(read_pref(PINNED_MSG_PREF).as_deref()), pinned_models: parse_keys(read_pref("zandor.pinnedModels").as_deref()), recent_models: parse_keys(read_pref("zandor.recentModels").as_deref()).into_iter().take(MAX_RECENT).collect(), retitled_at: HashMap::new(), next_steps: HashMap::new(), ns_for: HashMap::new(), ctx: ContextState::default() });
         cx.set_global(ChatHandle(e.clone()));
         super::acp::host().set_permission_mode(&e.read(cx).permission_mode);
         // Agent CLI aktif yang daftar modelnya belum pernah diambil: ambil di latar sekali saat mulai.
@@ -1168,7 +1180,40 @@ impl ChatStore {
         self.send_with(id, text, vec![], cx)
     }
 
+    /// Mode kerja sesi; `None` = sesi baru (memakai `draft_mode`).
+    pub fn work_mode(&self, id: Option<&str>) -> super::work_mode::WorkMode {
+        match id {
+            Some(id) => self.work_modes.get(id).copied().unwrap_or_default(),
+            None => self.draft_mode,
+        }
+    }
+
+    pub fn set_work_mode(&mut self, id: Option<&str>, mode: super::work_mode::WorkMode, cx: &mut Context<Self>) {
+        match id {
+            Some(id) => {
+                if mode == super::work_mode::WorkMode::Build {
+                    self.work_modes.remove(id);
+                } else {
+                    self.work_modes.insert(id.to_string(), mode);
+                }
+                let json: serde_json::Map<String, serde_json::Value> = self.work_modes.iter().map(|(k, v)| (k.clone(), serde_json::json!(v.id()))).collect();
+                write_pref(WORK_MODES_PREF, &serde_json::Value::Object(json).to_string());
+            }
+            None => self.draft_mode = mode,
+        }
+        cx.notify();
+    }
+
+    /// Sesi baru dari halaman sesi baru: mode draf pindah ke sesi itu, halaman baru kembali ke Build.
+    pub fn adopt_draft_mode(&mut self, id: &str, cx: &mut Context<Self>) {
+        let m = std::mem::take(&mut self.draft_mode);
+        if m != super::work_mode::WorkMode::Build {
+            self.set_work_mode(Some(id), m, cx);
+        }
+    }
+
     pub fn send_with(&mut self, id: &str, text: String, files: Vec<super::attachments::FileAttachment>, cx: &mut Context<Self>) {
+        let synthetic: Vec<String> = self.work_mode(Some(id)).instruction().map(|s| vec![s.to_string()]).unwrap_or_default();
         if let Some(st) = self.sessions.get_mut(id) {
             st.error = None;
             st.status = super::types::SessionRunStatus::Busy;
@@ -1181,7 +1226,7 @@ impl ChatStore {
         {
             self.touch_recent(&m);
         }
-        self.bg(id, cx, move |api, dir| api.send_prompt(dir, &sid, &text, model.as_ref(), variant.as_deref(), &files));
+        self.bg(id, cx, move |api, dir| api.send_prompt_with(dir, &sid, &text, model.as_ref(), variant.as_deref(), &files, &synthetic));
         cx.notify();
     }
 
