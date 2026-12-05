@@ -1894,6 +1894,8 @@
   "workmode.followPlanDescSaved": "Disimpan otomatis sebagai dokumen. Jalankan, atau ketik revisi untuk mengubahnya.",
   "workmode.planDoc": "Buka dokumen rencana (.md)",
   "workmode.planDocTitle": "Rencana kerja",
+  "workmode.prdDoc": "Buka ringkasan kebutuhan hasil wawancara (.md)",
+  "workmode.prdDocTitle": "Ringkasan kebutuhan",
   "workmode.skipToBuild": "Langsung Build",
   "workmode.toPlan": "Lanjut ke Plan",
   "workmode.askMore": "Tanya lagi",

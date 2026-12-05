@@ -59,6 +59,8 @@ pub struct ChatStore {
     pub draft_mode: Option<super::work_mode::WorkMode>,
     /// Override izin sesi sebelum pengaman Grill me/Plan dipasang (dikembalikan saat kembali ke Build).
     work_prev_perm: HashMap<String, Option<String>>,
+    /// Mode kerja saat giliran terakhir dikirim (kartu tindak lanjut mengikuti giliran, bukan tab yang sedang dipilih).
+    turn_modes: HashMap<String, super::work_mode::WorkMode>,
     /// Antrean pesan per sesi (port queues/queuePaused di store.ts).
     pub queues: HashMap<String, Vec<QueuedMessage>>,
     pub queue_paused: std::collections::HashSet<String>,
@@ -197,7 +199,7 @@ impl Global for ChatHandle {}
 impl ChatStore {
     pub fn init(cx: &mut App) -> Entity<ChatStore> {
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<Msg>();
-        let e = cx.new(|_| ChatStore { delta_pending: false, api: None, sessions: HashMap::new(), dirs: HashMap::new(), subs: HashMap::new(), seen: HashMap::new(), released: Default::default(), tx, model: None, activity: Default::default(), permission_mode: read_pref("zandor.permissionMode").filter(|m| super::composer::PERMISSION_MODES.contains(&m.as_str())).unwrap_or_else(|| super::composer::DEFAULT_PERMISSION_MODE.into()), variant: read_pref("zandor.variant").filter(|v| !v.is_empty()), session_models: HashMap::new(), session_permission: HashMap::new(), work_modes: parse_work_modes(read_pref(WORK_MODES_PREF).as_deref()), draft_mode: Default::default(), work_prev_perm: HashMap::new(), queues: HashMap::new(), queue_paused: Default::default(), force_next: Default::default(), q_seq: 0, pinned_messages: parse_pinned(read_pref(PINNED_MSG_PREF).as_deref()), pinned_models: parse_keys(read_pref("zandor.pinnedModels").as_deref()), recent_models: parse_keys(read_pref("zandor.recentModels").as_deref()).into_iter().take(MAX_RECENT).collect(), retitled_at: HashMap::new(), next_steps: HashMap::new(), ns_for: HashMap::new(), ctx: ContextState::default() });
+        let e = cx.new(|_| ChatStore { delta_pending: false, api: None, sessions: HashMap::new(), dirs: HashMap::new(), subs: HashMap::new(), seen: HashMap::new(), released: Default::default(), tx, model: None, activity: Default::default(), permission_mode: read_pref("zandor.permissionMode").filter(|m| super::composer::PERMISSION_MODES.contains(&m.as_str())).unwrap_or_else(|| super::composer::DEFAULT_PERMISSION_MODE.into()), variant: read_pref("zandor.variant").filter(|v| !v.is_empty()), session_models: HashMap::new(), session_permission: HashMap::new(), work_modes: parse_work_modes(read_pref(WORK_MODES_PREF).as_deref()), draft_mode: Default::default(), work_prev_perm: HashMap::new(), turn_modes: HashMap::new(), queues: HashMap::new(), queue_paused: Default::default(), force_next: Default::default(), q_seq: 0, pinned_messages: parse_pinned(read_pref(PINNED_MSG_PREF).as_deref()), pinned_models: parse_keys(read_pref("zandor.pinnedModels").as_deref()), recent_models: parse_keys(read_pref("zandor.recentModels").as_deref()).into_iter().take(MAX_RECENT).collect(), retitled_at: HashMap::new(), next_steps: HashMap::new(), ns_for: HashMap::new(), ctx: ContextState::default() });
         cx.set_global(ChatHandle(e.clone()));
         super::acp::host().set_permission_mode(&e.read(cx).permission_mode);
         // Agent CLI aktif yang daftar modelnya belum pernah diambil: ambil di latar sekali saat mulai.
@@ -1196,6 +1198,17 @@ impl ChatStore {
         }
     }
 
+    /// Mode kerja yang menghasilkan giliran terakhir sesi. Setelah aplikasi dimulai ulang dibaca dari penanda instruksi
+    /// sintetis di pesan pengguna terakhir; tanpa penanda = Build.
+    pub fn turn_mode(&self, id: &str) -> super::work_mode::WorkMode {
+        if let Some(m) = self.turn_modes.get(id) {
+            return *m;
+        }
+        let Some(st) = self.sessions.get(id) else { return super::work_mode::WorkMode::Build };
+        let msgs: Vec<_> = st.visible().collect();
+        super::work_mode::mode_from_user(&msgs)
+    }
+
     pub fn set_work_mode(&mut self, id: Option<&str>, mode: super::work_mode::WorkMode, cx: &mut Context<Self>) {
         match id {
             Some(id) => {
@@ -1250,6 +1263,7 @@ impl ChatStore {
     pub fn send_with(&mut self, id: &str, text: String, files: Vec<super::attachments::FileAttachment>, cx: &mut Context<Self>) {
         self.guard_work_mode(id, cx);
         let synthetic: Vec<String> = self.work_mode(Some(id)).instruction_for(cx).into_iter().collect();
+        self.turn_modes.insert(id.to_string(), self.work_mode(Some(id)));
         if let Some(st) = self.sessions.get_mut(id) {
             st.error = None;
             st.status = super::types::SessionRunStatus::Busy;
@@ -1292,6 +1306,7 @@ impl ChatStore {
         let chosen_model = model.or(eff_model);
         let chosen_variant = variant.or(eff_variant);
         let agent = self.work_mode(Some(id)).engine_agent();
+        self.turn_modes.insert(id.to_string(), self.work_mode(Some(id)));
         self.bg(id, cx, move |api, dir| {
             if !chosen_model.as_ref().is_some_and(|m| super::acp::is_acp_provider(&m.provider_id)) {
                 api.set_agent(dir, &sid, agent);

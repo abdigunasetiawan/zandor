@@ -114,6 +114,22 @@ mengerjakan sebelum pengguna menyetujui.\n\n<skill name=\"{name}\">\n{}\n</skill
     )
 }
 
+/// Mode dari penanda instruksi sintetis (`[Mode Zandor: …]`) di pesan pengguna terakhir; tanpa penanda = Build.
+pub fn mode_from_user(msgs: &[&super::types::ChatMessage]) -> WorkMode {
+    let Some(u) = msgs.iter().rev().find(|m| m.info.role == super::types::Role::User) else { return WorkMode::Build };
+    for p in &u.parts {
+        if let super::types::PartKind::Text { text, synthetic: true } = &p.kind {
+            if text.starts_with("[Mode Zandor: GRILL ME]") {
+                return WorkMode::Grill;
+            }
+            if text.starts_with("[Mode Zandor: PLAN]") {
+                return WorkMode::Plan;
+            }
+        }
+    }
+    WorkMode::Build
+}
+
 /// Teks giliran asisten terakhir (semua pesan asisten setelah pesan pengguna terakhir, karena engine bisa memecah satu
 /// giliran jadi beberapa pesan).
 pub fn last_turn_text(msgs: &[&super::types::ChatMessage]) -> String {
@@ -121,16 +137,23 @@ pub fn last_turn_text(msgs: &[&super::types::ChatMessage]) -> String {
     msgs[start..].iter().map(|m| super::chat::message_text(m)).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n")
 }
 
-/// Nama berkas rencana di folder sesi (seperti konvensi `plan.md`/`prd.md`).
+/// Nama berkas dokumen di folder sesi: rencana (Plan) dan ringkasan kebutuhan hasil wawancara (Grill me).
 pub const PLAN_FILE: &str = "plan.md";
+pub const PRD_FILE: &str = "prd.md";
 
-/// Simpan rencana sebagai Markdown di folder data Zandor (`plans/<sesi>/plan.md`; revisi menimpa berkas yang sama)
-/// lalu kembalikan jalurnya. Tidak menulis ke folder project agar repo pengguna tetap bersih.
-pub fn save_plan(sid: &str, title: &str, body: &str) -> std::io::Result<std::path::PathBuf> {
+/// Jalur dokumen sesi di folder data Zandor (`plans/<sesi>/<file>`). Tidak pernah di folder project, jadi tidak
+/// bentrok dengan `plan.md`/`prd.md` milik project dan repo pengguna tetap bersih.
+pub fn doc_path(sid: &str, file: &str) -> std::path::PathBuf {
     let sub: String = sid.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
-    let dir = super::services::app_data_dir().join("plans").join(sub);
-    std::fs::create_dir_all(&dir)?;
-    let path = dir.join(PLAN_FILE);
+    super::services::app_data_dir().join("plans").join(sub).join(file)
+}
+
+/// Simpan dokumen sesi (revisi menimpa berkas yang sama) lalu kembalikan jalurnya.
+pub fn save_doc(sid: &str, file: &str, title: &str, body: &str) -> std::io::Result<std::path::PathBuf> {
+    let path = doc_path(sid, file);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
     std::fs::write(&path, plan_markdown(title, body))?;
     Ok(path)
 }

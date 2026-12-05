@@ -370,39 +370,52 @@ impl ChatPanel {
         });
     }
 
-    /// Simpan otomatis rencana giliran terakhir sebagai `.md` (sekali per pesan) dan kembalikan jalurnya.
+    /// Judul dokumen: judul sesi aktif, atau teks bawaan.
+    fn doc_title(&self, i: &I18n, sid: &str, fallback: &str, cx: &gpui::App) -> String {
+        self.current(cx).filter(|c| c.1 == sid).map(|c| c.3).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| i.t(fallback))
+    }
+
+    /// Simpan giliran asisten terakhir sebagai dokumen sesi; `None` bila kosong atau gagal.
+    fn save_turn_doc(&self, i: &I18n, sid: &str, file: &str, fallback: &str, cx: &gpui::App) -> Option<String> {
+        let body = {
+            let chat = self.chat.read(cx);
+            let st = chat.sessions.get(sid)?;
+            crate::core::work_mode::last_turn_text(&st.visible().collect::<Vec<_>>())
+        };
+        if body.trim().is_empty() {
+            return None;
+        }
+        match crate::core::work_mode::save_doc(sid, file, &self.doc_title(i, sid, fallback, cx), &body) {
+            Ok(p) => Some(p.to_string_lossy().into_owned()),
+            Err(e) => {
+                eprintln!("[zandor] simpan {file} gagal: {e}");
+                None
+            }
+        }
+    }
+
+    /// Simpan otomatis rencana giliran terakhir sebagai `plan.md` (sekali per pesan) dan kembalikan jalurnya.
     fn ensure_plan_doc(&mut self, i: &I18n, sid: &str, last_id: &str, cx: &mut Context<Self>) -> Option<String> {
         if let Some((id, path)) = self.plan_docs.get(sid) {
             if id == last_id {
                 return Some(path.clone()).filter(|p| !p.is_empty());
             }
         }
-        let body = {
-            let chat = self.chat.read(cx);
-            let st = chat.sessions.get(sid)?;
-            crate::core::work_mode::last_turn_text(&st.visible().collect::<Vec<_>>())
-        };
         // Kosong/gagal tetap dicatat agar tidak dicoba ulang di setiap render.
-        let path = if body.trim().is_empty() {
-            String::new()
-        } else {
-            let title = self.current(cx).filter(|c| c.1 == sid).map(|c| c.3).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| i.t("workmode.planDocTitle"));
-            match crate::core::work_mode::save_plan(sid, &title, &body) {
-                Ok(p) => p.to_string_lossy().into_owned(),
-                Err(e) => {
-                    eprintln!("[zandor] simpan rencana gagal: {e}");
-                    String::new()
-                }
-            }
-        };
+        let path = self.save_turn_doc(i, sid, crate::core::work_mode::PLAN_FILE, "workmode.planDocTitle", cx).unwrap_or_default();
         self.plan_docs.insert(sid.to_string(), (last_id.to_string(), path.clone()));
         Some(path).filter(|p| !p.is_empty())
     }
 
-    /// Kartu tindak lanjut setelah giliran selesai dalam mode Grill me / Plan.
+    /// Kartu tindak lanjut setelah giliran Grill me / Plan selesai. Kartu mengikuti mode yang menghasilkan giliran
+    /// terakhir (bukan tab yang sedang dipilih), dan disembunyikan bila pengguna sudah memilih Build.
     pub(super) fn work_mode_followup(&mut self, t: &Theme, i: &I18n, sid: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use crate::core::work_mode::{doc_path, PLAN_FILE, PRD_FILE};
         let chat = self.chat.read(cx);
-        let mode = chat.work_mode(Some(sid));
+        if chat.work_mode(Some(sid)) == WorkMode::Build {
+            return None;
+        }
+        let mode = chat.turn_mode(sid);
         if mode == WorkMode::Build {
             return None;
         }
@@ -415,22 +428,28 @@ impl ChatPanel {
             return None;
         }
         let last_id = last.info.id.clone();
-        let doc = (mode == WorkMode::Plan).then(|| self.ensure_plan_doc(i, sid, &last_id, cx)).flatten();
+        let plan = (mode == WorkMode::Plan).then(|| self.ensure_plan_doc(i, sid, &last_id, cx)).flatten();
+        let prd = Some(doc_path(sid, PRD_FILE)).filter(|p| mode == WorkMode::Plan && p.exists()).map(|p| p.to_string_lossy().into_owned());
         let (title, desc) = match mode {
             WorkMode::Grill => (i.t("workmode.followGrill"), i.t("workmode.followGrillDesc")),
-            _ => (i.t("workmode.followPlan"), i.t(if doc.is_some() { "workmode.followPlanDescSaved" } else { "workmode.followPlanDesc" })),
+            _ => (i.t("workmode.followPlan"), i.t(if plan.is_some() { "workmode.followPlanDescSaved" } else { "workmode.followPlanDesc" })),
         };
-        let doc_btn = doc.map(|path| {
-            button("wm-plan-doc")
+        let doc_btn = |id: &'static str, file: &'static str, tip: String, path: String| {
+            button(id)
                 .size(ControlSize::Sm)
                 .variant(ButtonVariant::Outline)
                 .leading_icon("file_text")
-                .label(crate::core::work_mode::PLAN_FILE)
-                .tooltip_text(i.t("workmode.planDoc"))
+                .label(file)
+                .tooltip_text(tip)
                 .on_click(move |_, _, cx| crate::shell::agent_control::open_documents(vec![path.clone()], cx))
-        });
+        };
+        let prd_btn = prd.map(|p| doc_btn("wm-prd-doc", PRD_FILE, i.t("workmode.prdDoc"), p));
+        let plan_btn = plan.map(|p| doc_btn("wm-plan-doc", PLAN_FILE, i.t("workmode.planDoc"), p));
+        // Meninggalkan wawancara (Lanjut ke Plan / Langsung Build) = wawancara selesai: ringkasannya disimpan ke prd.md.
+        let save_prd = mode == WorkMode::Grill;
         let go = |id: &'static str, label: String, ic: &'static str, solid: bool, next: WorkMode, prompt: Option<&'static str>| {
             let sid = sid.to_string();
+            let i = i.clone();
             button(id)
                 .size(ControlSize::Sm)
                 .variant(if solid { ButtonVariant::Solid } else { ButtonVariant::Outline })
@@ -438,6 +457,9 @@ impl ChatPanel {
                 .label(label)
                 .on_click(cx.listener(move |me, _, _, cx| {
                     let sid = sid.clone();
+                    if save_prd {
+                        me.save_turn_doc(&i, &sid, PRD_FILE, "workmode.prdDocTitle", cx);
+                    }
                     me.chat.update(cx, |c, cx| {
                         c.set_work_mode(Some(&sid), next, cx);
                         if let Some(p) = prompt {
@@ -448,7 +470,7 @@ impl ChatPanel {
         };
         let actions = match mode {
             WorkMode::Grill => div().flex().gap(t.space(2)).child(go("wm-to-build", i.t("workmode.skipToBuild"), "hammer", false, WorkMode::Build, None)).child(go("wm-to-plan", i.t("workmode.toPlan"), "list_checks", true, WorkMode::Plan, Some(TO_PLAN_PROMPT))),
-            _ => div().flex().gap(t.space(2)).children(doc_btn).child(go("wm-ask", i.t("workmode.askMore"), "chat", false, WorkMode::Grill, None)).child(go("wm-run", i.t("workmode.runPlan"), "play", true, WorkMode::Build, Some(RUN_PLAN_PROMPT))),
+            _ => div().flex().gap(t.space(2)).children(prd_btn).children(plan_btn).child(go("wm-ask", i.t("workmode.askMore"), "chat", false, WorkMode::Grill, None)).child(go("wm-run", i.t("workmode.runPlan"), "play", true, WorkMode::Build, Some(RUN_PLAN_PROMPT))),
         };
         Some(
             crate::ui::surface(t, crate::ui::SurfaceKind::Composer)

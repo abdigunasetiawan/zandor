@@ -1894,6 +1894,8 @@
   "workmode.followPlanDescSaved": "Saved automatically as a document. Run it, or type a revision to change it.",
   "workmode.planDoc": "Open plan document (.md)",
   "workmode.planDocTitle": "Work plan",
+  "workmode.prdDoc": "Open requirements summary from the interview (.md)",
+  "workmode.prdDocTitle": "Requirements summary",
   "workmode.skipToBuild": "Build now",
   "workmode.toPlan": "Continue to Plan",
   "workmode.askMore": "Ask more",
