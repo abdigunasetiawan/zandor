@@ -1739,6 +1739,8 @@
   "labs.page.notification": "Notifications",
   "labs.page.components": "UI Components",
   "labs.page.banner": "Banner",
+  "labs.page.composer": "Composer",
+  "labs.composer.desc": "Draft design for an extra row below the composer: folder, branch, worktree, plugins, and Grill me / Plan / Build work modes. Not wired to features yet.",
   "labs.banner.desc": "10 Banner design alternatives (example: Process interrupted) without an all-white background and with a clearly styled action button.",
   "labs.notification.desc": "Compare 30 variations on the current design: no heavy shadow, different icons. Preview only; nothing is sent.",
   "labs.notification.variants": "Alternatives",

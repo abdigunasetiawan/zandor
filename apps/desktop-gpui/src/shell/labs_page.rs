@@ -8,7 +8,8 @@ use crate::ui::{button, list_row, ButtonVariant, ControlSize, TextInput, TypeExt
 use gpui::{div, prelude::*, AnyElement, Context, Entity, FontStyle, FontWeight, Hsla, IntoElement, SharedString, StyledText, UnderlineStyle, Window};
 
 /// Halaman lab yang tersedia: (id, kunci i18n judul).
-const PAGES: [(&str, &str); 4] = [
+const PAGES: [(&str, &str); 5] = [
+    ("composer", "labs.page.composer"),
     ("inline-code", "labs.page.inlineCode"),
     ("notification", "labs.page.notification"),
     ("components", "labs.page.components"),
@@ -152,6 +153,7 @@ pub struct LabsPage {
     app: Entity<AppState>,
     page: &'static str,
     input: Entity<TextInput>,
+    composer_mode: SharedString,
 }
 
 impl LabsPage {
@@ -164,7 +166,7 @@ impl LabsPage {
         let input = cx.new(|cx| TextInput::new(cx, "Teks contoh"));
         input.update(cx, |i, cx| i.set_text(DEFAULT_SAMPLE, cx));
         cx.observe(&input, |_, _, cx| cx.notify()).detach();
-        Self { app, page: PAGES[0].0, input }
+        Self { app, page: PAGES[0].0, input, composer_mode: "build".into() }
     }
 
     fn inline_code(&self, t: &Theme, i: &I18n, cx: &Context<Self>) -> AnyElement {
@@ -238,6 +240,17 @@ impl Render for LabsPage {
             "notification" => super::labs_notif::view(&t, &i),
             "components" => super::labs_components::view(&t),
             "banner" => super::labs_banner::view(&t, &i),
+            "composer" => {
+                let me = cx.entity().downgrade();
+                let on: std::rc::Rc<dyn Fn(SharedString, &mut Window, &mut gpui::App)> = std::rc::Rc::new(move |v, _, cx| {
+                    me.update(cx, |s, cx| {
+                        s.composer_mode = v;
+                        cx.notify();
+                    })
+                    .ok();
+                });
+                super::labs_composer::view(&t, &i, &self.composer_mode, on)
+            }
             _ => self.inline_code(&t, &i, cx),
         };
         div()
