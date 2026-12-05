@@ -408,6 +408,10 @@ impl Root {
                 set_setting("theme", serde_json::json!(if dark { "light" } else { "dark" }), cx);
             }
             "view.langId" | "view.langEn" => set_setting("language", serde_json::json!(if id == "view.langEn" { "en" } else { "id" }), cx),
+            "greet.shuffle" => {
+                let n = cx.try_global::<super::chat_panel::GreetShuffle>().map_or(0, |g| g.0) + 1;
+                cx.set_global(super::chat_panel::GreetShuffle(n));
+            }
             "mood.random" => {
                 let (sc, mc) = super::chat_panel::chat_backdrop::randomize_mood(cx);
                 let i = cx.global::<I18n>();

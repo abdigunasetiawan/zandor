@@ -51,6 +51,11 @@ mod composer_tray;
 pub mod chat_backdrop;
 use chat_welcome::greeting;
 
+/// Dinaikkan perintah palet "Ganti sapaan" (`greet.shuffle`); ChatPanel mengamatinya lalu mengacak sapaan.
+#[derive(Default)]
+pub struct GreetShuffle(pub u64);
+impl gpui::Global for GreetShuffle {}
+
 fn greet_seed_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64 / 1000).unwrap_or(0)
 }
@@ -170,6 +175,12 @@ pub struct ChatPanel {
 impl ChatPanel {
     pub fn new(app: Entity<AppState>, cx: &mut Context<Self>) -> Self {
         cx.set_global(MessageFocus(None));
+        cx.set_global(GreetShuffle::default());
+        cx.observe_global::<GreetShuffle>(|this, cx| {
+            this.greet_seed = this.greet_seed.wrapping_add(1);
+            cx.notify();
+        })
+        .detach();
         cx.set_global(super::agent_control::SuggestProjectRequest(None));
         cx.observe_global::<super::agent_control::SuggestProjectRequest>(|this, cx| {
             if let Some(r) = cx.global::<super::agent_control::SuggestProjectRequest>().0.clone() {
@@ -1501,17 +1512,6 @@ impl Render for ChatPanel {
                         .min_w_0()
                         .gap(if self.composer_compact { t.space(1) } else { t.space(2) })
                         .child(attach_btn)
-                        .when(welcome_layout, |d| {
-                            d.child(
-                                icon_button("greet-shuffle", "shuffle", i.t("chat.greet.shuffle"))
-                                    .size(ControlSize::Sm)
-                                    .variant(ButtonVariant::Ghost)
-                                    .on_click(cx.listener(|s, _, _, cx| {
-                                        s.greet_seed = s.greet_seed.wrapping_add(1);
-                                        cx.notify();
-                                    })),
-                            )
-                        })
                         .child(mode_sel)
                         .when(!hide_secondary, |d| d.child(mem_toggles))
                         .child(div().flex_1().min_w_0())

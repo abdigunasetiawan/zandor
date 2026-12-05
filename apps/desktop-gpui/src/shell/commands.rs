@@ -42,6 +42,7 @@ pub const COMMANDS: &[CommandDef] = &[
     c("view.toggleTheme", "cmd.toggleTheme", Group::View, Some("Ctrl+Alt+T")),
     c("view.langId", "cmd.langId", Group::View, None),
     c("view.langEn", "cmd.langEn", Group::View, None),
+    CommandDef { id: "greet.shuffle", title_key: "cmd.greetShuffle", group: Group::View, shortcut: None, keywords: &["sapaan", "greeting", "acak", "ganti", "shuffle", "random", "salam", "halo"] },
     CommandDef { id: "mood.random", title_key: "cmd.mood.random", group: Group::View, shortcut: None, keywords: &["acak", "suasana", "random", "shuffle", "mood", "latar", "background", "backdrop", "maskot", "mascot", "ganti", "undi"] },
     CommandDef { id: "mood.off", title_key: "cmd.mood.off", group: Group::View, shortcut: None, keywords: &["matikan", "sembunyikan", "off", "hide", "suasana", "latar", "maskot", "sekaligus", "background", "backdrop", "mascot", "polos"] },
     CommandDef { id: "mood.auto", title_key: "cmd.mood.auto", group: Group::View, shortcut: None, keywords: &["nyalakan", "aktifkan", "otomatis", "auto", "suasana", "latar", "maskot", "sekaligus", "background", "backdrop", "mascot"] },
