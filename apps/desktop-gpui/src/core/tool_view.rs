@@ -579,7 +579,8 @@ pub fn step_failure(p: &MessagePart) -> Option<String> {
     let PartKind::Tool { tool, state, .. } = &p.kind else { return None };
     if state.status == ToolStatus::Error {
         let e = state.error.clone().unwrap_or_default();
-        let first = e.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").to_string();
+        // agent ACP sering membungkus error dalam blok kode: lewati baris pagar ``` agar alasannya terbaca
+        let first = e.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with("```")).unwrap_or("").to_string();
         return Some(first.chars().take(80).collect());
     }
     let v = describe_tool(tool, state);
@@ -828,7 +829,9 @@ mod tests {
         let mut e = st(json!({}), None, None);
         e.status = ToolStatus::Error;
         e.error = Some("\nberkas tidak ada\ndetail".into());
-        assert_eq!(step_failure(&part("t4", "read", e)).as_deref(), Some("berkas tidak ada"));
+        assert_eq!(step_failure(&part("t4", "read", e.clone())).as_deref(), Some("berkas tidak ada"));
+        e.error = Some("```\nExit code 1\nTraceback\n```".into());
+        assert_eq!(step_failure(&part("t4", "bash", e)).as_deref(), Some("Exit code 1"));
         assert_eq!(count_failed(&parts), 1);
     }
 
