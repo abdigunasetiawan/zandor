@@ -178,7 +178,7 @@ impl ChatPanel {
     /// Pil lingkup sesi baru (port SessionScope).
     /// `bare`: tanpa bingkai pil (dipakai di baki bawah composer).
     pub(super) fn session_scope(&mut self, t: &Theme, i: &I18n, bare: bool, cx: &mut Context<Self>) -> AnyElement {
-        let anchor = if bare { Anchor::BottomLeft } else { Anchor::TopLeft };
+        let anchor = Anchor::TopLeft;
         let project = self.welcome_root(cx);
         let wctx = self.welcome_ctx(cx);
         let me = cx.entity().downgrade();
