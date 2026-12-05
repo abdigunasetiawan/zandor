@@ -314,6 +314,31 @@ fn start_sleeper(cx: &mut App) {
     .detach();
 }
 
+/// Engine untuk aksi yang butuh engine (cabangkan, rewind, cari berkas, sesi baru, dll.): bila tertidur, bangunkan lalu
+/// tunggu siap (maks 60 dtk), alih-alih langsung gagal "engine belum siap".
+pub fn ready_api(cx: &App) -> gpui::Task<Result<EngineApi, String>> {
+    let Some(h) = EngineStatus::try_global(cx) else { return gpui::Task::ready(Err("engine belum siap".into())) };
+    if let Some(info) = h.read(cx).state.info.clone() {
+        return gpui::Task::ready(Ok(EngineApi::new(info)));
+    }
+    h.read(cx).manager.wake();
+    cx.spawn(async move |cx| {
+        let mut last_err = None;
+        for _ in 0..300 {
+            cx.background_executor().timer(std::time::Duration::from_millis(200)).await;
+            let (info, err) = cx.update(|cx| {
+                let s = &h.read(cx).state;
+                (s.info.clone(), s.error.clone())
+            });
+            if let Some(info) = info {
+                return Ok(EngineApi::new(info));
+            }
+            last_err = err.or(last_err);
+        }
+        Err(last_err.map_or_else(|| "engine tidak kunjung siap".to_string(), |e| format!("engine gagal menyala: {e}")))
+    })
+}
+
 #[allow(dead_code)]
 pub fn engine_ready<T>(cx: &Context<T>) -> bool {
     EngineStatus::global(cx).read(cx).state.info.is_some()

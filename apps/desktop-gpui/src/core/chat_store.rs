@@ -696,13 +696,19 @@ impl ChatStore {
     }
 
     fn bg(&mut self, id: &str, cx: &mut Context<Self>, f: impl FnOnce(&EngineApi, &str) -> Result<(), super::engine::EngineError> + Send + 'static) {
-        let (Some(api), Some(dir)) = (self.api.clone(), self.dirs.get(id).cloned()) else { return };
-        // Folder yang sempat dilepas karena menganggur: langganan dipasang lagi sebelum aksi dikirim.
+        let Some(dir) = self.dirs.get(id).cloned() else { return };
+        // Folder yang sempat dilepas karena menganggur: langganan dipasang lagi sebelum aksi dikirim. Saat engine tidur,
+        // langganan dipasang ulang oleh `set_api` begitu engine bangun.
         self.ensure_sub(&dir);
+        // Engine tidur dibangunkan dulu; aksi baru dikirim setelah siap.
+        let api = super::services::ready_api(cx);
         let id = id.to_string();
-        let task = cx.background_spawn(async move { f(&api, &dir) });
         cx.spawn(async move |this, cx| {
-            if let Err(e) = task.await {
+            let res = match api.await {
+                Ok(api) => cx.background_spawn(async move { f(&api, &dir) }).await,
+                Err(e) => Err(super::engine::EngineError(e)),
+            };
+            if let Err(e) = res {
                 this.update(cx, |s, cx| {
                     if let Some(st) = s.sessions.get_mut(&id) {
                         st.error = Some(e.0);
@@ -894,10 +900,12 @@ impl ChatStore {
         cx: &App,
         f: impl FnOnce(&EngineApi, &str) -> Result<T, super::engine::EngineError> + Send + 'static,
     ) -> gpui::Task<Result<T, String>> {
-        let (Some(api), Some(dir)) = (self.api.clone(), self.dirs.get(id).cloned()) else {
-            return gpui::Task::ready(Err("engine belum siap".into()));
-        };
-        cx.background_spawn(async move { f(&api, &dir).map_err(|e| e.0) })
+        let Some(dir) = self.dirs.get(id).cloned() else { return gpui::Task::ready(Err("sesi belum dimuat".into())) };
+        let api = super::services::ready_api(cx);
+        cx.background_spawn(async move {
+            let api = api.await?;
+            f(&api, &dir).map_err(|e| e.0)
+        })
     }
 
     pub fn list_commands(&self, dir: &str, cx: &App) -> gpui::Task<Vec<super::engine::EngineCommand>> {
@@ -905,15 +913,15 @@ impl ChatStore {
         if let Some(m) = self.model.as_ref().filter(|m| super::acp::is_acp_provider(&m.provider_id)) {
             return gpui::Task::ready(super::acp::host().commands(&m.provider_id));
         }
-        let Some(api) = self.api.clone() else { return gpui::Task::ready(vec![]) };
+        let api = super::services::ready_api(cx);
         let d = dir.to_string();
-        cx.background_spawn(async move { api.list_commands(&d).unwrap_or_default() })
+        cx.background_spawn(async move { api.await.map(|a| a.list_commands(&d).unwrap_or_default()).unwrap_or_default() })
     }
 
     pub fn find_files(&self, dir: &str, query: &str, cx: &App) -> gpui::Task<Result<Vec<String>, String>> {
-        let Some(api) = self.api.clone() else { return gpui::Task::ready(Err("engine belum siap".into())) };
+        let api = super::services::ready_api(cx);
         let (d, q) = (dir.to_string(), query.to_string());
-        cx.background_spawn(async move { api.find_files(&d, &q, 30).map_err(|e| e.0) })
+        cx.background_spawn(async move { api.await?.find_files(&d, &q, 30).map_err(|e| e.0) })
     }
 
     pub fn run_command(
@@ -1024,9 +1032,10 @@ impl ChatStore {
 
     /// Cabang baru dari pesan ini (port fork).
     pub fn fork(&self, id: &str, message_id: &str, cx: &mut Context<Self>) -> gpui::Task<Result<super::engine::SessionInfo, String>> {
-        let (Some(api), Some(dir)) = (self.api.clone(), self.dirs.get(id).cloned()) else { return gpui::Task::ready(Err("engine belum siap".into())) };
+        let Some(dir) = self.dirs.get(id).cloned() else { return gpui::Task::ready(Err("sesi belum dimuat".into())) };
+        let api = super::services::ready_api(cx);
         let (sid, mid) = (id.to_string(), message_id.to_string());
-        cx.background_spawn(async move { api.fork(&dir, &sid, Some(&mid)).map_err(|e| e.0) })
+        cx.background_spawn(async move { api.await?.fork(&dir, &sid, Some(&mid)).map_err(|e| e.0) })
     }
 
     pub fn revert_to(&mut self, id: &str, message_id: &str, cx: &mut Context<Self>) {
@@ -1070,7 +1079,8 @@ impl ChatStore {
 
     /// Daftar berkas yang akan terpengaruh bila sesi diputar balik ke `message_id` (diff tiap giliran sejak pesan itu).
     pub fn rewind_preview(&self, id: &str, message_id: &str, cx: &mut Context<Self>) -> gpui::Task<Result<Vec<super::rewind::FileChange>, String>> {
-        let (Some(api), Some(dir)) = (self.api.clone(), self.dirs.get(id).cloned()) else { return gpui::Task::ready(Err("engine belum siap".into())) };
+        let Some(dir) = self.dirs.get(id).cloned() else { return gpui::Task::ready(Err("sesi belum dimuat".into())) };
+        let api = super::services::ready_api(cx);
         let turns: Vec<String> = self
             .sessions
             .get(id)
@@ -1079,6 +1089,7 @@ impl ChatStore {
         let local = self.sessions.get(id).map(|st| super::rewind::changes_from_messages(&st.messages, message_id)).unwrap_or_default();
         let sid = id.to_string();
         cx.background_spawn(async move {
+            let api = api.await?;
             let mut all = vec![];
             for mid in turns {
                 all.push(api.session_diff_for(&dir, &sid, Some(&mid)).map_err(|e| e.0)?);
@@ -1094,7 +1105,8 @@ impl ChatStore {
     /// Putar balik sesi ke `message_id` sesuai `mode`. Hasil: teks pesan (untuk composer) bila percakapan dipotong.
     pub fn rewind(&mut self, id: &str, message_id: &str, mode: super::rewind::RewindMode, changes: Vec<super::rewind::FileChange>, cx: &mut Context<Self>) -> gpui::Task<Result<Option<String>, String>> {
         use super::rewind::RewindMode;
-        let (Some(api), Some(dir)) = (self.api.clone(), self.dirs.get(id).cloned()) else { return gpui::Task::ready(Err("engine belum siap".into())) };
+        let Some(dir) = self.dirs.get(id).cloned() else { return gpui::Task::ready(Err("sesi belum dimuat".into())) };
+        let api = super::services::ready_api(cx);
         let Some(st) = self.sessions.get(id) else { return gpui::Task::ready(Err("sesi tidak ditemukan".into())) };
         if st.busy() {
             return gpui::Task::ready(Err("hentikan sesi sebelum rewind".into()));
@@ -1106,6 +1118,7 @@ impl ChatStore {
         }
         let (sid, mid) = (id.to_string(), message_id.to_string());
         let task = cx.background_spawn(async move {
+            let api = api.await?;
             match mode {
                 RewindMode::Both => {
                     // Engine hanya memulihkan berkas bila ada snapshot git; di folder tanpa git revert cuma menyembunyikan pesan.

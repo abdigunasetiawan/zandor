@@ -952,13 +952,13 @@ impl ProjectStore {
         parent_id: String,
         cx: &mut Context<Self>,
     ) -> Task<Result<SessionInfo, String>> {
-        let Some(api) = self.api.clone() else { return Task::ready(Err("engine belum siap".into())) };
+        let api = super::services::ready_api(cx);
         let Some(dir) = dir_override.or_else(|| self.directory_of(key)) else {
             return Task::ready(Err("project tidak ditemukan".into()));
         };
         let key = key.to_string();
         let work = cx.background_spawn(async move {
-            api.create_session_with_parent(&dir, title.as_deref(), Some(&parent_id)).map_err(|e| e.0)
+            api.await?.create_session_with_parent(&dir, title.as_deref(), Some(&parent_id)).map_err(|e| e.0)
         });
         cx.spawn(async move |this, cx| {
             let session = work.await?;
@@ -973,7 +973,7 @@ impl ProjectStore {
     /// Buat sesi baru (async). `select=false` tidak memindahkan fokus.
     pub fn create_session(&mut self, key: &str, title: Option<String>, select: bool, cx: &mut Context<Self>) -> Task<Result<SessionInfo, String>> {
         let hint = self.next_folder_title.take();
-        let Some(api) = self.api.clone() else { return Task::ready(Err("engine belum siap".into())) };
+        let api = super::services::ready_api(cx);
         let Some(mut dir) = self.directory_of(key) else {
             return Task::ready(Err(if key == CHAT_KEY { "direktori Chat belum tersedia" } else { "project tidak ditemukan" }.into()));
         };
@@ -985,7 +985,7 @@ impl ProjectStore {
             }
         }
         let key = key.to_string();
-        let work = cx.background_spawn(async move { api.create_session(&dir, title.as_deref()).map_err(|e| e.0) });
+        let work = cx.background_spawn(async move { api.await?.create_session(&dir, title.as_deref()).map_err(|e| e.0) });
         cx.spawn(async move |this, cx| {
             let session = work.await?;
             this.update(cx, |s, cx| {
@@ -1010,11 +1010,12 @@ impl ProjectStore {
             self.fail("judul sesi tidak boleh kosong".into(), cx);
             return;
         }
-        let (Some(dir), Some(api)) = (self.dir_for_session(key, session_id), self.api.clone()) else { return };
+        let Some(dir) = self.dir_for_session(key, session_id) else { return };
+        let api = super::services::ready_api(cx);
         // nama dari pengguna: penamaan otomatis berhenti untuk sesi ini (juga event `session.updated` susulannya)
         self.user_titled.insert(session_id.to_string());
         let (key, sid) = (key.to_string(), session_id.to_string());
-        let work = cx.background_spawn(async move { api.rename_session(&dir, &sid, &t).map_err(|e| e.0) });
+        let work = cx.background_spawn(async move { api.await?.rename_session(&dir, &sid, &t).map_err(|e| e.0) });
         cx.spawn(async move |this, cx| {
             let res = work.await;
             this.update(cx, |s, cx| match res {
@@ -1051,12 +1052,13 @@ impl ProjectStore {
     }
 
     pub fn delete_session(&mut self, key: &str, session_id: &str, cx: &mut Context<Self>) {
-        let (Some(dir), Some(api)) = (self.dir_for_session(key, session_id), self.api.clone()) else { return };
+        let Some(dir) = self.dir_for_session(key, session_id) else { return };
+        let api = super::services::ready_api(cx);
         let (key, sid) = (key.to_string(), session_id.to_string());
         let chats = self.host.chats.clone();
         let chat_dir = self.chat_dir.clone();
         let work = cx.background_spawn(async move {
-            api.delete_session(&dir, &sid).map_err(|e| e.0)?;
+            api.await?.delete_session(&dir, &sid).map_err(|e| e.0)?;
             if key == CHAT_KEY && chat_dir.as_deref() != Some(dir.as_str()) {
                 let _ = crate::files::chat_folder_remove_if_empty(&chats, std::path::Path::new(&dir));
             }
