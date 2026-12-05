@@ -870,7 +870,7 @@ pub(super) fn rot_ellipse(w: &mut Window, c: Point<Pixels>, rx: f32, ry: f32, ro
 }
 
 /// Busur elips bergaris (stroke) dengan rotasi — cocok untuk cincin depan/belakang planet, pelangi, riak, lensa gravitasi.
-pub(super) fn arc_stroke(w: &mut Window, c: Point<Pixels>, rx: f32, ry: f32, a0: f32, a1: f32, rot: f32, width: f32, color: Hsla) {
+pub(crate) fn arc_stroke(w: &mut Window, c: Point<Pixels>, rx: f32, ry: f32, a0: f32, a1: f32, rot: f32, width: f32, color: Hsla) {
     let mut pb = PathBuilder::stroke(px(width));
     let n = 32;
     let (cr, sr) = (rot.cos(), rot.sin());
