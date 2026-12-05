@@ -229,7 +229,7 @@ impl ChatPanel {
             .child(icon(if project.is_some() { "folder" } else { "chat" }).size(IconSize::Sm))
             .child(div().min_w_0().truncate().text_color(t.colors.fg).child(project.as_ref().map(|p| p.0.clone()).unwrap_or_else(|| i.t("scope.chat"))))
             .child(icon("chevron_down").size(IconSize::Sm))
-            .when(self.scope_menu == Some(1), |d| d.child(menu_popup("m-scope-folder", t, folder_entries, anchor, close.clone())));
+            .when(self.scope_menu == Some(1), |d| d.relative().child(div().absolute().top_full().left_0().child(menu_popup("m-scope-folder", t, folder_entries, anchor, close.clone()))));
         let meta = |_: String| div().flex().items_center().gap(t.space(1)).min_w_0().truncate().text_color(t.colors.fg_subtle).font_family(t.font_code.clone());
         let mut pill = div()
             .flex()
@@ -282,7 +282,7 @@ impl ChatPanel {
                             .child(icon("git").size(IconSize::Sm))
                             .child(meta(String::new()).child(text))
                             .child(icon("chevron_down").size(IconSize::Sm))
-                            .when(self.scope_menu == Some(2), |d| d.child(menu_popup("m-scope-branch", t, entries, anchor, close.clone()))),
+                            .when(self.scope_menu == Some(2), |d| d.relative().child(div().absolute().top_full().left_0().child(menu_popup("m-scope-branch", t, entries, anchor, close.clone())))),
                     );
                 } else if !w.sub_repos.is_empty() {
                     // daftar informatif: tiap sub-repo dengan cabang aktifnya
@@ -296,7 +296,7 @@ impl ChatPanel {
                             .child(icon("git").size(IconSize::Sm))
                             .child(meta(String::new()).child(text))
                             .child(icon("chevron_down").size(IconSize::Sm))
-                            .when(self.scope_menu == Some(2), |d| d.child(menu_popup("m-scope-subrepos", t, entries, anchor, close.clone()))),
+                            .when(self.scope_menu == Some(2), |d| d.relative().child(div().absolute().top_full().left_0().child(menu_popup("m-scope-subrepos", t, entries, anchor, close.clone())))),
                     );
                 } else {
                     pill = pill.child(meta(String::new()).pr(t.space(2)).child(icon("git").size(IconSize::Sm)).child(text));
