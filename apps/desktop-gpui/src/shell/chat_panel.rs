@@ -123,6 +123,8 @@ pub struct ChatPanel {
     scope_menu: Option<u8>,
     /// Status popup picker (cari/lipat/gulir) untuk folder, branch, plugins.
     scope_pick: Option<crate::ui::PickerState>,
+    /// Dokumen rencana per sesi (id pesan terakhir yang disimpan, jalur `.md`), dibuat otomatis saat rencana selesai.
+    pub(super) plan_docs: std::collections::HashMap<String, (String, String)>,
     /// Daftar worktree repo project (dimuat saat menu Worktree dibuka).
     wt_list: Vec<crate::core::worktree::Worktree>,
     /// Daftar server MCP diubah tetapi engine belum dimulai ulang.
@@ -365,6 +367,7 @@ impl ChatPanel {
             sugg_loading: None,
             scope_menu: None,
             scope_pick: None,
+            plan_docs: Default::default(),
             wt_list: Vec::new(),
             plugins_dirty: false,
             greet_seed: greet_seed_now(),

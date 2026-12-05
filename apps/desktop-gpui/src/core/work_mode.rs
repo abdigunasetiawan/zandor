@@ -114,6 +114,40 @@ mengerjakan sebelum pengguna menyetujui.\n\n<skill name=\"{name}\">\n{}\n</skill
     )
 }
 
+/// Teks giliran asisten terakhir (semua pesan asisten setelah pesan pengguna terakhir, karena engine bisa memecah satu
+/// giliran jadi beberapa pesan).
+pub fn last_turn_text(msgs: &[&super::types::ChatMessage]) -> String {
+    let start = msgs.iter().rposition(|m| m.info.role == super::types::Role::User).map_or(0, |i| i + 1);
+    msgs[start..].iter().map(|m| super::chat::message_text(m)).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n")
+}
+
+/// Simpan rencana sebagai Markdown di folder data Zandor (`plans/<sesi>/<judul>.md`; revisi menimpa berkas yang sama)
+/// lalu kembalikan jalurnya. Tidak menulis ke folder project agar repo pengguna tetap bersih.
+pub fn save_plan(sid: &str, title: &str, body: &str) -> std::io::Result<std::path::PathBuf> {
+    let sub: String = sid.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
+    let dir = super::services::app_data_dir().join("plans").join(sub);
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join(format!("{}.md", file_stem(title)));
+    std::fs::write(&path, plan_markdown(title, body))?;
+    Ok(path)
+}
+
+/// Nama berkas aman untuk Windows dari judul (karakter terlarang dibuang, maks 60 karakter).
+pub fn file_stem(title: &str) -> String {
+    let s: String = title.chars().filter(|c| !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') && !c.is_control()).take(60).collect();
+    let s = s.trim().trim_end_matches('.').trim().to_string();
+    if s.is_empty() { "Rencana".into() } else { s }
+}
+
+pub fn plan_markdown(title: &str, body: &str) -> String {
+    let title = title.trim();
+    if body.trim_start().starts_with("# ") || title.is_empty() {
+        format!("{}\n", body.trim())
+    } else {
+        format!("# {title}\n\n{}\n", body.trim())
+    }
+}
+
 /// Pesan yang dikirim tombol "Jalankan" pada kartu rencana (mode beralih ke Build).
 pub const RUN_PLAN_PROMPT: &str = "Rencana disetujui. Kerjakan rencana di atas sekarang.";
 /// Pesan tombol "Lanjut ke Plan" setelah wawancara Grill me.
@@ -132,5 +166,11 @@ mod tests {
         assert_eq!(WorkMode::parse("x"), WorkMode::Build);
         assert!(WorkMode::Build.instruction().is_none());
         assert!(WorkMode::Plan.instruction().is_some());
+    }
+    #[test]
+    fn markdown_rencana() {
+        assert_eq!(plan_markdown("Landing page", "1. Buat index.html"), "# Landing page\n\n1. Buat index.html\n");
+        assert_eq!(plan_markdown("x", "# Rencana\n- a"), "# Rencana\n- a\n");
+        assert_eq!(plan_markdown("", " a "), "a\n");
     }
 }
