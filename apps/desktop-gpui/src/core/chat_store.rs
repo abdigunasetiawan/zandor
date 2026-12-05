@@ -63,6 +63,9 @@ pub struct ChatStore {
     turn_modes: HashMap<String, super::work_mode::WorkMode>,
     /// Opsi tambahan model ACP pilihan pengguna (`provider/model` → id opsi → nilai), prefs `zandor.modelExtras`.
     pub model_extras: HashMap<String, HashMap<String, String>>,
+    /// Ambang auto compact tetap per model (`provider/model` → token; 0 = mati), prefs `zandor.autoCompactTokens`.
+    /// Model tanpa entri mengikuti bawaan (persentase di Pengaturan untuk engine; agent ACP meringkas sendiri).
+    pub compact_tokens: HashMap<String, u64>,
     /// Antrean pesan per sesi (port queues/queuePaused di store.ts).
     pub queues: HashMap<String, Vec<QueuedMessage>>,
     pub queue_paused: std::collections::HashSet<String>,
@@ -157,6 +160,7 @@ pub fn write_pref(key: &str, val: &str) {
 
 const PINNED_MSG_PREF: &str = "zandor.pinnedMessages";
 const MODEL_EXTRAS_PREF: &str = "zandor.modelExtras";
+const COMPACT_TOKENS_PREF: &str = "zandor.autoCompactTokens";
 
 /// Port parsePinnedMessages: objek sesi → daftar id pesan (string saja).
 pub fn parse_pinned(raw: Option<&str>) -> HashMap<String, Vec<String>> {
@@ -202,7 +206,7 @@ impl Global for ChatHandle {}
 impl ChatStore {
     pub fn init(cx: &mut App) -> Entity<ChatStore> {
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<Msg>();
-        let e = cx.new(|_| ChatStore { delta_pending: false, api: None, sessions: HashMap::new(), dirs: HashMap::new(), subs: HashMap::new(), seen: HashMap::new(), released: Default::default(), tx, model: None, activity: Default::default(), permission_mode: read_pref("zandor.permissionMode").filter(|m| super::composer::PERMISSION_MODES.contains(&m.as_str())).unwrap_or_else(|| super::composer::DEFAULT_PERMISSION_MODE.into()), variant: read_pref("zandor.variant").filter(|v| !v.is_empty()), session_models: HashMap::new(), session_permission: HashMap::new(), work_modes: parse_work_modes(read_pref(WORK_MODES_PREF).as_deref()), draft_mode: Default::default(), work_prev_perm: HashMap::new(), turn_modes: HashMap::new(), model_extras: read_pref(MODEL_EXTRAS_PREF).and_then(|r| serde_json::from_str(&r).ok()).unwrap_or_default(), queues: HashMap::new(), queue_paused: Default::default(), force_next: Default::default(), q_seq: 0, pinned_messages: parse_pinned(read_pref(PINNED_MSG_PREF).as_deref()), pinned_models: parse_keys(read_pref("zandor.pinnedModels").as_deref()), recent_models: parse_keys(read_pref("zandor.recentModels").as_deref()).into_iter().take(MAX_RECENT).collect(), retitled_at: HashMap::new(), next_steps: HashMap::new(), ns_for: HashMap::new(), ctx: ContextState::default() });
+        let e = cx.new(|_| ChatStore { delta_pending: false, api: None, sessions: HashMap::new(), dirs: HashMap::new(), subs: HashMap::new(), seen: HashMap::new(), released: Default::default(), tx, model: None, activity: Default::default(), permission_mode: read_pref("zandor.permissionMode").filter(|m| super::composer::PERMISSION_MODES.contains(&m.as_str())).unwrap_or_else(|| super::composer::DEFAULT_PERMISSION_MODE.into()), variant: read_pref("zandor.variant").filter(|v| !v.is_empty()), session_models: HashMap::new(), session_permission: HashMap::new(), work_modes: parse_work_modes(read_pref(WORK_MODES_PREF).as_deref()), draft_mode: Default::default(), work_prev_perm: HashMap::new(), turn_modes: HashMap::new(), model_extras: read_pref(MODEL_EXTRAS_PREF).and_then(|r| serde_json::from_str(&r).ok()).unwrap_or_default(), compact_tokens: read_pref(COMPACT_TOKENS_PREF).and_then(|r| serde_json::from_str(&r).ok()).unwrap_or_default(), queues: HashMap::new(), queue_paused: Default::default(), force_next: Default::default(), q_seq: 0, pinned_messages: parse_pinned(read_pref(PINNED_MSG_PREF).as_deref()), pinned_models: parse_keys(read_pref("zandor.pinnedModels").as_deref()), recent_models: parse_keys(read_pref("zandor.recentModels").as_deref()).into_iter().take(MAX_RECENT).collect(), retitled_at: HashMap::new(), next_steps: HashMap::new(), ns_for: HashMap::new(), ctx: ContextState::default() });
         cx.set_global(ChatHandle(e.clone()));
         super::acp::host().set_permission_mode(&e.read(cx).permission_mode);
         super::acp::host().set_model_extras(e.read(cx).model_extras.clone());
@@ -880,12 +884,23 @@ impl ChatStore {
             return;
         }
         let (max, auto, thr) = Self::context_settings(cx);
-        let (Some(model), true) = (self.effective_model(sid).0, auto) else { return };
-        // Agent ACP (Claude Code, Codex, Antigravity) meringkas konteksnya sendiri.
-        if super::acp::is_acp_provider(&model.provider_id) {
+        let Some(model) = self.effective_model(sid).0 else { return };
+        if self.sessions.get(sid).is_none_or(|s| s.busy() || !s.loaded) {
             return;
         }
-        if self.sessions.get(sid).is_none_or(|s| s.busy() || !s.loaded) {
+        // Ambang tetap pilihan pengguna (pemilih model): berlaku sama untuk engine dan agent ACP.
+        if let Some(&tokens) = self.compact_tokens.get(&model_key(&model)) {
+            if tokens == 0 || !self.context_used(sid).is_some_and(|u| u >= tokens as f64) {
+                return;
+            }
+            self.compact(sid, cx);
+            let i = cx.global::<crate::i18n::I18n>().clone();
+            let loc = i.locale == crate::i18n::Locale::Id;
+            notify(cx, i.tp("context.autoCompactedAt", &[("tokens", &super::usage::format_tokens(tokens as f64, loc))]), crate::ui::ToastTone::Info);
+            return;
+        }
+        // Bawaan: agent ACP (Claude Code, Codex, Antigravity) meringkas konteksnya sendiri.
+        if !auto || super::acp::is_acp_provider(&model.provider_id) {
             return;
         }
         let limit = super::context_policy::effective_limit(self.ctx.limits.get(&model_key(&model)).copied(), max);
@@ -902,6 +917,20 @@ impl ChatStore {
     /// Pilihan opsi tambahan model ACP (Fast mode, Ultracode) yang tersimpan; `None` = ikut nilai agent.
     pub fn model_extra(&self, m: &ModelRef, id: &str) -> Option<&str> {
         self.model_extras.get(&model_key(m))?.get(id).map(String::as_str)
+    }
+
+    /// Ambang auto compact tetap untuk model `m`: `None` = bawaan, `Some(0)` = mati.
+    pub fn compact_tokens_for(&self, m: &ModelRef) -> Option<u64> {
+        self.compact_tokens.get(&model_key(m)).copied()
+    }
+
+    pub fn set_compact_tokens(&mut self, m: &ModelRef, tokens: Option<u64>, cx: &mut Context<Self>) {
+        match tokens {
+            Some(t) => self.compact_tokens.insert(model_key(m), t),
+            None => self.compact_tokens.remove(&model_key(m)),
+        };
+        write_pref(COMPACT_TOKENS_PREF, &serde_json::to_string(&self.compact_tokens).unwrap_or_default());
+        cx.notify();
     }
 
     /// Simpan pilihan opsi tambahan untuk model `m`; berlaku di giliran berikutnya.

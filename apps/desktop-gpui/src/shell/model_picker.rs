@@ -114,6 +114,9 @@ enum MpEntry {
     Row(ModelOption, bool, &'static str, bool),
 }
 
+/// Ambang auto compact tetap (token) di pemilih model; sama untuk model engine dan agent ACP.
+const COMPACT_TOKENS: [u64; 11] = [100_000, 128_000, 160_000, 200_000, 256_000, 300_000, 400_000, 512_000, 640_000, 800_000, 1_000_000];
+
 impl ChatPanel {
     fn visible_models(&self, cx: &App) -> Vec<ModelOption> {
         let cur = self.chat.read(cx).model.clone();
@@ -854,34 +857,46 @@ impl ChatPanel {
     /// Auto compact untuk model terpilih. Model engine: ambang dari Pengaturan (berlaku untuk semua model engine) dengan
     /// jumlah token dihitung dari batas konteks model ini. Agent ACP meringkas konteksnya sendiri, jadi hanya diberi keterangan.
     fn picker_auto_compact(&self, t: &Theme, i: &I18n, current: Option<&ModelOption>, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let m = current?;
-        if crate::core::acp::is_acp_provider(&m.provider_id) {
-            return Some(Self::picker_section(t, i.t("mp.autoCompact"), Some(i.tp("mp.autoCompact.agent", &[("agent", &m.provider_name)]))).into_any_element());
-        }
-        let st = crate::core::settings::SettingsStore::global(cx);
+        let (m, r) = (current?, self.picker_model(cx).0?);
+        let acp = crate::core::acp::is_acp_provider(&m.provider_id);
         let (on, at, max) = {
-            let s = st.read(cx);
+            let s = crate::core::settings::SettingsStore::global(cx).read(cx);
             (s.bool("autoCompact"), s.num("autoCompactAt"), s.num("contextMax").max(0.) as u64)
         };
         let limit = crate::core::context_policy::effective_limit(m.context_limit, max);
-        let id_loc = i.locale == crate::i18n::Locale::Id;
-        let note = if limit.is_some() { i.t("mp.autoCompact.global") } else { i.t("mp.autoCompact.noLimit") };
+        let loc = i.locale == crate::i18n::Locale::Id;
+        let fmt = |n: f64| crate::core::usage::format_tokens(n, loc);
+        let chosen = self.chat.read(cx).compact_tokens_for(&r);
+        let note = match limit {
+            Some(l) => i.tp("mp.autoCompact.limit", &[("tokens", &fmt(l as f64))]),
+            None => i.t("mp.autoCompact.noLimit"),
+        };
+        // Bawaan: agent ACP meringkas sendiri; engine mengikuti persentase di Pengaturan.
+        let def = if acp {
+            i.t("mp.autoCompact.defaultAgent")
+        } else if !on {
+            i.t("mp.autoCompact.defaultOff")
+        } else {
+            let pct = format!("{at:.0}");
+            match limit {
+                Some(l) => i.tp("mp.autoCompact.defaultAt", &[("pct", &pct), ("tokens", &fmt(l as f64 * at / 100.))]),
+                None => i.tp("mp.autoCompact.defaultPct", &[("pct", &pct)]),
+            }
+        };
         let mut sec = Self::picker_section(t, i.t("mp.autoCompact"), Some(note));
-        let st_off = st.clone();
-        sec = sec.child(Self::picker_opt_row(t, "mpc-off".into(), i.t("mp.off"), !on, cx, move |_, cx| {
-            let _ = st_off.update(cx, |s, cx| s.set("autoCompact", serde_json::json!(false), cx));
-        }));
-        for pct in [70., 80., 90., 95.] {
-            let label = match limit {
-                Some(l) => i.tp("mp.autoCompact.at", &[("pct", &format!("{pct}")), ("tokens", &crate::core::usage::format_tokens(l as f64 * pct / 100., id_loc))]),
-                None => format!("{pct}%"),
-            };
-            let st2 = st.clone();
-            sec = sec.child(Self::picker_opt_row(t, format!("mpc-{pct}"), label, on && (at - pct).abs() < 0.5, cx, move |_, cx| {
-                st2.update(cx, |s, cx| {
-                    let _ = s.set("autoCompact", serde_json::json!(true), cx);
-                    let _ = s.set("autoCompactAt", serde_json::json!(pct as u64), cx);
-                });
+        let mut rows: Vec<(String, String, Option<u64>)> = vec![("mpc-def".into(), def, None), ("mpc-off".into(), i.t("mp.off"), Some(0))];
+        // Nilai tetap yang sama untuk engine dan ACP; hanya yang muat di bawah batas konteks model.
+        for n in COMPACT_TOKENS.iter().copied().filter(|n| limit.is_none_or(|l| *n < l)) {
+            rows.push((format!("mpc-{n}"), fmt(n as f64), Some(n)));
+        }
+        // Pilihan lama di atas batas model (mis. batas berubah) tetap terlihat agar bisa diganti.
+        if let Some(c) = chosen.filter(|c| *c > 0 && !rows.iter().any(|r| r.2 == Some(*c))) {
+            rows.push((format!("mpc-{c}"), fmt(c as f64), Some(c)));
+        }
+        for (id, label, val) in rows {
+            let r2 = r.clone();
+            sec = sec.child(Self::picker_opt_row(t, id, label, chosen == val, cx, move |s, cx| {
+                s.chat.update(cx, |c, cx| c.set_compact_tokens(&r2, val, cx));
             }));
         }
         Some(sec.into_any_element())
