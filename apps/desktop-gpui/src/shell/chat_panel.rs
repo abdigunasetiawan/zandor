@@ -872,7 +872,10 @@ impl ChatPanel {
             }
             Role::Assistant => {
                 let pid = m.info.provider_id.clone();
-                let provider_name = self.models.iter().find(|x| Some(&x.provider_id) == pid.as_ref()).map(|x| x.provider_name.clone()).or(pid).unwrap_or_default();
+                let provider_name = self.models.iter().find(|x| Some(&x.provider_id) == pid.as_ref()).map(|x| x.provider_name.clone())
+                    // Model tak ada di daftar (agent dinonaktifkan/daftar belum dimuat): jangan tampilkan id mentah "acp-claude".
+                    .or_else(|| pid.map(|p| crate::core::acp::agents::by_provider(&p).map_or(p, |a| a.name.to_string())))
+                    .unwrap_or_default();
                 let is_last = c.last_assistant == Some(k) && !c.busy;
                 let tb = (m.info.completed.is_some() && !streaming).then(|| self.message_toolbar(&t, i, turn, &c.sid, &c.key, is_last, cx));
                 let interrupted = !streaming && c.loaded && crate::core::resume::is_interrupted(&m.info, c.busy);
