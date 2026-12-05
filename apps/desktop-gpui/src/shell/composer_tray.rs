@@ -8,7 +8,7 @@ use crate::ui::{button, icon, tabs, ButtonVariant, ControlSize, IconSize, TabIte
 use gpui::{div, prelude::*, AnyElement, Context, SharedString};
 
 impl ChatPanel {
-    /// Baki menempel di bawah kartu composer: lebih sempit (menjorok 1rem), latar chrome, garis soft tanpa sisi atas.
+    /// Baki menempel di bawah kartu composer: lebih sempit (menjorok 1rem), latar = warna composer + sedikit fg (sedikit beda dari composer, tidak gelap), garis soft tanpa sisi atas.
     pub(super) fn composer_tray(&mut self, t: &Theme, i: &I18n, sid: Option<String>, cx: &mut Context<Self>) -> AnyElement {
         let mode = match &sid {
             Some(id) => self.chat.read(cx).work_mode(Some(id)),
@@ -36,7 +36,7 @@ impl ChatPanel {
             .pl(t.space(2))
             .pr(t.space(3))
             .py(t.space(2))
-            .bg(t.colors.chrome)
+            .bg(t.colors.composer.blend(gpui::Hsla { a: if t.dark { 0.045 } else { 0.025 }, ..t.colors.fg }))
             .border_1()
             .border_t_0()
             .border_color(t.colors.border_soft)
