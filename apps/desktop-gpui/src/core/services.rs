@@ -281,12 +281,34 @@ pub fn wake(cx: &mut App) {
     }
 }
 
+/// Pekerjaan yang sedang berjalan: menahan engine tetap bangun dan menahan pemasangan pembaruan.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BusyWork {
+    /// Sesi chat yang berjalan, antre, atau menunggu jawaban izin/pertanyaan.
+    pub sessions: bool,
+    pub terminals: usize,
+    pub automations: usize,
+    pub jobs: usize,
+}
+
+impl BusyWork {
+    pub fn any(&self) -> bool {
+        self.sessions || self.terminals > 0 || self.automations > 0 || self.jobs > 0
+    }
+}
+
+pub fn busy_work(cx: &App) -> BusyWork {
+    BusyWork {
+        sessions: super::chat_store::ChatStore::global(cx).read(cx).any_hot(),
+        terminals: cx.try_global::<crate::shell::layout::RailCounts>().map_or(0, |r| r.terminal),
+        automations: super::automation::AutomationStore::global(cx).read(cx).running.len(),
+        jobs: super::acp::host::live_job_dirs(&app_data_dir().join("jobs")).len(),
+    }
+}
+
 /// Engine masih dibutuhkan: sesi berjalan/antre, job agent hidup, terminal terbuka, atau otomasi sedang berjalan.
 fn engine_busy(cx: &App) -> bool {
-    super::chat_store::ChatStore::global(cx).read(cx).any_hot()
-        || cx.try_global::<crate::shell::layout::RailCounts>().is_some_and(|r| r.terminal > 0)
-        || !super::automation::AutomationStore::global(cx).read(cx).running.is_empty()
-        || !super::acp::host::live_job_dirs(&app_data_dir().join("jobs")).is_empty()
+    busy_work(cx).any()
 }
 
 /// Penidur engine: tiap 15 dtk, bila engine siap, tidak sibuk, dan pengguna menganggur ≥ toleransi → tidurkan

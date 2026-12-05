@@ -47,6 +47,8 @@ struct Item {
 pub struct Toasts {
     next: u64,
     items: Vec<Item>,
+    /// Kartu menetap di dasar tumpukan (mis. pemberitahuan versi baru); toast muncul di atasnya.
+    footer: Option<gpui::AnyView>,
 }
 
 struct ToastsHandle(Entity<Toasts>);
@@ -57,7 +59,7 @@ const DEFAULT_TIMEOUT_MS: u64 = 5000;
 
 impl Toasts {
     pub fn init(cx: &mut App) -> Entity<Toasts> {
-        let e = cx.new(|_| Toasts { next: 0, items: vec![] });
+        let e = cx.new(|_| Toasts { next: 0, items: vec![], footer: None });
         cx.set_global(ToastsHandle(e.clone()));
         e
     }
@@ -83,6 +85,10 @@ impl Toasts {
             }
             id
         })
+    }
+    pub fn set_footer(&mut self, view: gpui::AnyView, cx: &mut Context<Self>) {
+        self.footer = Some(view);
+        cx.notify();
     }
     pub fn close(&mut self, id: u64, cx: &mut Context<Self>) {
         self.items.retain(|i| i.id != id);
@@ -191,6 +197,6 @@ impl Render for Toasts {
                     ),
             );
         }
-        vp
+        vp.children(self.footer.clone())
     }
 }

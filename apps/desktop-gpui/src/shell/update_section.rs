@@ -38,6 +38,7 @@ impl Render for UpdateSection {
             Phase::Disabled(_) => (BadgeTone::Outline, i.t("update.badge.off")),
             Phase::Idle | Phase::Checking => (BadgeTone::Outline, i.t("update.badge.auto")),
             Phase::UpToDate => (BadgeTone::Success, i.t("update.badge.latest")),
+            Phase::Available { .. } => (BadgeTone::Warning, i.t("update.badge.available")),
             Phase::Downloading { .. } => (BadgeTone::Outline, i.t("update.badge.downloading")),
             Phase::Ready { .. } => (BadgeTone::Warning, i.t("update.badge.ready")),
             Phase::Error(_) => (BadgeTone::Danger, i.t("update.badge.error")),
@@ -66,6 +67,7 @@ impl Render for UpdateSection {
             Phase::Idle => i.t("update.idle"),
             Phase::Checking => i.t("update.checking"),
             Phase::UpToDate => i.t("update.upToDate"),
+            Phase::Available { version, .. } => i.tp("update.available", &[("version", version)]),
             Phase::Downloading { version, done, total } => {
                 let pct = if *total > 0 { (*done as f64 / *total as f64 * 100.).floor() as u64 } else { 0 };
                 i.tp("update.downloading", &[("version", version), ("pct", &pct.to_string())])
@@ -98,6 +100,17 @@ impl Render for UpdateSection {
         if let (Some(u), false) = (self.updater.clone(), matches!(phase, Phase::Disabled(_))) {
             let busy = matches!(phase, Phase::Checking | Phase::Downloading { .. });
             let mut actions = div().flex().flex_wrap().items_center().gap(t.space(2));
+            if matches!(phase, Phase::Available { .. }) {
+                let u2 = u.clone();
+                actions = actions.child(
+                    button("update-download")
+                        .size(ControlSize::Sm)
+                        .variant(ButtonVariant::Solid)
+                        .leading_icon("download")
+                        .label(i.t("update.modal.download"))
+                        .on_click(move |_, _, cx| u2.update(cx, |u, cx| u.download(false, cx))),
+                );
+            }
             if matches!(phase, Phase::Ready { .. }) {
                 let u2 = u.clone();
                 actions = actions.child(
@@ -105,6 +118,8 @@ impl Render for UpdateSection {
                         .size(ControlSize::Sm)
                         .variant(ButtonVariant::Solid)
                         .label(i.t("update.restartNow"))
+                        .disabled(crate::core::services::busy_work(cx).any())
+                        .tooltip_text(i.t("update.modal.busyTip"))
                         .on_click(move |_, _, cx| u2.update(cx, |u, cx| u.restart_now(cx))),
                 );
             }

@@ -27,7 +27,7 @@ fn manifest_url() -> String {
     std::env::var("ZANDOR_UPDATE_URL").ok().filter(|u| !u.is_empty()).unwrap_or_else(|| MANIFEST_URL.to_string())
 }
 
-const FIRST_CHECK: Duration = Duration::from_secs(30);
+const FIRST_CHECK: Duration = Duration::from_secs(5);
 const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 
 /// Versi build rilis ini, atau `None` untuk build pengembangan.
@@ -244,6 +244,11 @@ if ($Relaunch -eq 1) { Start-Process -FilePath $Exe }
 pub fn apply_pending_at_start() -> bool {
     let (None, Some(current)) = (disabled_reason(), release_version()) else { return false };
     let Some(p) = valid_pending(&updates_dir(), current) else { return false };
+    // Job agent yang hidup terlepas dari jendela (berjalan dari folder instalasi) tidak boleh terputus: tunda.
+    if !crate::core::acp::host::live_job_dirs(&crate::core::services::app_data_dir().join("jobs")).is_empty() {
+        eprintln!("[zandor] update: pemasangan tertunda ditunda karena masih ada job agent berjalan");
+        return false;
+    }
     match launch_apply(&p, true) {
         Ok(()) => true,
         Err(e) => {
@@ -259,6 +264,8 @@ pub enum Phase {
     Idle,
     Checking,
     UpToDate,
+    /// Versi baru ada di server; belum diunduh (unduh/pasang hanya atas pilihan pengguna).
+    Available { version: String, notes: String, size: u64 },
     Downloading { version: String, done: u64, total: u64 },
     Ready { version: String, notes: String },
     Error(String),
@@ -268,21 +275,31 @@ pub struct Updater {
     pub phase: Phase,
     /// Waktu cek terakhir yang selesai (lokal).
     pub last_check: Option<chrono::DateTime<chrono::Local>>,
+    /// Versi yang kartunya ditutup pengguna ("Nanti"): kartu tidak muncul lagi sampai ada versi lebih baru.
+    pub dismissed: Option<String>,
+    /// Pratinjau di build pengembangan (`ZANDOR_UPDATE_PREVIEW=1`): manifes rilis sungguhan diambil agar kartu dan
+    /// catatan rilis bisa dilihat, tetapi unduh/pasang tidak tersedia.
+    pub preview: bool,
+    manifest: Option<Manifest>,
     pending: Option<Pending>,
     applied: bool,
+    /// Pasang begitu unduhan selesai (tombol "Update sekarang" saat installer belum terunduh).
+    install_after: bool,
 }
 
 struct UpdaterHandle(Entity<Updater>);
 impl Global for UpdaterHandle {}
 
 enum Event {
+    Checked(Result<Option<Manifest>, String>),
     Progress(String, u64, u64),
-    Done(Result<Option<(Pending, String)>, String>),
+    Downloaded(Result<Pending, String>),
 }
 
 impl Updater {
     pub fn init(cx: &mut App) {
-        let reason = disabled_reason();
+        let preview = release_version().is_none() && std::env::var("ZANDOR_UPDATE_PREVIEW").is_ok_and(|v| v == "1" || v == "modal");
+        let reason = disabled_reason().filter(|_| !preview);
         let pending = match (reason, release_version()) {
             (None, Some(v)) => valid_pending(&updates_dir(), v),
             _ => None,
@@ -292,33 +309,12 @@ impl Updater {
             (None, Some(p)) => Phase::Ready { version: p.version.clone(), notes: String::new() },
             _ => Phase::Idle,
         };
-        let e = cx.new(|_| Updater { phase, last_check: None, pending, applied: false });
+        let e = cx.new(|_| Updater { phase, last_check: None, dismissed: None, preview, manifest: None, pending, applied: false, install_after: false });
         cx.set_global(UpdaterHandle(e.clone()));
         if reason.is_some() {
             return;
         }
-        // Beri tahu sekali saat versi baru siap; pemasangan tetap otomatis saat Zandor ditutup.
-        cx.subscribe(&e, |e, _: &UpdateReady, cx| {
-            let Phase::Ready { version, .. } = e.read(cx).phase.clone() else { return };
-            let i = cx.global::<crate::i18n::I18n>().clone();
-            let e2 = e.downgrade();
-            crate::ui::Toasts::show(
-                crate::ui::ToastInput {
-                    description: Some(i.t("update.toast.readyBody").into()),
-                    tone: crate::ui::ToastTone::Info,
-                    timeout_ms: Some(15_000),
-                    action: Some(crate::ui::ToastAction {
-                        label: i.t("update.restartNow").into(),
-                        on_click: std::rc::Rc::new(move |_, cx| {
-                            e2.update(cx, |u, cx| u.restart_now(cx)).ok();
-                        }),
-                    }),
-                    ..crate::ui::ToastInput::new(i.tp("update.toast.ready", &[("version", &version)]))
-                },
-                cx,
-            );
-        })
-        .detach();
+        // Cek sesaat setelah Zandor dibuka (beri waktu jendela & engine menyala dulu), lalu tiap 6 jam.
         cx.spawn(async move |cx| {
             cx.background_executor().timer(FIRST_CHECK).await;
             loop {
@@ -337,29 +333,79 @@ impl Updater {
         matches!(self.phase, Phase::Checking | Phase::Downloading { .. })
     }
 
-    /// Cek manifes; bila ada versi lebih baru, unduh dan verifikasi di latar.
+    /// Versi baru yang layak ditawarkan di kartu pojok kanan bawah (tersedia, sedang diunduh, atau siap dipasang).
+    pub fn offered_version(&self) -> Option<&str> {
+        match &self.phase {
+            Phase::Available { version, .. } | Phase::Downloading { version, .. } | Phase::Ready { version, .. } => Some(version),
+            _ => None,
+        }
+    }
+
+    /// Catatan rilis versi yang ditawarkan (Markdown dari skrip rilis).
+    pub fn notes(&self) -> String {
+        match &self.phase {
+            Phase::Available { notes, .. } | Phase::Ready { notes, .. } if !notes.trim().is_empty() => notes.clone(),
+            _ => self.manifest.as_ref().map(|m| m.notes.clone()).unwrap_or_default(),
+        }
+    }
+
+    /// Ukuran installer versi yang ditawarkan (bita), bila diketahui.
+    pub fn size(&self) -> Option<u64> {
+        self.manifest.as_ref().map(|m| m.size).filter(|s| *s > 0)
+    }
+
+    pub fn dismiss(&mut self, cx: &mut Context<Self>) {
+        self.dismissed = self.offered_version().map(String::from);
+        cx.notify();
+    }
+
+    /// Cek manifes saja; mengunduh menunggu pilihan pengguna.
     pub fn check(&mut self, cx: &mut Context<Self>) {
-        let Some(current) = release_version() else { return };
+        let current = match (release_version(), self.preview) {
+            (Some(v), _) => v.to_string(),
+            // Pratinjau: versi "0.0.0" agar rilis terbaru selalu tampil sebagai versi baru.
+            (None, true) => "0.0.0".to_string(),
+            (None, false) => return,
+        };
         if self.busy() || matches!(self.phase, Phase::Disabled(_)) {
             return;
         }
         self.phase = Phase::Checking;
         cx.notify();
-        let have = self.pending.clone();
-        let (tx, mut rx) = futures::channel::mpsc::unbounded::<Event>();
-        std::thread::spawn(move || {
-            let res = run_check(current, have.as_ref(), &|v, d, t| {
-                let _ = tx.unbounded_send(Event::Progress(v.to_string(), d, t));
-            });
-            let _ = tx.unbounded_send(Event::Done(res));
+        let baseline = self.pending.as_ref().map(|p| p.version.clone()).unwrap_or(current);
+        self.spawn_worker(cx, move |tx| {
+            let _ = tx.unbounded_send(Event::Checked(fetch_manifest().map(|m| is_newer(&m.version, &baseline).then_some(m))));
         });
+    }
+
+    /// Unduh & verifikasi installer versi yang ditawarkan. `then_install` = langsung pasang setelah selesai (bila tidak
+    /// ada proses berjalan saat itu).
+    pub fn download(&mut self, then_install: bool, cx: &mut Context<Self>) {
+        if self.preview || self.busy() {
+            return;
+        }
+        let Some(m) = self.manifest.clone() else { return };
+        self.install_after = then_install;
+        self.phase = Phase::Downloading { version: m.version.clone(), done: 0, total: m.size };
+        cx.notify();
+        let have = self.pending.clone();
+        self.spawn_worker(cx, move |tx| {
+            let tx2 = tx.clone();
+            let res = fetch_installer(&m, have.as_ref(), &|v, d, t| {
+                let _ = tx2.unbounded_send(Event::Progress(v.to_string(), d, t));
+            });
+            let _ = tx.unbounded_send(Event::Downloaded(res));
+        });
+    }
+
+    fn spawn_worker(&mut self, cx: &mut Context<Self>, work: impl FnOnce(futures::channel::mpsc::UnboundedSender<Event>) + Send + 'static) {
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<Event>();
+        std::thread::spawn(move || work(tx));
         cx.spawn(async move |this, cx| {
             use futures::StreamExt;
             while let Some(ev) = rx.next().await {
-                let done = matches!(ev, Event::Done(_));
-                let ok = this.update(cx, |u, cx| {
-                    u.on_event(ev, cx);
-                });
+                let done = !matches!(ev, Event::Progress(..));
+                let ok = this.update(cx, |u, cx| u.on_event(ev, cx));
                 if done || ok.is_err() {
                     break;
                 }
@@ -370,36 +416,54 @@ impl Updater {
 
     fn on_event(&mut self, ev: Event, cx: &mut Context<Self>) {
         match ev {
-            Event::Progress(version, done, total) => self.phase = Phase::Downloading { version, done, total },
-            Event::Done(res) => {
+            Event::Checked(res) => {
                 self.last_check = Some(chrono::Local::now());
                 match res {
+                    Ok(Some(m)) => {
+                        self.phase = Phase::Available { version: m.version.clone(), notes: m.notes.clone(), size: m.size };
+                        self.manifest = Some(m);
+                    }
                     Ok(None) => {
                         self.phase = match &self.pending {
-                            Some(p) => Phase::Ready { version: p.version.clone(), notes: String::new() },
+                            Some(p) => Phase::Ready { version: p.version.clone(), notes: self.manifest.as_ref().map(|m| m.notes.clone()).unwrap_or_default() },
                             None => Phase::UpToDate,
                         }
                     }
-                    Ok(Some((p, notes))) => {
-                        let fresh = self.pending.as_ref().is_none_or(|old| old.version != p.version);
-                        self.phase = Phase::Ready { version: p.version.clone(), notes };
-                        self.pending = Some(p);
-                        if fresh {
-                            cx.emit(UpdateReady);
-                        }
-                    }
-                    Err(e) => {
-                        crate::core::activity::log(cx, "update", "error", format!("pembaruan: {e}"));
-                        self.phase = Phase::Error(e);
-                    }
+                    Err(e) => self.fail(e, cx),
                 }
             }
+            Event::Progress(version, done, total) => self.phase = Phase::Downloading { version, done, total },
+            Event::Downloaded(res) => match res {
+                Ok(p) => {
+                    let notes = self.manifest.as_ref().map(|m| m.notes.clone()).unwrap_or_default();
+                    self.phase = Phase::Ready { version: p.version.clone(), notes };
+                    self.pending = Some(p);
+                    if std::mem::take(&mut self.install_after) {
+                        self.restart_now(cx);
+                        return;
+                    }
+                }
+                Err(e) => {
+                    self.install_after = false;
+                    self.fail(e, cx);
+                }
+            },
         }
         cx.notify();
     }
 
-    /// Pasang sekarang: jalankan penerap lalu keluar; Zandor terbuka lagi setelah terpasang.
+    fn fail(&mut self, e: String, cx: &mut Context<Self>) {
+        crate::core::activity::log(cx, "update", "error", format!("pembaruan: {e}"));
+        self.phase = Phase::Error(e);
+    }
+
+    /// Pasang sekarang: jalankan penerap lalu keluar; Zandor terbuka lagi setelah terpasang. Ditolak selama masih
+    /// ada proses berjalan (sesi chat, job agent, terminal, otomasi) — pembaruan tidak boleh memutus pekerjaan.
     pub fn restart_now(&mut self, cx: &mut Context<Self>) {
+        if self.preview || crate::core::services::busy_work(cx).any() {
+            cx.notify();
+            return;
+        }
         let Some(p) = self.pending.clone() else { return };
         match launch_apply(&p, true) {
             Ok(()) => {
@@ -413,13 +477,20 @@ impl Updater {
         }
     }
 
-    /// Dipanggil saat aplikasi keluar: pembaruan yang siap dipasang senyap tanpa membuka ulang Zandor.
-    pub fn apply_on_quit(cx: &mut App) {
+    /// Dipanggil saat aplikasi keluar: pembaruan yang sudah diunduh pengguna dipasang senyap tanpa membuka ulang
+    /// Zandor — kecuali masih ada proses berjalan (`busy`, dihitung sebelum layanan dimatikan).
+    pub fn apply_on_quit(cx: &mut App, busy: bool) {
         let Some(e) = Self::global(cx) else { return };
         let (pending, applied) = {
             let u = e.read(cx);
             (u.pending.clone(), u.applied)
         };
+        if busy {
+            if pending.is_some() && !applied {
+                eprintln!("[zandor] update: pemasangan ditunda karena masih ada proses berjalan");
+            }
+            return;
+        }
         if let (Some(p), false) = (pending, applied) {
             if let Err(err) = launch_apply(&p, false) {
                 eprintln!("[zandor] update: gagal menjadwalkan pemasangan: {err}");
@@ -427,10 +498,6 @@ impl Updater {
         }
     }
 }
-
-/// Sinyal satu kali saat sebuah versi baru selesai diunduh dan terverifikasi.
-pub struct UpdateReady;
-impl gpui::EventEmitter<UpdateReady> for Updater {}
 
 fn http() -> ureq::Agent {
     ureq::Agent::config_builder()
@@ -452,10 +519,9 @@ fn public_key() -> Result<Vec<u8>, String> {
     hex_decode(PUBLIC_KEY_HEX).filter(|k| k.len() == 32).ok_or_else(|| "kunci publik pembaruan tidak valid".into())
 }
 
-/// Satu putaran cek: `Ok(None)` = tidak ada yang lebih baru dari yang sudah ada.
-fn run_check(current: &str, have: Option<&Pending>, progress: &dyn Fn(&str, u64, u64)) -> Result<Option<(Pending, String)>, String> {
-    let agent = http();
-    let m: Manifest = agent
+/// Ambil dan verifikasi manifes rilis.
+fn fetch_manifest() -> Result<Manifest, String> {
+    let m: Manifest = http()
         .get(&manifest_url())
         .call()
         .map_err(|e| match e {
@@ -466,23 +532,24 @@ fn run_check(current: &str, have: Option<&Pending>, progress: &dyn Fn(&str, u64,
         .read_json()
         .map_err(|e| format!("manifes tidak terbaca: {e}"))?;
     verify_manifest(&m, &public_key()?)?;
-    let baseline = have.map(|p| p.version.as_str()).unwrap_or(current);
-    if !is_newer(&m.version, baseline) {
-        return Ok(None);
-    }
+    Ok(m)
+}
+
+/// Unduh installer manifes (dilewati bila berkas yang cocok sudah ada), lalu catat sebagai pembaruan tertunda.
+fn fetch_installer(m: &Manifest, have: Option<&Pending>, progress: &dyn Fn(&str, u64, u64)) -> Result<Pending, String> {
     let dir = updates_dir();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let file = dir.join(format!("Zandor-Setup-{}.exe", m.version));
     let pending = Pending { version: m.version.clone(), sha256: m.sha256.to_ascii_lowercase(), installer: file.clone() };
     if !sha256_file(&file).is_ok_and(|h| h == pending.sha256) {
-        download(&agent, &m, &file, progress)?;
+        download(&http(), m, &file, progress)?;
     }
     // Versi lama yang sempat siap tidak diperlukan lagi.
     if let Some(old) = have.filter(|o| o.installer != file) {
         let _ = std::fs::remove_file(&old.installer);
     }
     std::fs::write(pending_file(&dir), serde_json::to_vec(&pending).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    Ok(Some((pending, m.notes)))
+    Ok(pending)
 }
 
 fn download(agent: &ureq::Agent, m: &Manifest, dest: &Path, progress: &dyn Fn(&str, u64, u64)) -> Result<(), String> {

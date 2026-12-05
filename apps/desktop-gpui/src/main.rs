@@ -134,8 +134,10 @@ fn main() {
             core::services::init(cx);
             core::update::Updater::init(cx);
             cx.on_app_quit(|cx| {
+                // Proses yang masih berjalan dihitung sebelum layanan dimatikan: pembaruan tidak dipasang bila ada.
+                let busy = core::services::busy_work(cx).any();
                 core::services::shutdown(cx);
-                core::update::Updater::apply_on_quit(cx);
+                core::update::Updater::apply_on_quit(cx, busy);
                 async {}
             })
             .detach();

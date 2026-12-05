@@ -33,6 +33,9 @@ impl Root {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let app = AppState::global(cx);
         let toasts = Toasts::init(cx);
+        // Kartu versi baru di dasar tumpukan toast (pojok kanan bawah).
+        let notice = super::update_notice::init(cx);
+        toasts.update(cx, |t, cx| t.set_footer(notice.into(), cx));
         let sidebar = cx.new(|cx| super::sidebar::Sidebar::new(app.clone(), cx));
         let layout = cx.new(|cx| {
             ShellLayout::new(app.clone(), PanelContent { sidebar: Some(sidebar.clone().into()), chat: Some(cx.new(|cx| super::chat_panel::ChatPanel::new(app.clone(), cx)).into()), docs: {
