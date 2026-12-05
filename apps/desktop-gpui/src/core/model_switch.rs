@@ -93,6 +93,31 @@ pub fn is_summary(m: &ChatMessage) -> bool {
             || m.parts.iter().any(|p| matches!(&p.kind, PartKind::Text { text, .. } if text.starts_with(super::acp::convert::SUMMARY_TITLE))))
 }
 
+/// Ukuran konteks panggilan terakhir sebuah jawaban: total yang dilaporkan engine (masukan + cache + keluaran), sama
+/// dengan angka chip token di jawaban. Tidak dijumlah sendiri karena agent ACP sudah memasukkan cache ke `input`
+/// sedangkan OpenCode tidak. None bila engine tidak melaporkan token.
+pub fn context_tokens(info: &MessageInfo) -> Option<f64> {
+    let u = info.tokens.as_ref()?;
+    let n = u.total;
+    (info.role == Role::Assistant && n > 0.).then_some(n)
+}
+
+/// Ukuran konteks sebelum → sesudah ringkasan. Sebelum = jawaban terakhir di `before`. Sesudah = jawaban pertama di
+/// `after` yang melaporkan token; bila belum ada, keluaran `summary` (isi ringkasan saja, tanpa instruksi sistem) dipakai
+/// sebagai perkiraan (`true`).
+pub fn compaction_sizes<'a>(
+    before: impl DoubleEndedIterator<Item = &'a MessageInfo>,
+    summary: Option<&MessageInfo>,
+    mut after: impl Iterator<Item = &'a MessageInfo>,
+) -> Option<(f64, Option<(f64, bool)>)> {
+    let from = before.rev().find_map(context_tokens)?;
+    let to = after
+        .find_map(context_tokens)
+        .map(|n| (n, false))
+        .or_else(|| summary.and_then(|s| s.tokens.as_ref()).map(|u| u.output).filter(|n| *n > 0.).map(|n| (n, true)));
+    Some((from, to))
+}
+
 /// Huruf awal tiap kata dibesarkan untuk nama model/provider mentah ("deepseek-v4.1-flash-free" → "Deepseek V4.1 Flash
 /// Free"); kata yang sudah berhuruf besar di tengah ("DeepSeek", "GPT") dibiarkan.
 pub fn title_case(s: &str) -> String {
@@ -172,6 +197,26 @@ mod tests {
         assert!(is_summary(&msg(Role::Assistant, vec![text(&format!("{}
 
 isi", crate::core::acp::convert::SUMMARY_TITLE))])));
+    }
+
+    #[test]
+    fn ukuran_konteks_ringkasan() {
+        use crate::core::types::TokenUsage;
+        let ai = |input: f64, output: f64| {
+            let mut i = info("opencode", "a", None);
+            i.role = Role::Assistant;
+            i.tokens = Some(TokenUsage { input, output, cache_read: 0., cache_write: 0., reasoning: 0., total: input + output, cache_reported: false });
+            i
+        };
+        let (old, sum, next) = (ai(360_000., 8_000.), ai(368_000., 4_000.), ai(16_000., 600.));
+        // Sudah ada jawaban sesudahnya: ukuran nyata.
+        assert_eq!(compaction_sizes([&old].into_iter(), Some(&sum), [&next].into_iter()), Some((368_000., Some((16_600., false)))));
+        // Belum ada: perkiraan dari isi ringkasan.
+        assert_eq!(compaction_sizes([&old].into_iter(), Some(&sum), std::iter::empty()), Some((368_000., Some((4_000., true)))));
+        // Tanpa ringkasan (agent ACP) dan tanpa jawaban sesudahnya: hanya ukuran sebelum.
+        assert_eq!(compaction_sizes([&old].into_iter(), None, std::iter::empty()), Some((368_000., None)));
+        // Tanpa laporan token sebelumnya: tidak ditampilkan.
+        assert_eq!(compaction_sizes(std::iter::empty(), Some(&sum), [&next].into_iter()), None);
     }
 
     #[test]

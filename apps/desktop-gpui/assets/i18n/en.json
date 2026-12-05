@@ -487,6 +487,8 @@
   "chat.compact.running": "Summarizing conversation",
   "chat.compact.show": "Show summary",
   "chat.compact.hide": "Hide summary",
+  "chat.compact.size": "{n} tokens",
+  "chat.compact.tokens": "tokens",
   "chat.tokens": "{n} tokens",
   "chat.tokens.input": "Input: {n}",
   "chat.tokens.output": "Output: {n}",

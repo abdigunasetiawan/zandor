@@ -871,7 +871,10 @@ impl ChatPanel {
                     }
                     // Masih dibuat hanya bila ini perintah terakhir dan sesi sibuk.
                     let pending = c.busy && c.turns[k + 1..].iter().all(|n| n.message.info.role != Role::User);
-                    return wrap(div().w_full().child(chat_parts::compaction_row(&t, i, auto, None, pending, &m.info.id, |_, _, _| {})).into_any_element());
+                    // Agent ACP (/compact bawaan): jawaban kosongnya dilewati, ukuran sesudah dari jawaban berikutnya.
+                    let rest = c.turns[k + 1..].iter().skip_while(|n| n.message.info.role == Role::Assistant && crate::core::model_switch::is_silent(&n.message));
+                    let size = (!pending).then(|| crate::core::model_switch::compaction_sizes(c.turns[..k].iter().map(|n| &n.message.info), None, rest.map(|n| &n.message.info))).flatten();
+                    return wrap(div().w_full().child(chat_parts::compaction_row(&t, i, auto, size, None, pending, &m.info.id, |_, _, _| {})).into_any_element());
                 }
                 if let Some(card) = self.agent_result_msg(&t, i, &m.info.id, &crate::core::chat::message_text(m), cx) {
                     return wrap(div().w_full().mb(t.rem(t.chat.gap.unwrap_or(1.25))).child(card).into_any_element());
@@ -921,7 +924,9 @@ impl ChatPanel {
                     let auto = k.checked_sub(1).and_then(|p| crate::core::model_switch::compaction(&c.turns[p].message)).unwrap_or(false);
                     let key = format!("sum-{}", m.info.id);
                     let open = self.expanded.contains(&key);
-                    (open, chat_parts::compaction_row(&t, i, auto, Some(open), false, &m.info.id, chat_parts::toggle_key(&me, key)))
+                    let before = c.turns[..k.saturating_sub(1)].iter().map(|n| &n.message.info);
+                    let size = crate::core::model_switch::compaction_sizes(before, Some(&m.info), c.turns[k + 1..].iter().map(|n| &n.message.info));
+                    (open, chat_parts::compaction_row(&t, i, auto, size, Some(open), false, &m.info.id, chat_parts::toggle_key(&me, key)))
                 });
                 if let Some((false, head)) = summary_head {
                     return wrap(div().w_full().child(head).into_any_element());

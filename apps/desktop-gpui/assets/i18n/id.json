@@ -487,6 +487,8 @@
   "chat.compact.running": "Meringkas percakapan",
   "chat.compact.show": "Lihat ringkasan",
   "chat.compact.hide": "Sembunyikan ringkasan",
+  "chat.compact.size": "{n} token",
+  "chat.compact.tokens": "token",
   "chat.tokens": "{n} token",
   "chat.tokens.input": "Input: {n}",
   "chat.tokens.output": "Output: {n}",

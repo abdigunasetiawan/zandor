@@ -803,9 +803,31 @@ pub(super) fn event_divider(t: &Theme, content: impl IntoElement) -> gpui::Div {
 
 /// Penanda ringkasan percakapan (compaction): ikon arsip + label; diklik membuka/menutup isi ringkasan. `pending` =
 /// ringkasan sedang dibuat (label berkilau).
-pub(super) fn compaction_row(t: &Theme, i: &I18n, auto: bool, open: Option<bool>, pending: bool, key: &str, on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static) -> AnyElement {
+pub(super) fn compaction_row(
+    t: &Theme,
+    i: &I18n,
+    auto: bool,
+    size: Option<(f64, Option<(f64, bool)>)>,
+    open: Option<bool>,
+    pending: bool,
+    key: &str,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    use crate::shell::usage_page::fmt_tokens;
     let label = if pending { i.t("chat.compact.running") } else if auto { i.t("chat.compact.auto") } else { i.t("chat.compact.manual") };
     let text: AnyElement = if pending { shimmer(t, &format!("cps-{key}"), label) } else { div().child(label).into_any_element() };
+    // Ukuran konteks sebelum → sesudah (sesudah bertanda ≈ bila masih perkiraan dari isi ringkasan).
+    let size_el = size.map(|(from, to)| {
+        let n = |s: String| div().flex_none().child(s);
+        let mut row = div().flex().flex_none().items_center().gap(t.space(1)).child(div().flex_none().child("·")).child(n(fmt_tokens(from)));
+        row = match to {
+            Some((v, est)) => row
+                .child(icon("arrow_right").size(IconSize::Sm).color(t.colors.fg_muted))
+                .child(n(i.tp("chat.compact.size", &[("n", &format!("{}{}", if est { "≈" } else { "" }, fmt_tokens(v)))]))),
+            None => row.child(n(i.t("chat.compact.tokens").to_string())),
+        };
+        row
+    });
     let mut chip = div()
         .id(SharedString::from(format!("cpr-{key}")))
         .flex()
@@ -817,7 +839,8 @@ pub(super) fn compaction_row(t: &Theme, i: &I18n, auto: bool, open: Option<bool>
         .small(t)
         .text_color(t.colors.fg_muted)
         .child(icon("archive").size(IconSize::Sm).color(t.colors.fg_muted))
-        .child(text);
+        .child(text)
+        .children(size_el);
     if let Some(o) = open {
         chip = chip
             .cursor_pointer()
