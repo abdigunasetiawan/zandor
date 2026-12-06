@@ -7,3 +7,4 @@ Ditulis otomatis oleh `bun scripts/rilis.ts` setelah rilis terunggah. Commit ber
 | 2026-12-01 16:43 | v0.1.4 | dist | `f3d42ae` | 27m 58s | ±39m 00s | 69.9 MB |
 | 2026-12-03 12:06 | v0.1.5 | dist | `5becc06` | 13m 01s | 19m 55s | 76.6 MB |
 | 2026-12-06 12:35 | v0.2.0 | dist | `5c2d1e6` | 11m 48s | 17m 53s | 114.9 MB |
+| 2026-12-06 16:40 | v0.2.1 | dist | `3cbd74b` | 12m 05s | 27m 50s | 114.9 MB |
