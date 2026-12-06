@@ -570,13 +570,15 @@ pub struct EventConv {
     msgs: HashMap<String, Mirror>,
     order: VecDeque<String>,
     last_user: HashMap<String, String>,
+    /// Catatan `<zandor-attachments>` (event `session.synthetic`) yang menunggu pesan pengguna berikutnya per sesi.
+    notes: HashMap<String, Vec<String>>,
 }
 
 const MAX_MIRRORS: usize = 64;
 
 impl EventConv {
     pub fn new(dir: &str) -> Self {
-        Self { dir: super::projects::path_key(dir), raw_dir: dir.to_string(), tool_calls: HashMap::new(), mine: HashSet::new(), msgs: HashMap::new(), order: VecDeque::new(), last_user: HashMap::new() }
+        Self { dir: super::projects::path_key(dir), raw_dir: dir.to_string(), tool_calls: HashMap::new(), mine: HashSet::new(), msgs: HashMap::new(), order: VecDeque::new(), last_user: HashMap::new(), notes: HashMap::new() }
     }
 
     fn accept(&mut self, e: &Value, sid: &str) -> bool {
@@ -669,7 +671,17 @@ impl EventConv {
                         for p in v["parts"].as_array().into_iter().flatten() {
                             out.push(ev("message.part.updated", json!({ "part": p })));
                         }
+                        // Lampiran yang dikirim sebagai catatan synthetic (DOCX, ZIP, …) ikut tampil di pesan ini.
+                        for (k, text) in self.notes.remove(&sid).unwrap_or_default().into_iter().enumerate() {
+                            out.push(ev("message.part.updated", json!({ "part": { "id": format!("{id}_note{k}"), "messageID": id, "sessionID": sid, "type": "text", "synthetic": true, "text": text } })));
+                        }
                     }
+                }
+            }
+            "session.synthetic" => {
+                let text = sv(&d, "text");
+                if text.starts_with("<zandor-attachments>") {
+                    self.notes.entry(sid.clone()).or_default().push(text.to_string());
                 }
             }
             "session.inbox.delivered" => {
@@ -861,6 +873,25 @@ pub fn cost_v1(cost: Option<&Value>) -> Option<Value> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn catatan_lampiran_menempel_ke_pesan_pengguna() {
+        let note = "<zandor-attachments>
+keterangan
+- a.docx: C:/x/a.docx
+</zandor-attachments>";
+        let list = vec![
+            serde_json::json!({ "id": "msg_1", "type": "synthetic", "text": note, "time": { "created": 1 } }),
+            serde_json::json!({ "id": "msg_2", "type": "user", "text": "halo", "time": { "created": 2 } }),
+        ];
+        let v = messages_v1("s", &list);
+        assert_eq!(v.len(), 1);
+        let names = v[0].parts.iter().filter_map(|p| match &p.kind {
+            crate::core::types::PartKind::Text { text, synthetic: true } => Some(crate::core::attachments::attachments_from_note(text)),
+            _ => None,
+        }).flatten().map(|a| a.0).collect::<Vec<_>>();
+        assert_eq!(names, vec!["a.docx".to_string()]);
+    }
+
     use super::*;
 
     const DIR: &str = r"C:\w";
