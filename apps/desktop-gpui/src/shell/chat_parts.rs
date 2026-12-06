@@ -479,7 +479,7 @@ fn work_group(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, parts: &[&Message
         .child(div().flex_1().min_w_0().truncate().child(sentence))
         .when(failed > 0, |d| d.child(div().flex_none().small(t).text_color(t.colors.danger).child(i.tp("work.failed", &[("n", &failed.to_string())]))))
         .child(div().flex_none().child(icon(if open { "chevron_down" } else { "chevron_right" }).size(IconSize::Sm).color(t.colors.fg_subtle)));
-    div().flex().flex_col().min_w_0().child(head).when(open, |d| d.child(div().flex().flex_col().pl(t.space(5)).children(rows))).children(pics).into_any_element()
+    div().flex().flex_col().min_w_0().child(head).when(open, |d| d.child(div().flex().flex_col().pl(t.space(5)).children(rows).children(pics))).into_any_element()
 }
 
 fn now_ms() -> f64 {
@@ -614,7 +614,8 @@ fn process_timeline(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, process: &[
                 .child(div().flex_none().child(icon(if open { "chevron_down" } else { "chevron_right" }).size(IconSize::Sm).color(t.colors.fg_subtle))),
         );
         if !open {
-            return Some(col.children(image_grid(t, i, me, &imgs, &imgs, 3, 7., &format!("all-{turn_id}"))).into_any_element());
+            // Gambar yang dilihat agent (screenshot pengujian dll.) hanya tampil di dalam proses yang dibuka.
+            return Some(col.into_any_element());
         }
     }
     if segs.is_empty() && ctx.resume_note.is_none() {
@@ -698,6 +699,7 @@ pub(super) fn chat_turn_documents(process: &[&MessagePart], dir: &str, info: &cr
 /// AssistantMessage (tanpa toolbar aksi; lihat message_toolbar).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn assistant_msg(t: &Theme, i: &I18n, cx: &App, me: &WeakEntity<ChatPanel>, turn: &crate::core::chat::Turn, expanded: &HashSet<String>, streaming: bool, has_project: bool, dir: &str, provider_name: &str, toolbar: Option<AnyElement>, ctx: &TurnCtx) -> AnyElement {
+    crate::ui::markdown::set_base_dir(dir);
     let m = &turn.message;
     let turn_id = turn.source_ids.first().cloned().unwrap_or_else(|| m.info.id.clone());
     let info = &m.info;

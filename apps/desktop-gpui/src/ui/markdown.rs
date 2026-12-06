@@ -98,6 +98,99 @@ pub fn is_file_link(href: &str) -> bool {
 pub struct LinkMenu(pub Option<(String, gpui::Point<gpui::Pixels>)>);
 impl gpui::Global for LinkMenu {}
 
+thread_local! {
+    static BASE_DIR: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    static EXISTS: std::cell::RefCell<std::collections::HashMap<String, bool>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// Folder kerja untuk menyelesaikan nama berkas relatif (mis. `index.html`) di teks yang dirender sesudahnya.
+pub fn set_base_dir(dir: &str) {
+    BASE_DIR.with(|b| {
+        let mut b = b.borrow_mut();
+        if *b != dir {
+            *b = dir.to_string();
+        }
+    });
+}
+
+/// Berkas/folder ada di disk (dicache per path agar render per frame tidak menyentuh disk berulang).
+fn exists_cached(p: &str) -> bool {
+    EXISTS.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.len() > 4096 {
+            m.clear();
+        }
+        *m.entry(p.to_string()).or_insert_with(|| std::path::Path::new(p).is_file())
+    })
+}
+
+const TRAIL: &[char] = &['.', ',', ')', ';', ':', '!', '?', '"', '\'', '`', '*'];
+
+/// Path teks (absolut `C:\...`/`C:/...`, atau relatif terhadap folder kerja) → path absolut bila benar-benar ada.
+pub fn resolve_path(s: &str) -> Option<String> {
+    let s = s.trim().trim_end_matches(TRAIL);
+    if s.is_empty() || s.len() > 400 || s.contains("://") || s.contains('\n') {
+        return None;
+    }
+    let abs = regex::Regex::new(r"^[A-Za-z]:[\\/]").expect("regex").is_match(s);
+    let full = if abs {
+        s.to_string()
+    } else {
+        // Relatif: harus tampak seperti nama berkas/jalur (ada ekstensi atau pemisah), bukan kata biasa.
+        let plausible = !s.contains(' ') && (s.contains(['/', '\\']) || s.rsplit_once('.').is_some_and(|(a, e)| !a.is_empty() && (1..=6).contains(&e.len()) && e.chars().all(|c| c.is_ascii_alphanumeric())));
+        let base = BASE_DIR.with(|b| b.borrow().clone());
+        if !plausible || base.is_empty() {
+            return None;
+        }
+        std::path::Path::new(&base).join(s.trim_start_matches("./")).to_string_lossy().into_owned()
+    };
+    exists_cached(&full).then_some(full)
+}
+
+/// Pecah teks biasa menjadi potongan (teks, path absolut yang ada di disk). Path boleh berspasi: diambil kandidat
+/// terpanjang dari huruf drive lalu dipendekkan per spasi sampai cocok dengan berkas/folder yang ada.
+pub fn split_paths(s: &str) -> Vec<(&str, Option<String>)> {
+    let re = regex::Regex::new(r"(?:^|[^A-Za-z0-9])([A-Za-z]:[\\/])").expect("regex");
+    let mut out = vec![];
+    let mut pos = 0;
+    while let Some(c) = re.captures(&s[pos..]) {
+        let m = c.get(1).expect("grup");
+        let start = pos + m.start();
+        let tail = &s[start..];
+        let mut end = tail.find(['\n', '<', '>', '"', '|', '*', '?', '`']).unwrap_or(tail.len());
+        let mut hit = None;
+        loop {
+            let cand = tail[..end].trim_end_matches(TRAIL);
+            if let Some(full) = resolve_path(cand) {
+                hit = Some((cand.len(), full));
+                break;
+            }
+            match tail[..end].rfind(' ') {
+                Some(k) if k > 3 => end = k,
+                _ => break,
+            }
+        }
+        match hit {
+            Some((len, full)) => {
+                if start > pos {
+                    out.push((&s[pos..start], None));
+                }
+                out.push((&s[start..start + len], Some(full)));
+                pos = start + len;
+            }
+            None => {
+                let next = start + 3;
+                out.push((&s[pos..next], None));
+                pos = next;
+            }
+        }
+    }
+    if pos < s.len() {
+        out.push((&s[pos..], None));
+    }
+    out
+}
+
 /// Port isWebLink / SAFE_LINK: hanya http(s).
 /// Pecah teks menjadi potongan (teks, apakah URL http/https polos).
 pub fn split_autolinks(s: &str) -> Vec<(&str, bool)> {
@@ -132,6 +225,19 @@ pub fn is_web_link(href: &str) -> bool {
 }
 
 impl Inline {
+    /// Teks yang (bila `path` ada) menjadi tautan berkas: diklik membuka berkas di panel Dokumen.
+    fn push_path(&mut self, s: &str, path: Option<String>, t: &Theme, code: bool) {
+        match path {
+            Some(p) => {
+                self.link += 1;
+                self.href = Some(p);
+                self.push(s, t, code);
+                self.link -= 1;
+                self.href = None;
+            }
+            None => self.push(s, t, code),
+        }
+    }
     fn push_math(&mut self, latex: &str) {
         let text = std::mem::take(&mut self.text);
         let hl = std::mem::take(&mut self.hl);
@@ -451,10 +557,16 @@ fn markdown_impl(src: &str, t: &Theme, i: &crate::i18n::I18n, selectable: bool) 
                             inl.href = None;
                             inl.push(&piece[core.len()..], t, false);
                         } else {
-                            inl.push(piece, t, false);
+                            for (seg, path) in split_paths(piece) {
+                                inl.push_path(seg, path, t, false);
+                            }
                         }
                     }
                 }
+            }
+            Event::Code(s) if inl.link == 0 => {
+                let path = resolve_path(&s);
+                inl.push_path(&s, path, t, true);
             }
             Event::Code(s) => inl.push(&s, t, true),
             Event::InlineMath(s) if super::math::is_structural(&s) => inl.push_math(&s),
@@ -516,5 +628,27 @@ mod word_tests {
         let hl = vec![(1..5, 7u8)];
         assert_eq!(super::clip(&hl, 2, 4), vec![(0..2, 7u8)]);
         assert_eq!(super::clip(&hl, 5, 6), vec![]);
+    }
+}
+
+#[cfg(test)]
+mod path_link_tests {
+    use super::*;
+
+    #[test]
+    fn path_berspasi_dan_nama_relatif_jadi_tautan() {
+        let dir = std::env::temp_dir().join("zandor md path test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("index.html");
+        std::fs::write(&f, "x").unwrap();
+        let full = f.to_string_lossy().into_owned();
+        let text = format!("Berkas {full} — 1 berkas.");
+        let parts = split_paths(&text);
+        assert!(parts.iter().any(|(s, p)| *s == full && p.as_deref() == Some(full.as_str())), "{parts:?}");
+        assert!(split_paths(r"C:\tidak\ada.txt").iter().all(|(_, p)| p.is_none()));
+        set_base_dir(&dir.to_string_lossy());
+        assert_eq!(resolve_path("index.html").as_deref(), Some(full.as_str()));
+        assert_eq!(resolve_path("halo"), None);
+        set_base_dir("");
     }
 }
