@@ -1102,6 +1102,17 @@ fn user_msg(t: &Theme, i: &I18n, m: &ChatMessage, dir: &str, id: SharedString, t
     if text.is_empty() && attachments.is_empty() {
         return None;
     }
+    // Lampiran tanpa path (mis. dikirim sebagai data: URI) atau path yang sudah tak ada: cari berkas bernama sama
+    // di folder kerja sesi (lampiran disalin ke sana saat dikirim).
+    for (name, path) in attachments.iter_mut() {
+        if path.as_deref().is_some_and(|p| std::path::Path::new(p).is_file()) || name.is_empty() || dir.is_empty() {
+            continue;
+        }
+        let cand = std::path::Path::new(dir).join(&*name);
+        if cand.is_file() {
+            *path = Some(cand.to_string_lossy().into_owned());
+        }
+    }
     use chrono::TimeZone;
     let created = chrono::Local.timestamp_millis_opt(m.info.created as i64).single();
     let short = created.map(|d| d.format("%-d %b %H.%M").to_string()).unwrap_or_default();
