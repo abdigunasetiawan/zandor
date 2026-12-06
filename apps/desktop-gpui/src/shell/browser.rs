@@ -38,6 +38,18 @@ pub fn set_agent_owner(sid: &str) {
     }
 }
 
+/// Nama chat pemilik tab Agent (judul sesi); "Chat tanpa judul" bila belum bernama atau tak ditemukan.
+fn owner_title(sid: &str, i: &I18n, cx: &gpui::App) -> String {
+    let store = crate::core::projects::ProjectStore::global(cx).read(cx);
+    store
+        .sessions
+        .values()
+        .flat_map(|g| g.items.iter())
+        .find(|x| x.id == sid)
+        .and_then(|x| crate::core::projects::session_title(x).map(str::to_string))
+        .unwrap_or_else(|| i.t("sb.untitled"))
+}
+
 pub fn agent_owner() -> String {
     AGENT_OWNER.lock().map(|o| o.clone()).unwrap_or_default()
 }
@@ -1009,7 +1021,11 @@ impl Render for BrowserPanel {
         for tab in &self.tabs {
             let title = Some(tab_label(&tab.url)).filter(|s| !s.is_empty()).unwrap_or_else(|| i.t("br.newTab"));
             // Label aksesibel tetap menyebut "Agent"; tampilan memakai badge kecil di depan judul.
-            let label = if tab.agent { format!("{} · {title}", i.t("br.agentTab")) } else { title.clone() };
+            let owner = tab.agent.then(|| owner_title(&tab.owner, &i, cx));
+            let label = match &owner {
+                Some(o) => i.tp("br.agentTabOf", &[("chat", o), ("title", &title)]),
+                None => title.clone(),
+            };
             let active = tab.id == self.active;
             let (id1, id2) = (tab.id.clone(), tab.id.clone());
             let fav = match self.favicons.get(&tab.id).and_then(|f| f.1.clone()) {
@@ -1027,15 +1043,15 @@ impl Render for BrowserPanel {
                     .when(compact, |d| d.flex_none())
                     .pl(t.space(2))
                     .when(!show_close, |d| d.pr(t.space(2)).py(t.space(1)))
-                    .when(compact, |d| d.tooltip(crate::ui::tooltip::text_tooltip(label.clone().into())))
+                    .when(compact || tab.agent, |d| d.tooltip(crate::ui::tooltip::text_tooltip(label.clone().into())))
                     .rounded(t.rem(rem::RADIUS_MD))
                     .cursor_pointer()
                     .small(&t)
                     .when(active, |d| d.bg(t.colors.active).text_color(t.colors.fg))
                     .when(!active, |d| d.text_color(t.colors.fg_muted).hover(|s| s.bg(t.colors.hover)))
                     .on_click(cx.listener(move |s, _, _, cx| s.select(id1.clone(), cx)))
-                    .when(tab.agent && !compact, |d| d.child(crate::ui::badge(i.t("br.agentTab")).tone(crate::ui::BadgeTone::Outline)))
-                    .child(fav)
+                    // Tab agent: ikon bot menggantikan favicon (nama chat pemiliknya ada di tooltip).
+                    .child(if tab.agent { div().flex_none().child(icon("bot").size(IconSize::Sm)).into_any_element() } else { fav })
                     .when(!compact, |d| d.child(div().min_w_0().pl(t.space(1)).truncate().child(title.clone())))
                     .when(show_close, |d| d.child(icon_button(SharedString::from(format!("brx-{}", tab.id)), "close", i.tp("br.closeTab", &[("title", &label)])).size(ControlSize::Sm).on_click(cx.listener(move |s, _, _, cx| {
                         cx.stop_propagation();
@@ -1127,23 +1143,38 @@ impl Render for BrowserPanel {
                     })
                 }
             }));
+        // Strip tipis saat agent beraksi: penanda kerja + "Agent · nama chat" redup + tombol kecil. Tanpa warna aksen/merah.
         let agent_row = (super::browser_agent::session_active() || super::browser_agent::halted()).then(|| {
             let halted = super::browser_agent::halted();
+            let who = self.tabs.iter().find(|tb| tb.id == self.active && tb.agent).map(|tb| owner_title(&tb.owner, &i, cx));
+            let text = match (halted, who) {
+                (true, _) => i.t("br.agentStopped"),
+                (false, Some(w)) => i.tp("br.agentActiveOf", &[("chat", &w)]),
+                (false, None) => i.t("br.agentActive"),
+            };
             div()
                 .flex()
                 .items_center()
                 .gap(t.space(2))
-                .px(t.space(2))
-                .py(t.space(1))
+                .pl(t.space(3))
+                .pr(t.space(1))
+                .py(t.space(1) * 0.5)
                 .border_b_1()
                 .border_color(t.colors.border_soft)
                 .small(&t)
-                .text_color(if halted { t.colors.danger } else { t.colors.accent })
-                .child(div().flex_1().min_w_0().truncate().child(if halted { i.t("br.agentStopped") } else { i.t("br.agentActive") }))
+                .text_color(t.colors.fg_muted)
+                .child(if halted {
+                    icon("stop").size(IconSize::Sm).color(t.colors.fg_muted).into_any_element()
+                } else {
+                    crate::ui::working("br-agent-working").variant(crate::ui::WorkingVariant::Ripple).into_any_element()
+                })
+                .child(div().flex_1().min_w_0().truncate().child(text))
                 .child(
                     crate::ui::button("br-agent-stop")
+                        .size(ControlSize::Sm)
+                        .variant(ButtonVariant::Ghost)
+                        .leading_icon(if halted { "play" } else { "stop" })
                         .label(if halted { i.t("br.agentResume") } else { i.t("br.agentStop") })
-                        .variant(if halted { ButtonVariant::Outline } else { ButtonVariant::Danger })
                         .on_click(cx.listener(|_, _, _, cx| {
                             super::browser_agent::toggle_halt();
                             cx.notify();
