@@ -1132,13 +1132,12 @@ fn user_msg(t: &Theme, i: &I18n, m: &ChatMessage, dir: &str, id: SharedString, t
                 (Some(p), _) if is_img => gpui::img(std::path::PathBuf::from(p)).size_full().object_fit(gpui::ObjectFit::Cover).into_any_element(),
                 (Some(p), "pdf") => {
                     let src = p.clone();
-                    let fallback = crate::shell::file_icons::file_type_icon(t, &name, false, false, rem::ICON_LG);
+                    let (t2, n2) = (t.clone(), name.clone());
                     gpui::img(gpui::ImageSource::Custom(std::sync::Arc::new(move |w: &mut Window, cx: &mut App| w.use_asset::<PdfThumb>(&src, cx))))
                         .size_full()
                         .object_fit(gpui::ObjectFit::Cover)
-                        .with_fallback(move || div().into_any_element())
+                        .with_fallback(move || crate::shell::file_icons::file_type_icon(&t2, &n2, false, false, rem::ICON_LG))
                         .into_any_element()
-                        .pipe_or(fallback)
                 }
                 _ => crate::shell::file_icons::file_type_icon(t, &name, false, false, rem::ICON_LG),
             };
@@ -2043,7 +2042,7 @@ impl gpui::Asset for PdfThumb {
         let renderer = cx.svg_renderer();
         let exec = cx.background_executor().clone();
         async move {
-            let png = exec.spawn(async move { crate::core::pdf::render_page(&source, 0, 320) }).await.map_err(|e| gpui::ImageCacheError::Other(std::sync::Arc::new(anyhow::anyhow!(e))))?;
+            let png = exec.spawn(async move { crate::core::pdf::render_page(&source, 0, 320) }).await.map_err(std::io::Error::other)?;
             gpui::Image::from_bytes(gpui::ImageFormat::Png, png).to_image_data(renderer).map_err(Into::into)
         }
     }

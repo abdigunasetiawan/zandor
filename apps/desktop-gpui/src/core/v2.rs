@@ -377,13 +377,32 @@ pub fn messages_v1(session: &str, list: &[Value]) -> Vec<ChatMessage> {
     sorted.sort_by(|a, b| super::types::msg_cmp(sv(a, "id"), sv(b, "id")));
     let mut last_user: Option<String> = None;
     let mut out = Vec::new();
+    // Catatan lampiran (`<zandor-attachments>`: DOCX, ZIP, dll.) dikirim sebagai pesan synthetic tersendiri sebelum
+    // prompt; tempelkan ke pesan pengguna berikutnya agar kartunya tampil bersama lampiran lain.
+    let mut notes: Vec<String> = Vec::new();
     for m in sorted {
+        if sv(m, "type") == "synthetic" {
+            let text = sv(m, "text");
+            if text.starts_with("<zandor-attachments>") {
+                notes.push(text.to_string());
+            }
+        }
         if sv(m, "type") == "user" {
             last_user = Some(sv(m, "id").to_string());
         }
         if let Some(v) = message_v1(session, m, last_user.as_deref())
-            && let Some(cm) = to_message(&v)
+            && let Some(mut cm) = to_message(&v)
         {
+            if sv(m, "type") == "user" {
+                for (k, text) in notes.drain(..).enumerate() {
+                    cm.parts.push(super::types::MessagePart {
+                        id: format!("{}_note{k}", cm.info.id),
+                        message_id: cm.info.id.clone(),
+                        session_id: session.to_string(),
+                        kind: super::types::PartKind::Text { text, synthetic: true },
+                    });
+                }
+            }
             out.push(cm);
         }
         if sv(m, "type") == "compaction" {
