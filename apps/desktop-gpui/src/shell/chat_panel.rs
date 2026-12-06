@@ -1271,7 +1271,8 @@ impl Render for ChatPanel {
         let send_btn = if busy {
             let id = cur.as_ref().map(|c| c.1.clone()).unwrap_or_default();
             icon_button("chat-stop", "stop", i.t("chat.stop"))
-                .variant(ButtonVariant::Danger)
+                // Fill (solid) seperti tombol kirim, bukan latar merah tipis.
+                .variant(ButtonVariant::Solid)
                 .round(true)
                 .on_click(cx.listener(move |s, _, _, cx| s.chat.update(cx, |c, cx| c.abort(&id, cx))))
         } else {
