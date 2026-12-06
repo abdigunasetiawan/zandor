@@ -247,7 +247,7 @@ pub(crate) fn live_job_dirs(jobs: &Path) -> HashSet<String> {
 }
 
 #[cfg(windows)]
-fn pid_alive(pid: u32) -> bool {
+pub(crate) fn pid_alive(pid: u32) -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
     use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
     // SAFETY: handle dari OpenProcess hanya dipakai di blok ini lalu ditutup.
@@ -264,7 +264,7 @@ fn pid_alive(pid: u32) -> bool {
 }
 
 #[cfg(not(windows))]
-fn pid_alive(_: u32) -> bool {
+pub(crate) fn pid_alive(_: u32) -> bool {
     true // TODO(port): kill(pid, 0)
 }
 

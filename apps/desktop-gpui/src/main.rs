@@ -139,6 +139,8 @@ fn main() {
                 // Proses yang masih berjalan dihitung sebelum layanan dimatikan: pembaruan tidak dipasang bila ada.
                 let busy = core::services::busy_work(cx).any();
                 core::services::shutdown(cx);
+                // Job latar (dev server dll.) ikut dihentikan agar tidak tetap berjalan setelah Zandor ditutup.
+                shell::jobs_panel::stop_all_running();
                 core::update::Updater::apply_on_quit(cx, busy);
                 async {}
             })

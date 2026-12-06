@@ -21,6 +21,46 @@ fn is_live(s: &str) -> bool {
     s == "running" || s == "starting"
 }
 
+/// Job yatim: proses engine/server MCP pemiliknya sudah mati (mis. Zandor ditutup paksa), sehingga berkas kontrol
+/// tidak akan pernah diproses. Aksinya dikerjakan langsung oleh UI.
+fn is_orphan(j: &Value) -> bool {
+    j["owner"].as_u64().is_none_or(|o| !crate::core::acp::host::pid_alive(o as u32))
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// Hentikan pohon proses job yatim lalu tandai berkas metanya `stopped`.
+fn stop_orphan(dir: &std::path::Path, id: &str) -> Result<(), String> {
+    if !crate::jobs::valid_id(id) {
+        return Err("id job tidak valid".into());
+    }
+    let file = dir.join(format!("{id}.json"));
+    let mut m: Value = serde_json::from_str(&std::fs::read_to_string(&file).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    if let Some(pid) = m["pid"].as_u64().map(|p| p as u32).filter(|&p| crate::core::acp::host::pid_alive(p)) {
+        crate::core::acp::jobs_rt::kill_tree(pid);
+    }
+    m["status"] = "stopped".into();
+    if m["endedAt"].is_null() {
+        m["endedAt"] = now_ms().into();
+    }
+    std::fs::write(&file, m.to_string()).map_err(|e| e.to_string())
+}
+
+/// Dipanggil saat Zandor keluar: matikan semua job yang masih berjalan agar server/watcher tidak tertinggal
+/// sebagai proses yatim setelah aplikasi ditutup.
+pub fn stop_all_running() {
+    let dir = jobs_dir();
+    for j in crate::jobs::list(&dir) {
+        if is_live(j["status"].as_str().unwrap_or("")) {
+            if let Some(id) = j["id"].as_str() {
+                let _ = stop_orphan(&dir, id);
+            }
+        }
+    }
+}
+
 pub struct JobsPanel {
     jobs: Vec<Value>,
     error: Option<String>,
@@ -96,7 +136,15 @@ impl JobsPanel {
     }
 
     fn act(&mut self, id: String, action: &'static str, cx: &mut Context<Self>) {
-        if let Err(e) = crate::jobs::control(&jobs_dir(), &id, action) {
+        let dir = jobs_dir();
+        let orphan = self.jobs.iter().find(|j| j["id"].as_str() == Some(id.as_str())).is_some_and(is_orphan);
+        let r = match (orphan, action) {
+            (true, "stop") => stop_orphan(&dir, &id),
+            (true, "remove") => crate::jobs::forget(&dir, &id),
+            (true, _) => Err("job ini milik engine yang sudah berhenti; minta agent menjalankannya lagi".into()),
+            _ => crate::jobs::control(&dir, &id, action),
+        };
+        if let Err(e) = r {
             self.error = Some(e);
         }
         if action == "remove" && self.open.as_deref() == Some(id.as_str()) {
@@ -194,7 +242,7 @@ impl Render for JobsPanel {
             } else {
                 actions.child(icon_button(SharedString::from(format!("job-rm-{id}")), "close", i.t("jobs.remove")).size(ControlSize::Sm).on_click(cx.listener(move |s, _, _, cx| s.act(id2.clone(), "remove", cx))))
             };
-            if status != "lost" {
+            if status != "lost" && !is_orphan(&j) {
                 actions = actions.child(icon_button(SharedString::from(format!("job-re-{id}")), "refresh", i.t("jobs.restart")).size(ControlSize::Sm).on_click(cx.listener(move |s, _, _, cx| s.act(id3.clone(), "restart", cx))));
             }
             // Latar hover dipasang pada SELURUH baris (termasuk ikon aksi), lembut (alpha), bukan hanya sisi kiri.
