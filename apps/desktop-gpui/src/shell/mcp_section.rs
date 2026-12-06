@@ -191,10 +191,10 @@ impl Render for McpSection {
         }
         let head = div()
             .flex()
-            .items_center()
+            .items_start()
             .gap(t.space(2))
             .mb(t.space(2))
-            .child(div().flex_1().flex().flex_col().gap(t.rem(0.125)).child(div().typo(&t, crate::theme::H3).child(i.t("settings.plugins"))).child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("mcp.intro"))))
+            .child(div().flex_1().min_w_0().flex().flex_col().gap(t.rem(0.125)).child(div().typo(&t, crate::theme::H3).child(i.t("settings.plugins"))).child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("mcp.intro"))))
             .when(self.dirty, |d| {
                 d.child(button("mcp-apply").leading_icon("refresh").label(i.t("plugins.apply")).on_click(cx.listener(|s, _, _, cx| {
                     crate::core::services::EngineStatus::global(cx).read(cx).restart();

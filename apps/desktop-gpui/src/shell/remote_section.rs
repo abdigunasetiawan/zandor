@@ -232,11 +232,11 @@ impl Render for RemoteSection {
         }
         let head = div()
             .flex()
-            .items_center()
+            .items_start()
             .gap(t.space(2))
             .px(t.space(1))
             .mb(t.space(2))
-            .child(div().flex_1().flex().flex_col().gap(t.rem(0.125)).child(div().typo(&t, crate::theme::H3).child(i.t("settings.engines"))).child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("remote.intro"))))
+            .child(div().flex_1().min_w_0().flex().flex_col().gap(t.rem(0.125)).child(div().typo(&t, crate::theme::H3).child(i.t("settings.engines"))).child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("remote.intro"))))
             .when(self.form.is_none(), |d| d.child(button("remote-add").label(i.t("remote.add")).leading_icon("plus").variant(ButtonVariant::Solid).on_click(cx.listener(|s, _, _, cx| s.open_form(None, cx)))));
         div()
             .flex()
