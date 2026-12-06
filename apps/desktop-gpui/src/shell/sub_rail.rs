@@ -21,6 +21,16 @@ pub fn detect() -> Vec<(String, String)> {
         .collect()
 }
 
+/// Warna lembut per cincin: dalam (5 jam) biru, luar (mingguan) hijau; menipis/habis tetap kuning/merah (juga lembut).
+fn ring_color(t: &Theme, pct: Option<f64>, outer: bool) -> Hsla {
+    match quota_level(pct) {
+        "high" => t.colors.danger.opacity(0.7),
+        "warn" => t.colors.warning.opacity(0.7),
+        _ if outer => t.colors.success.opacity(0.55),
+        _ => t.colors.focus.opacity(0.6),
+    }
+}
+
 fn level_color(t: &Theme, pct: Option<f64>) -> Hsla {
     match quota_level(pct) {
         "high" => t.colors.danger,
@@ -32,9 +42,9 @@ fn level_color(t: &Theme, pct: Option<f64>) -> Hsla {
 /// Dua cincin konsentris: `inner` (5 jam) dan `outer` (mingguan), nilai = sisa persen. `None` = garis putus-putus
 /// (data tidak tersedia), jujur alih-alih cincin penuh palsu.
 fn double_ring(t: &Theme, inner: Option<f64>, outer: Option<f64>, size: gpui::Pixels) -> AnyElement {
-    let track = t.colors.border;
-    let ci = level_color(t, inner);
-    let co = level_color(t, outer);
+    let track = t.colors.border.opacity(0.7);
+    let ci = ring_color(t, inner, false);
+    let co = ring_color(t, outer, true);
     gpui::canvas(
         |_, _, _| {},
         move |b, _, w, _| {
@@ -56,7 +66,7 @@ fn double_ring(t: &Theme, inner: Option<f64>, outer: Option<f64>, size: gpui::Pi
                 pb.build()
             };
             let ro = s / 2. - stroke;
-            let ri = ro - 3.5 * scale;
+            let ri = ro - 5. * scale;
             for (r, pct, col) in [(ro, outer, co), (ri, inner, ci)] {
                 let exhausted = pct.is_some_and(|v| v <= 0.5);
                 if let Ok(p) = arc(r, 1., pct.is_none()) {
@@ -189,7 +199,7 @@ impl Render for QuotaTip {
                             .child(div().flex_none().text_color(level_color(&t, w.remaining_percent)).child(value)),
                     );
                 if let Some(r) = w.remaining_percent {
-                    item = item.child(crate::ui::progress_bar_colored(&t, (r / 100.) as f32, level_color(&t, Some(r))));
+                    item = item.child(crate::ui::progress_bar_colored(&t, (r / 100.) as f32, ring_color(&t, Some(r), ring_key == "rail.subs.outer")));
                 }
                 body = body.child(item.child(small(meta, c.fg_muted)));
             }
