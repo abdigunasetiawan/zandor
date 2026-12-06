@@ -268,6 +268,8 @@ struct Ctx<'a> {
     pinned: HashSet<String>,
     order: std::collections::HashMap<String, Vec<String>>,
     orch: OrchView,
+    /// Nama project per id, untuk tooltip sesi.
+    project_names: std::collections::HashMap<String, String>,
 }
 
 /// Potret data orkestrator untuk satu render sidebar (ADR-086).
@@ -657,6 +659,40 @@ pub fn session_dot(t: &Theme, i: &I18n, st: crate::core::attention::Indicator, i
     wrap.child(status_dot(t, kind, id.to_string())).into_any_element()
 }
 
+/// Tooltip rincian sesi saat baris di-hover: judul, project (bila ada), mesin, branch (bila repo git), model.
+/// Branch & model dibaca saat tooltip dibuka agar selalu terkini tanpa membebani render sidebar.
+fn session_tooltip(title: String, project: Option<String>, sid: String, dir: String) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
+    use crate::ui::tooltip::{info_tooltip, InfoRow};
+    info_tooltip(move |cx| {
+        let i = cx.global::<I18n>();
+        let row = |icon: &str, label: &str, value: String| InfoRow { icon: icon.to_string().into(), label: i.t(label).into(), value: value.into() };
+        let mut rows = vec![];
+        if let Some(p) = &project {
+            rows.push(row("folder", "sb.tip.project", p.clone()));
+        }
+        let host = std::env::var("COMPUTERNAME").ok().filter(|h| !h.is_empty());
+        let machine = match host {
+            Some(h) => i.tp("sb.tip.thisMachineNamed", &[("name", &h)]),
+            None => i.t("sb.tip.thisMachine"),
+        };
+        rows.push(row("laptop", "sb.tip.machine", machine));
+        if !dir.is_empty()
+            && let Some(b) = crate::core::worktree::current_branch(std::path::Path::new(&dir))
+        {
+            rows.push(row("git", "sb.tip.branch", b));
+        }
+        let (m, variant) = crate::core::chat_store::ChatStore::global(cx).read(cx).effective_model(&sid);
+        if let Some(m) = m {
+            let mut v = format!("{} · {}", crate::core::model_switch::title_case(&m.provider_id), m.model_id);
+            if let Some(var) = variant {
+                v.push_str(&format!(" ({var})"));
+            }
+            rows.push(row("brain", "sb.tip.model", v));
+        }
+        (title.clone().into(), rows)
+    })
+}
+
 fn session_row(cx: &Ctx, key: &str, s: &SessionInfo) -> AnyElement {
     let t = cx.t;
     let active = cx.sel.0.as_deref() == Some(key) && cx.sel.1.as_deref() == Some(s.id.as_str());
@@ -720,6 +756,7 @@ fn session_row(cx: &Ctx, key: &str, s: &SessionInfo) -> AnyElement {
             })
             .ok();
         })
+        .tooltip(session_tooltip(title.clone(), (key != CHAT_KEY).then(|| cx.project_names.get(key).cloned()).flatten(), s.id.clone(), s.directory.clone()))
         .child(session_dot(t, cx.i, cx.ind.get(&s.id).copied().unwrap_or(crate::core::attention::Indicator::Idle), &s.id))
         .child(div().flex_1().min_w_0().truncate().child(title.clone()))
         .when(s_hovered || is_pinned, |d| {
@@ -908,7 +945,7 @@ impl Render for Sidebar {
                 }
             }
         }
-        let ctx = Ctx { t: &t, i: &i, me: me.clone(), open_menu: self.open_menu.clone(), hovered_row: self.hovered_row.clone(), sel, query, ind, pinned: self.pinned.clone(), order: self.order.clone(), orch };
+        let ctx = Ctx { t: &t, i: &i, me: me.clone(), open_menu: self.open_menu.clone(), hovered_row: self.hovered_row.clone(), sel, query, ind, pinned: self.pinned.clone(), order: self.order.clone(), orch, project_names: projects.iter().map(|p| (p.id.clone(), p.name.clone())).collect() };
         let mut projects = projects;
         arrange(&mut projects, |p| p.id.clone(), self.order.get("projects").map(Vec::as_slice).unwrap_or(&[]), |p| self.pinned.contains(&format!("p:{}", p.id)));
 

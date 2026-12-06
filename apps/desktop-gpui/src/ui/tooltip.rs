@@ -25,3 +25,66 @@ impl Render for TextTooltip {
 pub fn text_tooltip(text: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     move |_, cx| cx.new(|_| TextTooltip { text: text.clone() }).into()
 }
+
+/// Satu baris info tooltip: ikon (dari `assets/icons`) · label redup · nilai.
+#[derive(Clone)]
+pub struct InfoRow {
+    pub icon: SharedString,
+    pub label: SharedString,
+    pub value: SharedString,
+}
+
+/// Tooltip kartu berisi judul + baris info (mis. rincian sesi di sidebar). Isi dihitung saat tooltip dibuka.
+pub struct InfoTooltip {
+    title: SharedString,
+    rows: Vec<InfoRow>,
+}
+
+impl Render for InfoTooltip {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = cx.global::<Theme>();
+        let c = &t.colors;
+        let small = t.ty(SMALL);
+        let title_ty = t.ty(crate::theme::H4);
+        div()
+            .max_w(t.rem(20.))
+            .flex()
+            .flex_col()
+            .gap(t.space(1))
+            .px(t.space(3))
+            .py(t.space(2))
+            .rounded(t.rem(crate::theme::rem::RADIUS_MD))
+            .bg(c.surface)
+            .border_1()
+            .border_color(c.border)
+            .shadow(t.elev_popover())
+            .text_color(c.fg)
+            .child(
+                div()
+                    .text_size(t.rem(title_ty.size))
+                    .font_weight(gpui::FontWeight(title_ty.weight))
+                    .line_height(gpui::relative(title_ty.lh))
+                    .pb(t.space(1))
+                    .child(self.title.clone()),
+            )
+            .children(self.rows.iter().map(|r| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(t.space(2))
+                    .text_size(t.rem(small.size))
+                    .line_height(gpui::relative(small.lh))
+                    .child(crate::ui::icon::icon(r.icon.clone()).size(crate::ui::icon::IconSize::Sm).color(c.fg_muted))
+                    .child(div().flex_none().w(t.rem(4.5)).text_color(c.fg_muted).child(r.label.clone()))
+                    .child(div().min_w_0().truncate().child(r.value.clone()))
+            }))
+    }
+}
+
+/// Tooltip info yang isinya dibangun saat ditampilkan (data selalu terkini).
+pub fn info_tooltip(build: impl Fn(&mut App) -> (SharedString, Vec<InfoRow>) + 'static) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    move |_, cx| {
+        let (title, rows) = build(cx);
+        cx.new(|_| InfoTooltip { title, rows }).into()
+    }
+}

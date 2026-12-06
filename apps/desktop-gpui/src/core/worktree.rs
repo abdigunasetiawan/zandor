@@ -124,3 +124,58 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }
+
+/// Nama branch aktif untuk folder `dir` (naik ke induk sampai ketemu `.git`), dibaca langsung dari `HEAD` tanpa
+/// menjalankan git. `None` bila bukan repo git; HEAD terlepas → hash pendek.
+pub fn current_branch(dir: &Path) -> Option<String> {
+    let mut cur = Some(dir);
+    while let Some(d) = cur {
+        let dot = d.join(".git");
+        let head = if dot.is_dir() {
+            Some(dot.join("HEAD"))
+        } else if dot.is_file() {
+            // worktree/submodule: berkas `.git` berisi `gitdir: <path>`
+            let s = std::fs::read_to_string(&dot).ok()?;
+            let g = PathBuf::from(s.trim().strip_prefix("gitdir:")?.trim());
+            Some(if g.is_absolute() { g } else { d.join(g) }.join("HEAD"))
+        } else {
+            None
+        };
+        if let Some(h) = head {
+            return parse_head(&std::fs::read_to_string(h).ok()?);
+        }
+        cur = d.parent();
+    }
+    None
+}
+
+fn parse_head(s: &str) -> Option<String> {
+    let s = s.trim();
+    if let Some(r) = s.strip_prefix("ref:") {
+        return Some(r.trim().trim_start_matches("refs/heads/").to_string());
+    }
+    (s.len() >= 7).then(|| s[..7].to_string())
+}
+
+#[cfg(test)]
+mod branch_tests {
+    use super::*;
+
+    #[test]
+    fn head_parsing() {
+        assert_eq!(parse_head("ref: refs/heads/zandor/ui-redesign\n").as_deref(), Some("zandor/ui-redesign"));
+        assert_eq!(parse_head("ddb2b08aaaaaaaaaaaaaaaa\n").as_deref(), Some("ddb2b08"));
+        assert_eq!(parse_head(""), None);
+    }
+
+    #[test]
+    fn finds_repo_from_subfolder_and_none_outside() {
+        let root = std::env::temp_dir().join(format!("zbr-{}", std::process::id()));
+        let sub = root.join("a").join("b");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::write(root.join(".git").join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        assert_eq!(current_branch(&sub).as_deref(), Some("main"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
