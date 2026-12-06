@@ -4,7 +4,7 @@ use super::ChatPanel;
 use crate::core::work_mode::{WorkMode, ALL, RUN_PLAN_PROMPT};
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
-use crate::ui::{button, icon, icon_button, tabs, ButtonVariant, ControlSize, IconSize, TabItem, TypeExt};
+use crate::ui::{button, icon, tabs, ButtonVariant, ControlSize, IconSize, TabItem, TypeExt};
 use gpui::{div, prelude::*, AnyElement, Context, SharedString};
 
 impl ChatPanel {
@@ -19,11 +19,12 @@ impl ChatPanel {
         let plugins = self.plugins_chip(t, i, cx);
         let chat = self.chat.clone();
         let items = ALL.iter().map(|m| TabItem { value: m.id().into(), label: i.t(m.label_key()).into(), icon: Some(m.icon()), disabled: false }).collect();
+        let picker = self.plan_method_picker(t, i, sid.clone(), cx);
         let tabs_el = div()
             .flex_none()
             .id("workmode-tabs")
             .tooltip(crate::ui::tooltip::text_tooltip(i.t("workmode.tip").into()))
-            .child(tabs("workmode", items, SharedString::from(mode.id())).compact(true).on_change({
+            .child(tabs("workmode", items, SharedString::from(mode.id())).compact(true).trailing("plan", picker).on_change({
                 let chat = chat.clone();
                 let sid = sid.clone();
                 move |v, _, cx| {
@@ -31,7 +32,7 @@ impl ChatPanel {
                     chat.update(cx, |c, cx| c.set_work_mode(sid.as_deref(), WorkMode::parse(&v), cx));
                 }
             }));
-        let mode_tabs = div().flex().items_center().gap(t.space(1)).child(tabs_el).child(self.plan_method_picker(t, i, sid, cx));
+        let mode_tabs = tabs_el;
         div()
             .mx(t.rem(1.))
             .mt(-t.space(2))
@@ -87,10 +88,22 @@ impl ChatPanel {
         div()
             .relative()
             .child(
-                icon_button("wm-plan-method", "chevron_down", i.tp("workmode.methodTip", &[("name", &label)]))
-                    .size(ControlSize::Sm)
-                    .variant(ButtonVariant::Ghost)
+                // Panah kecil di dalam tab Plan (bukan tombol terpisah): seukuran ikon, latar hanya saat hover.
+                div()
+                    .id("wm-plan-method")
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(t.rem(1.125))
+                    .rounded(t.rem(rem::RADIUS_SM))
+                    .cursor_pointer()
+                    .text_color(t.colors.fg_muted)
+                    .hover(|s| s.bg(t.colors.hover).text_color(t.colors.fg))
+                    .when(self.plan_menu, |d| d.bg(t.colors.hover))
+                    .tooltip(crate::ui::tooltip::text_tooltip(i.tp("workmode.methodTip", &[("name", &label)]).into()))
+                    .child(icon("chevron_down").size(IconSize::Sm))
                     .on_click(cx.listener(|s, _, _, cx| {
+                        cx.stop_propagation();
                         s.plan_menu = !s.plan_menu;
                         cx.notify();
                     })),

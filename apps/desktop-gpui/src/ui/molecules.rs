@@ -181,11 +181,13 @@ pub struct Tabs {
     nav: bool,
     compact: bool,
     leads: Option<Box<dyn Fn(&str) -> Option<AnyElement>>>,
+    /// Elemen penutup di dalam tab tertentu (mis. panah pilihan metode pada tab Plan).
+    trails: Vec<(SharedString, AnyElement)>,
     panel: Option<AnyElement>,
     on_change: Option<Box<dyn Fn(SharedString, &mut Window, &mut App) + 'static>>,
 }
 pub fn tabs(id: impl Into<ElementId>, items: Vec<TabItem>, value: impl Into<SharedString>) -> Tabs {
-    Tabs { id: id.into(), items, value: value.into(), vertical: false, stretch: false, nav: false, compact: false, leads: None, panel: None, on_change: None }
+    Tabs { id: id.into(), items, value: value.into(), vertical: false, stretch: false, nav: false, compact: false, leads: None, trails: Vec::new(), panel: None, on_change: None }
 }
 impl Tabs {
     pub fn vertical(mut self, v: bool) -> Self {
@@ -210,6 +212,11 @@ impl Tabs {
     /// Elemen pembuka per nilai tab (mis. logo provider) menggantikan ikon nama.
     pub fn leads(mut self, f: impl Fn(&str) -> Option<AnyElement> + 'static) -> Self {
         self.leads = Some(Box::new(f));
+        self
+    }
+    /// Tambahkan elemen di ujung kanan tab bernilai `value` (klik elemen ini tidak ikut memilih tab).
+    pub fn trailing(mut self, value: impl Into<SharedString>, el: impl IntoElement) -> Self {
+        self.trails.push((value.into(), el.into_any_element()));
         self
     }
     /// Isi panel tab aktif.
@@ -245,8 +252,10 @@ impl RenderOnce for Tabs {
         } else {
             t.inner_radius(rem::RADIUS_LG, rem::SPACE[1])
         };
+        let mut trails = self.trails;
         for (i, it) in self.items.into_iter().enumerate() {
             let active = it.value == self.value;
+            let trail = trails.iter().position(|(v, _)| *v == it.value).map(|k| trails.remove(k).1);
             let fg = c.fg;
             let mut tab = div()
                 .id(("tab", i))
@@ -272,6 +281,10 @@ impl RenderOnce for Tabs {
                 tab = tab.child(icon(name).size(IconSize::Sm).color(if active { c.fg } else { c.fg_muted }));
             }
             tab = tab.child(div().min_w_0().truncate().child(it.label));
+            if let Some(el) = trail {
+                // Klik di area penutup tidak memilih tab (penutup punya aksinya sendiri).
+                tab = tab.pr(t.space(1) * 0.5).child(div().flex().items_center().ml(-(t.space(1) * 0.5)).on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(el));
+            }
             if it.disabled {
                 tab = tab.opacity(0.5).cursor_not_allowed();
             } else {
