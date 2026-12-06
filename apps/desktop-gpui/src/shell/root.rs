@@ -77,7 +77,9 @@ impl Root {
         cx.observe_window_activation(window, move |_, w, cx| {
             let f = w.is_window_active();
             if f {
+                // kembali ke jendela Zandor = hampir pasti akan memakai engine → bangunkan sekarang agar siap
                 crate::core::services::touch(cx);
+                crate::core::services::wake(cx);
             }
             attention.update(cx, |a, cx| a.set_focused(f, cx));
         })

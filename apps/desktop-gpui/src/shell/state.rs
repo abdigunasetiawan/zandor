@@ -134,12 +134,14 @@ impl AppState {
         self.history.truncate(self.index + 1);
         self.history.push(route);
         self.index += 1;
+        crate::core::services::wake(cx); // berpindah halaman/panel = pengguna kembali bekerja → bangunkan engine
         cx.emit(AppEvent::Navigated);
         cx.notify();
     }
     pub fn back(&mut self, cx: &mut Context<Self>) {
         if self.can_back() {
             self.index -= 1;
+            crate::core::services::wake(cx); // berpindah halaman/panel = pengguna kembali bekerja → bangunkan engine
             cx.emit(AppEvent::Navigated);
             cx.notify();
         }
@@ -147,6 +149,7 @@ impl AppState {
     pub fn forward(&mut self, cx: &mut Context<Self>) {
         if self.can_forward() {
             self.index += 1;
+            crate::core::services::wake(cx); // berpindah halaman/panel = pengguna kembali bekerja → bangunkan engine
             cx.emit(AppEvent::Navigated);
             cx.notify();
         }
@@ -158,6 +161,7 @@ impl AppState {
     pub fn set_active_panel(&mut self, p: PanelId, cx: &mut Context<Self>) {
         if self.active_panel != Some(p) {
             self.active_panel = Some(p);
+            crate::core::services::wake(cx); // berpindah halaman/panel = pengguna kembali bekerja → bangunkan engine
             cx.notify();
         }
     }
@@ -180,6 +184,7 @@ impl AppState {
         };
         if let Some(panel) = opened {
             self.active_panel = Some(panel); // panel yang baru dibuka dianggap yang sedang dipakai
+            crate::core::services::wake(cx); // berpindah halaman/panel = pengguna kembali bekerja → bangunkan engine
         }
         cx.emit(AppEvent::PanelsChanged);
         cx.notify();
