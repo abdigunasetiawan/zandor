@@ -24,7 +24,70 @@ fn is_live(s: &str) -> bool {
 /// Job yatim: proses engine/server MCP pemiliknya sudah mati (mis. Zandor ditutup paksa), sehingga berkas kontrol
 /// tidak akan pernah diproses. Aksinya dikerjakan langsung oleh UI.
 fn is_orphan(j: &Value) -> bool {
-    j["owner"].as_u64().is_none_or(|o| !crate::core::acp::host::pid_alive(o as u32))
+    // Job yang dijalankan ulang oleh UI dimiliki proses Zandor sendiri: dikelola langsung juga, bukan lewat berkas kontrol.
+    j["owner"].as_u64().is_none_or(|o| o as u32 == std::process::id() || !crate::core::acp::host::pid_alive(o as u32))
+}
+
+/// Jalankan ulang job yatim dari UI: perintah yang sama di cwd yang sama, log ditambahkan ke berkas log job,
+/// pemilik = proses Zandor (ikut dihentikan saat Zandor keluar). Status akhir ditulis saat proses selesai.
+fn restart_orphan(dir: &std::path::Path, id: &str) -> Result<(), String> {
+    use std::io::Write;
+    if !crate::jobs::valid_id(id) {
+        return Err("id job tidak valid".into());
+    }
+    let _ = stop_orphan(dir, id);
+    let file = dir.join(format!("{id}.json"));
+    let mut m: Value = serde_json::from_str(&std::fs::read_to_string(&file).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let command = m["command"].as_str().unwrap_or("").to_string();
+    let cwd = m["cwd"].as_str().unwrap_or("").to_string();
+    if command.is_empty() {
+        return Err("perintah job kosong".into());
+    }
+    let log_path = dir.join(format!("{id}.log"));
+    let mut log = std::fs::OpenOptions::new().create(true).append(true).open(&log_path).map_err(|e| e.to_string())?;
+    let restarts = m["restarts"].as_u64().unwrap_or(0) + 1;
+    let _ = writeln!(log, "
+[zandor] dijalankan ulang dari panel ({restarts})");
+    let mut cmd = if cfg!(windows) {
+        let mut c = std::process::Command::new(std::env::var("ComSpec").unwrap_or_else(|_| "cmd.exe".into()));
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            c.creation_flags(0x0800_0000).raw_arg(format!("/d /s /c \"{command}\""));
+        }
+        c
+    } else {
+        let mut c = std::process::Command::new("/bin/sh");
+        c.args(["-c", &command]);
+        c
+    };
+    if !cwd.is_empty() {
+        cmd.current_dir(&cwd);
+    }
+    let err = log.try_clone().map_err(|e| e.to_string())?;
+    let mut child = cmd.stdin(std::process::Stdio::null()).stdout(log).stderr(err).spawn().map_err(|e| e.to_string())?;
+    m["pid"] = child.id().into();
+    m["owner"] = std::process::id().into();
+    m["status"] = "running".into();
+    m["exitCode"] = Value::Null;
+    m["endedAt"] = Value::Null;
+    m["restarts"] = restarts.into();
+    std::fs::write(&file, m.to_string()).map_err(|e| e.to_string())?;
+    let (file, pid) = (file.clone(), child.id());
+    std::thread::spawn(move || {
+        let code = child.wait().ok().and_then(|s| s.code());
+        // Jangan menimpa status bila job sudah dijalankan ulang lagi (pid lain) atau dihentikan manual.
+        let Ok(text) = std::fs::read_to_string(&file) else { return };
+        let Ok(mut m) = serde_json::from_str::<Value>(&text) else { return };
+        if m["pid"].as_u64() != Some(pid as u64) || m["status"] != "running" {
+            return;
+        }
+        m["status"] = if code == Some(0) { "exited" } else { "failed" }.into();
+        m["exitCode"] = code.map(Value::from).unwrap_or(Value::Null);
+        m["endedAt"] = now_ms().into();
+        let _ = std::fs::write(&file, m.to_string());
+    });
+    Ok(())
 }
 
 fn now_ms() -> u64 {
@@ -141,7 +204,8 @@ impl JobsPanel {
         let r = match (orphan, action) {
             (true, "stop") => stop_orphan(&dir, &id),
             (true, "remove") => crate::jobs::forget(&dir, &id),
-            (true, _) => Err("job ini milik engine yang sudah berhenti; minta agent menjalankannya lagi".into()),
+            (true, "restart") => restart_orphan(&dir, &id),
+            (true, _) => Err(format!("aksi tidak dikenal: {action}")),
             _ => crate::jobs::control(&dir, &id, action),
         };
         if let Err(e) = r {
@@ -242,7 +306,7 @@ impl Render for JobsPanel {
             } else {
                 actions.child(icon_button(SharedString::from(format!("job-rm-{id}")), "close", i.t("jobs.remove")).size(ControlSize::Sm).on_click(cx.listener(move |s, _, _, cx| s.act(id2.clone(), "remove", cx))))
             };
-            if status != "lost" && !is_orphan(&j) {
+            {
                 actions = actions.child(icon_button(SharedString::from(format!("job-re-{id}")), "refresh", i.t("jobs.restart")).size(ControlSize::Sm).on_click(cx.listener(move |s, _, _, cx| s.act(id3.clone(), "restart", cx))));
             }
             // Latar hover dipasang pada SELURUH baris (termasuk ikon aksi), lembut (alpha), bukan hanya sisi kiri.
