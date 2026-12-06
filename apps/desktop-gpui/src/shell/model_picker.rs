@@ -2,8 +2,17 @@
 //! tab vertikal: Model (cari, Terakhir digunakan, Disematkan, semua provider — bisa dilipat), Uji (ping semua/per
 //! provider/per model; urut & kelompok), lalu satu tab per provider. Model tersembunyi di Pengaturan tidak tampil,
 //! kecuali yang sedang dipakai.
-use super::*;
+//!
+//! Komponen mandiri (`ModelPicker`) yang dipakai ulang di mana pun ada input model: composer chat, dialog Orkestrator,
+//! dst. Pemilik (host) menyetel `models`/`current`/`variant`, menggambar pemicunya sendiri, menempelkan
+//! [`ModelPicker::overlay`] di sebelah pemicu, dan berlangganan [`ModelPickerEvent`].
+use crate::core::chat_store::ChatStore;
 use crate::core::engine::{ModelOption, ModelRef};
+use crate::i18n::I18n;
+use crate::theme::{rem, Theme};
+use crate::ui::{icon, icon_button, ButtonVariant, ControlSize, IconSize, TextInput, TypeExt};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, EventEmitter, FontWeight, IntoElement, SharedString, Window};
+use std::collections::HashSet;
 use crate::core::model_prefs::{ModelPrefsStore, Ref};
 use crate::core::pings::{ping_label, PingState, PingStore};
 use crate::shell::widgets::{model_logo, model_logo_sized};
@@ -66,18 +75,40 @@ pub(super) fn group_rows(rows: Vec<(ModelOption, Option<PingState>)>, by: &str) 
     out
 }
 
-#[derive(Default)]
-pub(super) struct PickerState {
-    pub open: bool,
-    pub tab: String,
-    pub expanded: HashSet<String>,
-    pub folded: HashSet<String>,
-    pub sort: String,
-    pub group: String,
-    /// Daftar virtual tab Models (dibuat saat pertama dirender; di-reset bila jumlah entri berubah).
-    pub list: Option<gpui::ListState>,
-    pub ping_list: Option<gpui::ListState>,
+/// Peristiwa pemilih model untuk host.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ModelPickerEvent {
+    /// Model dipilih; `None` = opsi warisan (mis. "Sama dengan sesi utama").
+    Model(Option<ModelRef>),
+    /// Tingkat penalaran dipilih; `None` = bawaan provider. Popover sudah ditutup.
+    Variant(Option<String>),
+    /// Popover ditutup (klik di luar, Escape, Kelola provider).
+    Closed,
 }
+
+pub struct ModelPicker {
+    pub open: bool,
+    tab: String,
+    expanded: HashSet<String>,
+    folded: HashSet<String>,
+    sort: String,
+    group: String,
+    /// Daftar virtual tab Models (dibuat saat pertama dirender; di-reset bila jumlah entri berubah).
+    list: Option<gpui::ListState>,
+    ping_list: Option<gpui::ListState>,
+    search: Entity<TextInput>,
+    /// Semua model yang bisa dipilih (diisi host).
+    pub models: Vec<ModelOption>,
+    /// Model & varian yang sedang terpilih (diisi host).
+    pub current: Option<ModelRef>,
+    pub variant: Option<String>,
+    /// Opsi khusus sesi chat di kolom kanan: Kecepatan, Ultracode, Auto compact.
+    pub chat_options: bool,
+    /// Label opsi warisan di atas daftar (mis. "Sama dengan sesi utama"); `None` = tidak ada.
+    pub inherit: Option<String>,
+}
+
+impl EventEmitter<ModelPickerEvent> for ModelPicker {}
 
 /// Entri daftar tab Uji: hanya data; elemennya dibangun lazy oleh list virtual untuk baris yang terlihat.
 #[derive(Clone)]
@@ -112,14 +143,87 @@ enum MpEntry {
     Sec(&'static str, String, usize),
     Group(String, String, usize, bool),
     Row(ModelOption, bool, &'static str, bool),
+    Inherit(String),
 }
 
 /// Ambang auto compact tetap (token) di pemilih model; sama untuk model engine dan agent ACP.
 const COMPACT_TOKENS: [u64; 11] = [100_000, 128_000, 160_000, 200_000, 256_000, 300_000, 400_000, 512_000, 640_000, 800_000, 1_000_000];
 
-impl ChatPanel {
+impl ModelPicker {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let ph = cx.global::<I18n>().t("mp.search");
+        let search = cx.new(|cx| {
+            let mut ti = TextInput::new(cx, ph);
+            ti.bare = true;
+            // Escape disalurkan ke pemilih (menutup popover), bukan diteruskan lewat pohon aksi.
+            ti.intercept = true;
+            ti
+        });
+        cx.subscribe(&search, |_, _, _: &crate::ui::InputChanged, cx| cx.notify()).detach();
+        cx.subscribe(&search, |this, _, e: &crate::ui::InputNav, cx| {
+            if matches!(e, crate::ui::InputNav::Escape) {
+                this.close(cx);
+            }
+        })
+        .detach();
+        cx.observe(&crate::core::pings::PingStore::global(cx), |_, _, cx| cx.notify()).detach();
+        cx.observe(&ChatStore::global(cx), |_, _, cx| cx.notify()).detach();
+        Self {
+            open: false,
+            tab: "models".into(),
+            expanded: HashSet::new(),
+            folded: HashSet::new(),
+            sort: "status".into(),
+            group: "provider".into(),
+            list: None,
+            ping_list: None,
+            search,
+            models: vec![],
+            current: None,
+            variant: None,
+            chat_options: false,
+            inherit: None,
+        }
+    }
+
+    /// Model yang sedang terpilih dari daftar (bila ada).
+    pub fn current_option(&self) -> Option<&ModelOption> {
+        let r = self.current.as_ref()?;
+        self.models.iter().find(|m| m.provider_id == r.provider_id && m.model_id == r.model_id)
+    }
+
+    /// Buka popover: fokus ke kolom cari, grup provider model aktif terbuka.
+    pub fn show(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.open = true;
+        if let Some(r) = self.current.clone() {
+            self.expanded.insert(r.provider_id);
+        }
+        let fh = gpui::Focusable::focus_handle(self.search.read(cx), cx);
+        fh.focus(w, cx);
+        cx.notify();
+    }
+
+    pub fn toggle(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.open {
+            self.close(cx);
+        } else {
+            self.show(w, cx);
+        }
+    }
+
+    pub fn close(&mut self, cx: &mut Context<Self>) {
+        if !self.open {
+            return;
+        }
+        self.open = false;
+        self.tab = "models".into();
+        self.search.update(cx, |s, cx| s.set_text("", cx));
+        cx.emit(ModelPickerEvent::Closed);
+        cx.notify();
+    }
+
     fn visible_models(&self, cx: &App) -> Vec<ModelOption> {
-        let cur = self.chat.read(cx).model.clone();
+        let cur = self.current.clone();
         let prefs = ModelPrefsStore::global(cx);
         self.models
             .iter()
@@ -131,53 +235,25 @@ impl ChatPanel {
             .collect()
     }
 
-    pub(super) fn close_picker(&mut self, cx: &mut Context<Self>) {
-        self.picker.open = false;
-        self.picker.tab = "models".into();
-        self.mp_search.update(cx, |s, cx| s.set_text("", cx));
-        cx.notify();
-    }
-
-    /// Sesi aktif bila sesi anak orkestrator: pemilih model menampilkan & mengubah override sesi itu (ADR-086).
-    fn child_sid(&self, cx: &App) -> Option<String> {
-        let sid = self.current(cx).map(|c| c.1).filter(|s| !s.is_empty())?;
-        crate::core::orchestrator::OrchestratorStore::try_global(cx)?.read(cx).is_child(&sid).then_some(sid)
-    }
-
-    /// Model & varian yang ditampilkan pemilih: override sesi anak, atau pilihan global.
-    fn picker_model(&self, cx: &App) -> (Option<ModelRef>, Option<String>) {
-        let c = self.chat.read(cx);
-        match self.child_sid(cx) {
-            Some(sid) => c.effective_model(&sid),
-            None => (c.model.clone(), c.variant.clone()),
-        }
-    }
-
-    fn choose_model(&mut self, m: &ModelOption, cx: &mut Context<Self>) {
-        let r = ModelRef { provider_id: m.provider_id.clone(), model_id: m.model_id.clone() };
-        if let Some(sid) = self.child_sid(cx) {
-            self.chat.update(cx, |c, cx| c.set_session_model(&sid, Some((r, None)), cx));
-            cx.notify();
-            return;
-        }
-        let sid = self.current(cx).map(|c| c.1).filter(|s| !s.is_empty());
-        self.chat.update(cx, |c, cx| {
-            c.switch_model(sid.as_deref(), r, cx);
-            // Varian penalaran bersifat global: yang tidak dikenal model baru ditolak engine ("Variant unavailable"),
-            // jadi kembalikan ke bawaan provider.
-            if c.variant.as_ref().is_some_and(|v| !m.variants.contains(v)) {
-                c.set_variant(None, cx);
+    fn choose_model(&mut self, m: Option<&ModelOption>, cx: &mut Context<Self>) {
+        let r = m.map(|m| ModelRef { provider_id: m.provider_id.clone(), model_id: m.model_id.clone() });
+        self.current = r.clone();
+        if let Some(m) = m {
+            // Varian yang tidak dikenal model baru ditolak engine: kembalikan ke bawaan provider.
+            if self.variant.as_ref().is_some_and(|v| !m.variants.contains(v)) {
+                self.variant = None;
             }
-        });
+        }
+        cx.emit(ModelPickerEvent::Model(r));
         cx.notify();
     }
 
     /// Baris model (ModelRow): pilih, status ping, uji, sematkan.
     fn model_row(&self, t: &Theme, i: &I18n, m: &ModelOption, show_provider: bool, scope: &str, cx: &mut Context<Self>) -> AnyElement {
         let key = model_key(m);
-        let cur = self.picker_model(cx).0;
+        let cur = self.current.clone();
         let selected = cur.as_ref().is_some_and(|r| r.provider_id == m.provider_id && r.model_id == m.model_id);
-        let pinned = self.chat.read(cx).pinned_models.contains(&key);
+        let pinned = ChatStore::global(cx).read(cx).pinned_models.contains(&key);
         let ping = PingStore::global(cx).read(cx).get(&m.provider_id, &m.model_id).cloned();
         let id = format!("mrow-{scope}-{key}");
         let row_radius = t.inner_radius(rem::RADIUS_LG, rem::SPACE[1]);
@@ -196,7 +272,7 @@ impl ChatPanel {
                 .pr(t.space(1))
                 .py(t.space(1))
                 .cursor_pointer()
-                .on_click(cx.listener(move |s, _, _, cx| s.choose_model(&mc, cx)))
+                .on_click(cx.listener(move |s, _, _, cx| s.choose_model(Some(&mc), cx)))
                 .child(model_logo(t, cx, Some(&m.provider_id), Some(&m.model_id), &m.provider_name, false, &format!("{id}-logo")))
                 .child(
                     div()
@@ -248,13 +324,13 @@ impl ChatPanel {
                     .size(ControlSize::Sm)
                     .radius(btn_radius)
                     .pressed(pinned)
-                    .on_click(cx.listener(move |s, _, _, cx| s.chat.update(cx, |c, cx| c.toggle_model_pin(&r, cx)))),
+                    .on_click(move |_, _, cx| ChatStore::global(cx).update(cx, |c, cx| c.toggle_model_pin(&r, cx))),
             )
             .into_any_element()
     }
 
     fn section_head(&self, t: &Theme, id: &str, title: String, count: usize, cx: &mut Context<Self>) -> AnyElement {
-        let open = !self.picker.folded.contains(id);
+        let open = !self.folded.contains(id);
         let key = id.to_string();
         div()
             .pt(t.space(1))
@@ -271,8 +347,8 @@ impl ChatPanel {
                     .text_color(t.colors.fg_muted)
                     .hover(|s| s.text_color(t.colors.fg))
                     .on_click(cx.listener(move |s, _, _, cx| {
-                        if !s.picker.folded.remove(&key) {
-                            s.picker.folded.insert(key.clone());
+                        if !s.folded.remove(&key) {
+                            s.folded.insert(key.clone());
                         }
                         cx.notify();
                     }))
@@ -296,8 +372,8 @@ impl ChatPanel {
             .cursor_pointer()
             .hover(|s| s.bg(t.colors.hover))
             .on_click(cx.listener(move |s, _, _, cx| {
-                if !s.picker.expanded.remove(&gid) {
-                    s.picker.expanded.insert(gid.clone());
+                if !s.expanded.remove(&gid) {
+                    s.expanded.insert(gid.clone());
                 }
                 cx.notify();
             }))
@@ -317,9 +393,9 @@ impl ChatPanel {
     }
 
     fn picker_models_tab(&mut self, t: &Theme, i: &I18n, visible: &[ModelOption], groups: &[(String, String, Vec<ModelOption>)], cx: &mut Context<Self>) -> AnyElement {
-        let q = self.mp_search.read(cx).text().trim().to_lowercase();
+        let q = self.search.read(cx).text().trim().to_lowercase();
         let find = |k: &String| visible.iter().find(|m| model_key(m) == *k).filter(|m| matches(m, &q)).cloned();
-        let c = self.chat.read(cx);
+        let c = ChatStore::global(cx).read(cx);
         let recent: Vec<_> = c.recent_models.iter().filter_map(find).collect();
         let pinned: Vec<_> = c.pinned_models.iter().filter_map(find).collect();
         let shown: Vec<_> = groups
@@ -329,10 +405,13 @@ impl ChatPanel {
             .collect();
         // Entri datar → gpui::list: hanya yang terlihat dirender (grup provider bisa ratusan model).
         let mut entries: Vec<MpEntry> = vec![];
+        if let Some(label) = self.inherit.clone().filter(|l| q.is_empty() || l.to_lowercase().contains(&q)) {
+            entries.push(MpEntry::Inherit(label));
+        }
         if recent.is_empty() && pinned.is_empty() && shown.is_empty() {
             entries.push(MpEntry::Empty);
         }
-        let open = |id: &str| !self.picker.folded.contains(id);
+        let open = |id: &str| !self.folded.contains(id);
         if !pinned.is_empty() {
             entries.push(MpEntry::Sec("pinned", i.t("mp.pinned"), pinned.len()));
             if open("pinned") {
@@ -349,7 +428,7 @@ impl ChatPanel {
             entries.push(MpEntry::Sec("all", i.t("mp.all"), shown.len()));
             if open("all") {
                 for (id, name, ms) in shown {
-                    let is_open = !q.is_empty() || self.picker.expanded.contains(&id);
+                    let is_open = !q.is_empty() || self.expanded.contains(&id);
                     entries.push(MpEntry::Group(id, name, ms.len(), is_open));
                     if is_open {
                         entries.extend(ms.into_iter().map(|m| MpEntry::Row(m, false, "all", true)));
@@ -357,7 +436,7 @@ impl ChatPanel {
                 }
             }
         }
-        let state = match &self.picker.list {
+        let state = match &self.list {
             Some(l) if l.item_count() == entries.len() => {
                 l.remeasure();
                 l.clone()
@@ -368,7 +447,7 @@ impl ChatPanel {
             }
             None => {
                 let l = gpui::ListState::new(entries.len(), gpui::ListAlignment::Top, gpui::px(200.));
-                self.picker.list = Some(l.clone());
+                self.list = Some(l.clone());
                 l
             }
         };
@@ -380,6 +459,7 @@ impl ChatPanel {
                 let t = cx.global::<Theme>().clone();
                 let i = cx.global::<I18n>().clone();
                 match e {
+                    MpEntry::Inherit(label) => div().w_full().pb(t.space(1)).child(this.inherit_row(&t, &label, cx)).into_any_element(),
                     MpEntry::Empty => crate::ui::empty_state("bot", "", i.t("mp.none")).compact(true).into_any_element(),
                     MpEntry::Sec(id, title, n) => this.section_head(&t, id, title, n, cx),
                     MpEntry::Group(id, name, n, o) => this.group_head(&t, &id, &name, n, o, cx),
@@ -395,7 +475,7 @@ impl ChatPanel {
             .gap(t.space(2))
             .size_full()
             .child(
-                crate::ui::search_box(self.mp_search.clone())
+                crate::ui::search_box(self.search.clone())
                     .radius_rem(rem::inner_radius_rem(rem::RADIUS_LG, rem::SPACE[1]))
                     .bg(t.colors.surface),
             )
@@ -405,7 +485,7 @@ impl ChatPanel {
 
     fn picker_ping_tab(&mut self, t: &Theme, i: &I18n, visible: &[ModelOption], cx: &mut Context<Self>) -> AnyElement {
         let pings = PingStore::global(cx).read(cx).pings.clone();
-        let q = self.mp_search.read(cx).text().trim().to_lowercase();
+        let q = self.search.read(cx).text().trim().to_lowercase();
         let mut rows: Vec<(ModelOption, Option<PingState>)> =
             visible.iter().filter(|m| matches(m, &q)).map(|m| (m.clone(), pings.get(&crate::core::pings::ping_key(&m.provider_id, &m.model_id)).cloned())).collect();
         let (mut ok, mut bad, mut pending, mut todo) = (0, 0, 0, 0);
@@ -417,7 +497,7 @@ impl ChatPanel {
                 _ => bad += 1,
             }
         }
-        sort_rows(&mut rows, &self.picker.sort);
+        sort_rows(&mut rows, &self.sort);
         let all: Vec<(String, String)> = rows.iter().map(|(m, _)| (m.provider_id.clone(), m.model_id.clone())).collect();
         let run = ping_run;
         let sorts = ["status", "name", "provider", "latency"]
@@ -443,22 +523,22 @@ impl ChatPanel {
                     .label(i.tp("mp.ping.all", &[("n", &all.len().to_string())]))
                     .on_click(run(all.clone())),
             )
-            .child(crate::ui::select("mping-sort", sorts, self.picker.sort.clone()).on_change(move |v, _, cx| {
+            .child(crate::ui::select("mping-sort", sorts, self.sort.clone()).on_change(move |v, _, cx| {
                 me.update(cx, |s, cx| {
-                    s.picker.sort = v.to_string();
+                    s.sort = v.to_string();
                     cx.notify();
                 })
                 .ok();
             }))
-            .child(crate::ui::select("mping-group", groups_sel, self.picker.group.clone()).on_change(move |v, _, cx| {
+            .child(crate::ui::select("mping-group", groups_sel, self.group.clone()).on_change(move |v, _, cx| {
                 me2.update(cx, |s, cx| {
-                    s.picker.group = v.to_string();
+                    s.group = v.to_string();
                     cx.notify();
                 })
                 .ok();
             }));
         let summary = i.tp("mp.ping.summary", &[("ok", &ok.to_string()), ("bad", &bad.to_string()), ("todo", &(todo + pending).to_string()), ("na", "0")]);
-        let group_by = self.picker.group.clone();
+        let group_by = self.group.clone();
         // Hanya data ringan yang disusun per render; elemen (logo, tombol, tooltip) dibangun lazy untuk baris yang terlihat.
         let mut items: Vec<PingItem> = vec![];
         for (gid, rs) in group_rows(rows, &group_by) {
@@ -474,7 +554,7 @@ impl ChatPanel {
             items.extend(rs.into_iter().map(|(m, st)| PingItem::Row(m, st)));
         }
         let n = items.len();
-        let state = match &self.picker.ping_list {
+        let state = match &self.ping_list {
             Some(l) if l.item_count() == n => {
                 l.remeasure();
                 l.clone()
@@ -485,7 +565,7 @@ impl ChatPanel {
             }
             None => {
                 let l = gpui::ListState::new(n, gpui::ListAlignment::Top, gpui::px(200.));
-                self.picker.ping_list = Some(l.clone());
+                self.ping_list = Some(l.clone());
                 l
             }
         };
@@ -507,7 +587,7 @@ impl ChatPanel {
             .gap(t.space(2))
             .size_full()
             .child(
-                crate::ui::search_box(self.mp_search.clone())
+                crate::ui::search_box(self.search.clone())
                     .radius_rem(rem::inner_radius_rem(rem::RADIUS_LG, rem::SPACE[1]))
                     .bg(t.colors.surface),
             )
@@ -613,14 +693,14 @@ impl ChatPanel {
         let sub = format!("{kind} · {}", i.tp("mp.provider.models", &[("n", &models.len().to_string())]));
         let ids: Vec<(String, String)> = models.iter().map(|m| (m.provider_id.clone(), m.model_id.clone())).collect();
         // Virtual: provider bisa punya ratusan model (mis. 831); hanya baris yang terlihat yang dirender.
-        let q = self.mp_search.read(cx).text().trim().to_lowercase();
+        let q = self.search.read(cx).text().trim().to_lowercase();
         let rows: std::rc::Rc<Vec<ModelOption>> = std::rc::Rc::new(models.iter().filter(|m| matches(m, &q)).cloned().collect());
         let pinned: Vec<ModelOption> = {
-            let keys = &self.chat.read(cx).pinned_models;
+            let keys = &ChatStore::global(cx).read(cx).pinned_models;
             keys.iter().filter_map(|k| rows.iter().find(|m| model_key(m) == *k).cloned()).collect()
         };
         let pin_sec_id = format!("prov-pin-{id}");
-        let pin_open = !self.picker.folded.contains(&pin_sec_id);
+        let pin_open = !self.folded.contains(&pin_sec_id);
         let pinned_block = (!pinned.is_empty()).then(|| {
             let mut box_el = div()
                 .flex()
@@ -688,7 +768,7 @@ impl ChatPanel {
                     ),
             )
             .child(
-                crate::ui::search_box(self.mp_search.clone())
+                crate::ui::search_box(self.search.clone())
                     .radius_rem(rem::inner_radius_rem(rem::RADIUS_LG, rem::SPACE[1]))
                     .bg(t.colors.surface),
             )
@@ -700,7 +780,7 @@ impl ChatPanel {
 
     /// Kolom 3 popover: pemilih tingkat reasoning (varian) untuk model aktif.
     fn picker_reasoning_col(&self, t: &Theme, i: &I18n, current: Option<&ModelOption>, cx: &mut Context<Self>) -> AnyElement {
-        let active_var = self.picker_model(cx).1.unwrap_or_default();
+        let active_var = self.variant.clone().unwrap_or_default();
         let vars = current.map(|m| m.variants.clone()).unwrap_or_default();
         let def_var = current.and_then(|m| m.default_variant.clone());
         // Tanpa pilihan eksplisit, yang terpilih = bawaan provider (bila ada).
@@ -716,7 +796,9 @@ impl ChatPanel {
             .child(div().flex_none().typo(t, crate::theme::LABEL).text_color(t.colors.fg_muted).child(i.t("chat.variant")))
             .children(current.map(|m| div().min_w_0().small(t).text_color(t.colors.fg_subtle).truncate().child(m.name.clone())));
 
-        let body: AnyElement = if vars.is_empty() {
+        let body: AnyElement = if current.is_none() && self.inherit.is_some() {
+            div().pt(t.space(2)).small(t).text_color(t.colors.fg_subtle).child(i.t("mp.variant.inherit")).into_any_element()
+        } else if vars.is_empty() {
             div()
                 .pt(t.space(2))
                 .small(t)
@@ -755,11 +837,9 @@ impl ChatPanel {
                         .when(selected, |d| d.bg(t.colors.active))
                         .on_click(cx.listener(move |s, _, _, cx| {
                             let v = (!v_click.is_empty()).then(|| v_click.clone());
-                            match (s.child_sid(cx), s.picker_model(cx).0) {
-                                (Some(sid), Some(m)) => s.chat.update(cx, |c, cx| c.set_session_model(&sid, Some((m, v)), cx)),
-                                _ => s.chat.update(cx, |c, cx| c.set_variant(v, cx)),
-                            }
-                            s.close_picker(cx);
+                            s.variant = v.clone();
+                            cx.emit(ModelPickerEvent::Variant(v));
+                            s.close(cx);
                         }))
                         .child(div().min_w_0().truncate().child(label))
                         .child(
@@ -775,8 +855,7 @@ impl ChatPanel {
                 .into_any_element()
         };
 
-        let extras = self.picker_extras(t, i, current, cx);
-        let compact = self.picker_auto_compact(t, i, current, cx);
+        let (extras, compact) = if self.chat_options { (self.picker_extras(t, i, current, cx), self.picker_auto_compact(t, i, current, cx)) } else { (vec![], None) };
         div()
             .flex()
             .flex_col()
@@ -827,14 +906,14 @@ impl ChatPanel {
     /// Opsi tambahan yang dilaporkan agent ACP untuk model ini (Fast mode, Ultracode). Tidak tampil bila agent tidak
     /// pernah melaporkannya untuk model tersebut.
     fn picker_extras(&self, t: &Theme, i: &I18n, current: Option<&ModelOption>, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let (Some(m), Some(r)) = (current, self.picker_model(cx).0) else { return vec![] };
+        let (Some(m), Some(r)) = (current, self.current.clone()) else { return vec![] };
         let mut out = vec![];
         for ex in m.extras.clone() {
             let speed = ex.category == "speed";
             let ultra = ex.id == "ultracode";
             let title = if speed { i.t("mp.speed") } else if ultra { i.t("mp.ultracode") } else { ex.name.clone() };
             let note = if speed { i.t("mp.speed.desc") } else if ultra { i.t("mp.ultracode.desc") } else { ex.description.clone() };
-            let chosen = self.chat.read(cx).model_extra(&r, &ex.id).map(str::to_string).unwrap_or_else(|| ex.current.clone());
+            let chosen = ChatStore::global(cx).read(cx).model_extra(&r, &ex.id).map(str::to_string).unwrap_or_else(|| ex.current.clone());
             let mut sec = Self::picker_section(t, title, Some(note).filter(|n| !n.is_empty()));
             for (val, name) in ex.values.clone() {
                 let label = match (speed || ultra, val.as_str()) {
@@ -846,7 +925,8 @@ impl ChatPanel {
                 };
                 let (r2, id2, v2) = (r.clone(), ex.id.clone(), val.clone());
                 sec = sec.child(Self::picker_opt_row(t, format!("mpx-{}-{val}", ex.id), label, chosen == val, cx, move |s, cx| {
-                    s.chat.update(cx, |c, cx| c.set_model_extra(&r2, &id2, &v2, cx));
+                    let _ = s;
+                    ChatStore::global(cx).update(cx, |c, cx| c.set_model_extra(&r2, &id2, &v2, cx));
                 }));
             }
             out.push(sec.into_any_element());
@@ -857,7 +937,7 @@ impl ChatPanel {
     /// Auto compact untuk model terpilih. Model engine: ambang dari Pengaturan (berlaku untuk semua model engine) dengan
     /// jumlah token dihitung dari batas konteks model ini. Agent ACP meringkas konteksnya sendiri, jadi hanya diberi keterangan.
     fn picker_auto_compact(&self, t: &Theme, i: &I18n, current: Option<&ModelOption>, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (m, r) = (current?, self.picker_model(cx).0?);
+        let (m, r) = (current?, self.current.clone()?);
         let acp = crate::core::acp::is_acp_provider(&m.provider_id);
         let (on, at, max) = {
             let s = crate::core::settings::SettingsStore::global(cx).read(cx);
@@ -866,7 +946,7 @@ impl ChatPanel {
         let limit = crate::core::context_policy::effective_limit(m.context_limit, max);
         let loc = i.locale == crate::i18n::Locale::Id;
         let fmt = |n: f64| crate::core::usage::format_tokens(n, loc);
-        let chosen = self.chat.read(cx).compact_tokens_for(&r);
+        let chosen = ChatStore::global(cx).read(cx).compact_tokens_for(&r);
         let note = match limit {
             Some(l) => i.tp("mp.autoCompact.limit", &[("tokens", &fmt(l as f64))]),
             None => i.t("mp.autoCompact.noLimit"),
@@ -896,46 +976,47 @@ impl ChatPanel {
         for (id, label, val) in rows {
             let r2 = r.clone();
             sec = sec.child(Self::picker_opt_row(t, id, label, chosen == val, cx, move |s, cx| {
-                s.chat.update(cx, |c, cx| c.set_compact_tokens(&r2, val, cx));
+                let _ = s;
+                ChatStore::global(cx).update(cx, |c, cx| c.set_compact_tokens(&r2, val, cx));
             }));
         }
         Some(sec.into_any_element())
     }
 
-    /// Pemicu + popover pemilih model.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn model_picker(&mut self, t: &Theme, i: &I18n, compact: bool, max_w_rem: f32, viewport_h: gpui::Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // Engine mati/daftar belum termuat: pemicu tetap tampil (nonaktif) agar tidak hilang dari composer.
-        let no_models = self.models.is_empty();
-        let (cur_ref, cur_var) = self.picker_model(cx);
-        let current = cur_ref.as_ref().and_then(|r| self.models.iter().find(|m| m.provider_id == r.provider_id && m.model_id == r.model_id)).cloned();
-        let cur_name = current.as_ref().map(|m| m.name.clone()).unwrap_or_else(|| i.t("chat.model"));
-        // Varian penalaran efektif: pilihan pengguna, atau bawaan provider.
-        let reasoning = cur_var.filter(|v| !v.is_empty()).or_else(|| current.as_ref().and_then(|m| m.default_variant.clone()));
-        let trigger = crate::ui::button("chat-model")
-            .size(ControlSize::Sm)
-            .variant(ButtonVariant::Ghost)
-            .round(true)
-            .tooltip_text(i.tp("mp.open", &[("name", &cur_name)]))
-            .disabled(no_models)
-            .child(model_logo(t, cx, current.as_ref().map(|m| m.provider_id.as_str()), current.as_ref().map(|m| m.model_id.as_str()), current.as_ref().map(|m| m.provider_name.as_str()).unwrap_or(""), false, "mp-trigger"))
-            .when(!compact, |b| b.child(div().max_w(t.rem(max_w_rem)).truncate().font_family(t.font_code.clone()).child(cur_name)))
-            .when_some(reasoning.filter(|_| !compact), |b, v| b.child(div().flex_none().text_color(t.colors.fg_subtle).child(v)))
-            .on_click(cx.listener(|s, _, w, cx| {
-                if s.picker.open {
-                    s.close_picker(cx);
-                } else {
-                    s.picker.open = true;
-                    if let Some(r) = s.chat.read(cx).model.clone() {
-                        s.picker.expanded.insert(r.provider_id);
-                    }
-                    let fh = gpui::Focusable::focus_handle(s.mp_search.read(cx), cx);
-                    fh.focus(w, cx);
-                    cx.notify();
-                }
-            }));
-        let mut root = div().relative().child(trigger);
-        if self.picker.open {
+    /// Baris opsi warisan (mis. "Sama dengan sesi utama"), terpilih bila belum ada model.
+    fn inherit_row(&self, t: &Theme, label: &str, cx: &mut Context<Self>) -> AnyElement {
+        let selected = self.current.is_none();
+        div()
+            .id("mrow-inherit")
+            .w_full()
+            .min_h(t.rem(rem::CONTROL_MD))
+            .flex()
+            .items_center()
+            .gap(t.space(2))
+            .px(t.space(2))
+            .rounded(t.inner_radius(rem::RADIUS_LG, rem::SPACE[1]))
+            .cursor_pointer()
+            .when(selected, |d| d.bg(t.colors.active))
+            .when(!selected, |d| d.hover(|s| s.bg(t.colors.hover)))
+            .on_click(cx.listener(|s, _, _, cx| s.choose_model(None, cx)))
+            .child(icon("link").size(IconSize::Sm).color(t.colors.fg_muted))
+            .child(div().flex_1().min_w_0().truncate().child(label.to_string()))
+            .when(selected, |d| d.child(icon("check").size(IconSize::Sm).color(t.colors.focus)))
+            .into_any_element()
+    }
+
+    /// Popover pemilih (tanpa pemicu). Host menaruhnya di `div().relative()` bersama pemicunya; `above` = di atas
+    /// pemicu rata kanan (composer), selain itu di bawah pemicu rata kanan (formulir).
+    pub fn overlay(&mut self, above: bool, viewport_h: gpui::Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.open {
+            return None;
+        }
+        let t = cx.global::<Theme>().clone();
+        let i = cx.global::<I18n>().clone();
+        let (t, i) = (&t, &i);
+        let current = self.current_option().cloned();
+        let root;
+        {
             let visible = self.visible_models(cx);
             let mut groups: Vec<(String, String, Vec<ModelOption>)> = vec![];
             for m in &visible {
@@ -945,7 +1026,7 @@ impl ChatPanel {
                 }
             }
             groups.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
-            let tab = if self.picker.tab.is_empty() { "models".to_string() } else { self.picker.tab.clone() };
+            let tab = if self.tab.is_empty() { "models".to_string() } else { self.tab.clone() };
             let panel = if tab == "ping" {
                 self.picker_ping_tab(t, i, &visible, cx)
             } else if let Some((id, name, ms)) = tab.strip_prefix("p:").and_then(|p| groups.iter().find(|g| g.0 == p)) {
@@ -975,8 +1056,8 @@ impl ChatPanel {
                     .on_click(move |_, w, cx| {
                         let v = val.clone();
                         me.update(cx, |s, cx| {
-                            s.picker.tab = v;
-                            let fh = gpui::Focusable::focus_handle(s.mp_search.read(cx), cx);
+                            s.tab = v;
+                            let fh = gpui::Focusable::focus_handle(s.search.read(cx), cx);
                             fh.focus(w, cx);
                             cx.notify();
                         })
@@ -1033,7 +1114,7 @@ impl ChatPanel {
                 .gap(t.space(2))
                 .occlude()
                 .on_mouse_down_out(move |_, _, cx| {
-                    me2.update(cx, |s, cx| s.close_picker(cx)).ok();
+                    me2.update(cx, |s, cx| s.close(cx)).ok();
                 })
                 .child(
                     div()
@@ -1048,19 +1129,22 @@ impl ChatPanel {
                 .child(
                     div().flex().justify_end().pt(t.space(1)).border_t_1().border_color(t.colors.border).child(
                         crate::ui::button("mp-manage").size(ControlSize::Sm).label(i.t("mp.manage")).on_click(move |_, _, cx| {
-                            me3.update(cx, |s, cx| {
-                                s.close_picker(cx);
-                                s.app.update(cx, |a, cx| a.push("/settings/models", cx));
-                            })
-                            .ok();
+                            me3.update(cx, |s, cx| s.close(cx)).ok();
+                            crate::shell::state::AppState::global(cx).update(cx, |a, cx| a.push("/settings/models", cx));
                         }),
                     ),
                 );
-            // `anchored()` tanpa posisi memakai posisi statis anaknya (di bawah pemicu, sisi kiri). Pembungkus tanpa lebar di
-            // pojok kanan atas pemicu menjadikan itu titik tambatnya: popover rata kanan, tepat di atas pemicu.
-            root = root.child(div().absolute().top_0().right_0().child(
-                crate::ui::overlay_deferred(gpui::anchored().anchor(gpui::Anchor::BottomRight).snap_to_window_with_margin(gpui::px(8.)).child(div().mb(t.space(1)).child(pop))).with_priority(65),
-            ));
+            // `anchored()` tanpa posisi memakai posisi statis anaknya. Pembungkus tanpa lebar di pojok kanan atas
+            // (di atas pemicu) atau kanan bawah (di bawah pemicu) menjadikan itu titik tambatnya: popover rata kanan.
+            root = if above {
+                div().absolute().top_0().right_0().child(
+                    crate::ui::overlay_deferred(gpui::anchored().anchor(gpui::Anchor::BottomRight).snap_to_window_with_margin(gpui::px(8.)).child(div().mb(t.space(1)).child(pop))).with_priority(65),
+                )
+            } else {
+                div().absolute().bottom_0().right_0().child(
+                    crate::ui::overlay_deferred(gpui::anchored().anchor(gpui::Anchor::TopRight).snap_to_window_with_margin(gpui::px(8.)).child(div().mt(t.space(1)).child(pop))).with_priority(90),
+                )
+            };
         }
         Some(root.into_any_element())
     }

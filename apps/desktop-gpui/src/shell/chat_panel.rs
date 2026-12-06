@@ -35,8 +35,6 @@ mod next_steps_card;
 pub(crate) mod chat_parts;
 #[path = "prompt_dock.rs"]
 mod prompt_dock;
-#[path = "model_picker.rs"]
-mod model_picker;
 #[path = "composer_info.rs"]
 mod composer_info;
 #[path = "chat_tabs.rs"]
@@ -155,7 +153,7 @@ pub struct ChatPanel {
     /// Dialog Rewind yang terbuka.
     rewind: Option<rewind_dialog::RewindDialog>,
     pins_open: bool,
-    picker: model_picker::PickerState,
+    mp: Entity<super::model_picker::ModelPicker>,
     info_open: bool,
     info_other_quotas: bool,
     info_session_detail: bool,
@@ -164,7 +162,6 @@ pub struct ChatPanel {
     /// Galeri gambar giliran asisten (path absolut) + indeks yang sedang ditampilkan di popup pratinjau.
     gallery: Vec<String>,
     gallery_idx: usize,
-    mp_search: Entity<TextInput>,
     voice_devices: Vec<crate::voice::AudioInput>,
     voice_device: String,
     voice_run: Option<VoiceRun>,
@@ -289,21 +286,13 @@ impl ChatPanel {
             cx.notify();
         })
         .detach();
-        let mp_ph = cx.global::<I18n>().t("mp.search");
-        let mp_search = cx.new(|cx| {
-            let mut ti = TextInput::new(cx, mp_ph);
-            ti.bare = true;
-            // Escape disalurkan ke panel (menutup popover model), bukan diteruskan lewat pohon aksi.
-            ti.intercept = true;
-            ti
+        let mp = cx.new(|cx| {
+            let mut p = super::model_picker::ModelPicker::new(cx);
+            p.chat_options = true;
+            p
         });
-        cx.subscribe(&mp_search, |_, _, _: &crate::ui::InputChanged, cx| cx.notify()).detach();
-        cx.subscribe(&mp_search, |this, _, e: &crate::ui::InputNav, cx| {
-            if matches!(e, crate::ui::InputNav::Escape) {
-                this.close_picker(cx);
-            }
-        })
-        .detach();
+        cx.observe(&mp, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&mp, |this, _, e: &super::model_picker::ModelPickerEvent, cx| this.on_model_picked(e, cx)).detach();
         cx.observe(&crate::core::pings::PingStore::global(cx), |_, _, cx| cx.notify()).detach();
         cx.subscribe(&input, |this, _, e: &crate::ui::InputNav, cx| this.on_nav(*e, cx)).detach();
         cx.subscribe(&input, |this, _, _: &crate::ui::InputChanged, cx| {
@@ -385,8 +374,7 @@ impl ChatPanel {
             msg_menu: None,
             rewind: None,
             pins_open: false,
-            picker: model_picker::PickerState { tab: "models".into(), sort: "status".into(), group: "provider".into(), ..Default::default() },
-            mp_search,
+            mp,
             info_open: false,
             info_other_quotas: false,
             info_session_detail: false,
@@ -484,6 +472,83 @@ impl ChatPanel {
             );
         }
         row
+    }
+
+    /// Sesi aktif bila sesi anak orkestrator: pemilih model menampilkan & mengubah override sesi itu (ADR-086).
+    fn child_sid(&self, cx: &App) -> Option<String> {
+        let sid = self.current(cx).map(|c| c.1).filter(|s| !s.is_empty())?;
+        crate::core::orchestrator::OrchestratorStore::try_global(cx)?.read(cx).is_child(&sid).then_some(sid)
+    }
+
+    /// Model & varian yang ditampilkan pemilih: override sesi anak, atau pilihan global.
+    fn picker_model(&self, cx: &App) -> (Option<crate::core::engine::ModelRef>, Option<String>) {
+        let c = self.chat.read(cx);
+        match self.child_sid(cx) {
+            Some(sid) => c.effective_model(&sid),
+            None => (c.model.clone(), c.variant.clone()),
+        }
+    }
+
+    fn on_model_picked(&mut self, e: &super::model_picker::ModelPickerEvent, cx: &mut Context<Self>) {
+        use super::model_picker::ModelPickerEvent as E;
+        match e {
+            E::Model(Some(r)) => {
+                let r = r.clone();
+                if let Some(sid) = self.child_sid(cx) {
+                    self.chat.update(cx, |c, cx| c.set_session_model(&sid, Some((r, None)), cx));
+                } else {
+                    let sid = self.current(cx).map(|c| c.1).filter(|s| !s.is_empty());
+                    let vars = self.models.iter().find(|m| m.provider_id == r.provider_id && m.model_id == r.model_id).map(|m| m.variants.clone()).unwrap_or_default();
+                    self.chat.update(cx, |c, cx| {
+                        c.switch_model(sid.as_deref(), r, cx);
+                        // Varian penalaran bersifat global: yang tidak dikenal model baru ditolak engine ("Variant
+                        // unavailable"), jadi kembalikan ke bawaan provider.
+                        if c.variant.as_ref().is_some_and(|v| !vars.contains(v)) {
+                            c.set_variant(None, cx);
+                        }
+                    });
+                }
+            }
+            E::Variant(v) => {
+                let v = v.clone();
+                match (self.child_sid(cx), self.picker_model(cx).0) {
+                    (Some(sid), Some(m)) => self.chat.update(cx, |c, cx| c.set_session_model(&sid, Some((m, v)), cx)),
+                    _ => self.chat.update(cx, |c, cx| c.set_variant(v, cx)),
+                }
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    /// Pemicu pemilih model di composer + popover-nya (komponen `ModelPicker`).
+    fn model_picker(&mut self, t: &Theme, i: &I18n, compact: bool, max_w_rem: f32, viewport_h: gpui::Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (cur_ref, cur_var) = self.picker_model(cx);
+        let models = self.models.clone();
+        self.mp.update(cx, |p, _| {
+            p.models = models;
+            p.current = cur_ref;
+            p.variant = cur_var.clone();
+        });
+        // Engine mati/daftar belum termuat: pemicu tetap tampil (nonaktif) agar tidak hilang dari composer.
+        let no_models = self.models.is_empty();
+        let current = self.mp.read(cx).current_option().cloned();
+        let cur_name = current.as_ref().map(|m| m.name.clone()).unwrap_or_else(|| i.t("chat.model"));
+        // Varian penalaran efektif: pilihan pengguna, atau bawaan provider.
+        let reasoning = cur_var.filter(|v| !v.is_empty()).or_else(|| current.as_ref().and_then(|m| m.default_variant.clone()));
+        let mp = self.mp.clone();
+        let trigger = crate::ui::button("chat-model")
+            .size(ControlSize::Sm)
+            .variant(ButtonVariant::Ghost)
+            .round(true)
+            .tooltip_text(i.tp("mp.open", &[("name", &cur_name)]))
+            .disabled(no_models)
+            .child(crate::shell::widgets::model_logo(t, cx, current.as_ref().map(|m| m.provider_id.as_str()), current.as_ref().map(|m| m.model_id.as_str()), current.as_ref().map(|m| m.provider_name.as_str()).unwrap_or(""), false, "mp-trigger"))
+            .when(!compact, |b| b.child(div().max_w(t.rem(max_w_rem)).truncate().font_family(t.font_code.clone()).child(cur_name)))
+            .when_some(reasoning.filter(|_| !compact), |b, v| b.child(div().flex_none().text_color(t.colors.fg_subtle).child(v)))
+            .on_click(move |_, w, cx| mp.update(cx, |p, cx| p.toggle(w, cx)));
+        let pop = self.mp.update(cx, |p, cx| p.overlay(true, viewport_h, cx));
+        Some(div().relative().child(trigger).children(pop).into_any_element())
     }
 
     fn current(&self, cx: &App) -> Option<(String, String, String, String)> {
@@ -1042,7 +1107,7 @@ fn user_msg(t: &Theme, i: &I18n, m: &ChatMessage, dir: &str, id: SharedString, t
     let short = created.map(|d| d.format("%-d %b %H.%M").to_string()).unwrap_or_default();
     let full = created.map(|d| d.format("%A, %-d %B %Y %H.%M.%S %Z").to_string()).unwrap_or_default();
     let att_count = attachments.len();
-    let multi_col = att_count >= 3;
+    let multi_col = att_count >= 2;
     let mut bubble = div()
         .max_w_full()
         .when(multi_col, |d| d.w_full())
@@ -1051,28 +1116,45 @@ fn user_msg(t: &Theme, i: &I18n, m: &ChatMessage, dir: &str, id: SharedString, t
         .rounded(t.rem(rem::RADIUS_LG))
         .bg(bubble_bg);
     if !attachments.is_empty() {
+        // Kartu lampiran dengan pratinjau: 3 kolom, maksimal 3 baris (9 kartu) terlihat; selebihnya digulir.
         let cols = att_count.min(3) as u16;
-        let mut chips = div().grid().grid_cols(cols).w_full().min_w_0().gap(t.space(1)).when(!text.is_empty(), |d| d.mb(t.space(2)));
+        let (thumb_h, name_h, gap) = (4.5_f32, 1.75_f32, rem::SPACE[1]);
+        let card_h = thumb_h + name_h;
+        let card_r = t.rem(rem::RADIUS_MD);
+        let mut grid = div().grid().grid_cols(cols).w_full().min_w_0().gap(t.rem(gap));
         for (idx, (name, target)) in attachments.into_iter().enumerate() {
             let tip = if target.is_some() { i.tp("doc.open", &[("name", &name)]) } else { name.clone() };
-            let chip = div()
+            let lower = name.to_lowercase();
+            let ext = lower.rsplit_once('.').map(|(_, e)| e.to_string()).unwrap_or_default();
+            let local = target.clone().filter(|p| std::path::Path::new(p).is_file());
+            let is_img = matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" | "ico");
+            let thumb: AnyElement = match (&local, ext.as_str()) {
+                (Some(p), _) if is_img => gpui::img(std::path::PathBuf::from(p)).size_full().object_fit(gpui::ObjectFit::Cover).into_any_element(),
+                (Some(p), "pdf") => {
+                    let src = p.clone();
+                    let fallback = crate::shell::file_icons::file_type_icon(t, &name, false, false, rem::ICON_LG);
+                    gpui::img(gpui::ImageSource::Custom(std::sync::Arc::new(move |w: &mut Window, cx: &mut App| w.use_asset::<PdfThumb>(&src, cx))))
+                        .size_full()
+                        .object_fit(gpui::ObjectFit::Cover)
+                        .with_fallback(move || div().into_any_element())
+                        .into_any_element()
+                        .pipe_or(fallback)
+                }
+                _ => crate::shell::file_icons::file_type_icon(t, &name, false, false, rem::ICON_LG),
+            };
+            let card = div()
                 .id(SharedString::from(format!("{id}-att-{idx}")))
                 .flex()
-                .items_center()
-                .gap(t.space(1))
-                .w_full()
+                .flex_col()
                 .min_w_0()
+                .h(t.rem(card_h))
+                .rounded(card_r)
                 .overflow_hidden()
-                .h(t.rem(rem::CONTROL_SM))
-                .px(t.space(2))
-                .rounded_full()
                 .bg(t.colors.surface)
                 .border_1()
                 .border_color(t.colors.border_soft)
-                .text_size(t.rem(t.ty(crate::theme::SMALL).size))
-                .text_color(t.colors.fg)
                 .cursor_pointer()
-                .hover(|s| s.bg(t.colors.hover))
+                .hover(|s| s.border_color(t.colors.border))
                 .tooltip(crate::ui::tooltip::text_tooltip(tip.into()))
                 .on_click(move |_, _, cx| match &target {
                     Some(p) if std::path::Path::new(p).is_file() => {
@@ -1087,11 +1169,27 @@ fn user_msg(t: &Theme, i: &I18n, m: &ChatMessage, dir: &str, id: SharedString, t
                         crate::ui::Toasts::show(crate::ui::ToastInput { tone: crate::ui::ToastTone::Warning, ..crate::ui::ToastInput::new(title) }, cx);
                     }
                 })
-                .child(crate::shell::file_icons::file_type_icon(t, &name, false, false, rem::ICON_SM))
-                .child(div().flex_1().min_w_0().truncate().child(name));
-            chips = chips.child(chip);
+                .child(div().flex().flex_none().items_center().justify_center().w_full().h(t.rem(thumb_h)).overflow_hidden().bg(t.colors.hover).child(thumb))
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(t.space(1))
+                        .h(t.rem(name_h))
+                        .px(t.space(2))
+                        .min_w_0()
+                        .text_size(t.rem(t.ty(crate::theme::SMALL).size))
+                        .text_color(t.colors.fg)
+                        .child(crate::shell::file_icons::file_type_icon(t, &name, false, false, rem::ICON_SM))
+                        .child(div().flex_1().min_w_0().truncate().child(name)),
+                );
+            grid = grid.child(card);
         }
-        bubble = bubble.child(chips);
+        let rows = att_count.div_ceil(3);
+        let wrap = div().id(SharedString::from(format!("{id}-atts"))).w_full().min_w_0().when(!text.is_empty(), |d| d.mb(t.space(2)));
+        let wrap = if rows > 3 { wrap.max_h(t.rem(card_h * 3. + gap * 2.)).overflow_y_scroll() } else { wrap };
+        bubble = bubble.child(wrap.child(grid));
     }
     if !text.is_empty() {
         bubble = bubble.child(chat_text(div(), t).child(text));
@@ -1932,4 +2030,21 @@ fn limit_card(t: &Theme, i: &I18n, ls: &LimitSwitch, cx: &mut Context<ChatPanel>
         .child(div().small(t).text_color(t.colors.fg_muted).child(hint))
         .when(!others.is_empty(), |d| d.child(row))
         .into_any_element()
+}
+
+/// Pratinjau halaman pertama PDF (dirender di latar, di-cache oleh sistem aset GPUI).
+enum PdfThumb {}
+
+impl gpui::Asset for PdfThumb {
+    type Source = String;
+    type Output = Result<std::sync::Arc<gpui::RenderImage>, gpui::ImageCacheError>;
+
+    fn load(source: Self::Source, cx: &mut App) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
+        let renderer = cx.svg_renderer();
+        let exec = cx.background_executor().clone();
+        async move {
+            let png = exec.spawn(async move { crate::core::pdf::render_page(&source, 0, 320) }).await.map_err(|e| gpui::ImageCacheError::Other(std::sync::Arc::new(anyhow::anyhow!(e))))?;
+            gpui::Image::from_bytes(gpui::ImageFormat::Png, png).to_image_data(renderer).map_err(Into::into)
+        }
+    }
 }

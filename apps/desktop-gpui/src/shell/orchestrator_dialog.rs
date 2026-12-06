@@ -1,14 +1,15 @@
-//! Dialog "Orkestrator" per project (ADR-086, F2): mode Sesi biasa/Orkestrator (segmented), batas paralel, izinkan model
-//! di luar roster, dan editor roster (nama, deskripsi, model — termasuk "Warisi model sesi utama", varian, instruksi,
-//! mode izin, isolasi bawaan, aktif). Disimpan lewat `OrchestratorStore::set_config` (tervalidasi di inti).
+//! Dialog "Orkestrator" per project (ADR-086, F2): sakelar Aktifkan Orkestrator, batas paralel, izinkan model di luar
+//! roster, dan editor roster (nama, kapan dipanggil, model + penalaran lewat pemilih model composer — termasuk "Sama
+//! dengan sesi utama", pesan untuk agent, mode izin, tempat kerja, aktif). Disimpan lewat `OrchestratorStore::set_config` (tervalidasi di inti).
 use crate::core::engine::ModelOption;
 use crate::core::orchestrator::{default_roster, AgentRole, Isolation, OrchestratorConfig, OrchestratorStore, ProjectMode};
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
 use crate::ui::{
-    button, icon, icon_button, select, switch, tabs, ButtonVariant, IconSize,
-    InputChanged, TabItem, TextInput, ToastInput, Toasts, TypeExt,
+    button, icon, icon_button, select, switch, ButtonVariant, IconSize,
+    InputChanged, TextInput, ToastInput, Toasts, TypeExt,
 };
+use super::model_picker::{ModelPicker, ModelPickerEvent};
 use gpui::{div, prelude::*, AnyElement, Context, Entity, EventEmitter, IntoElement, SharedString, Window};
 
 pub struct OrchClosed;
@@ -19,7 +20,6 @@ struct RoleEdit {
     name: Entity<TextInput>,
     desc: Entity<TextInput>,
     instr: Entity<TextInput>,
-    variant: Entity<TextInput>,
 }
 
 pub struct OrchestratorDialog {
@@ -34,6 +34,13 @@ pub struct OrchestratorDialog {
     name_err: Option<usize>,
     /// Peran yang baru dihapus (posisi, data) untuk Urungkan.
     removed: Option<(usize, RoleEdit)>,
+    /// Roster sebelum "Pulihkan preset" (untuk Urungkan).
+    before_preset: Option<Vec<RoleEdit>>,
+    /// Pemilih model (komponen yang sama dengan composer) + peran yang sedang dipilihkan modelnya.
+    mp: Entity<ModelPicker>,
+    mp_role: Option<usize>,
+    /// Tinggi jendela (batas tinggi popover model).
+    vh: gpui::Pixels,
 }
 
 /// Id peran unik dari nama (huruf kecil, alfanumerik + `-`), dengan akhiran angka bila sudah dipakai.
@@ -75,7 +82,15 @@ fn input(cx: &mut Context<OrchestratorDialog>, v: &str, ph: String, multiline: b
 impl OrchestratorDialog {
     pub fn new(project: String, name: String, cx: &mut Context<Self>) -> Self {
         let cfg = OrchestratorStore::global(cx).read(cx).config(&project);
-        let mut me = Self { _modal: crate::ui::ModalGuard::new(), project, name, cfg: cfg.clone(), roles: vec![], open_role: None, models: vec![], name_err: None, removed: None };
+        let inherit = cx.global::<I18n>().t("orch.model.inherit");
+        let mp = cx.new(|cx| {
+            let mut p = ModelPicker::new(cx);
+            p.inherit = Some(inherit);
+            p
+        });
+        cx.observe(&mp, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&mp, |s, _, e: &ModelPickerEvent, cx| s.on_model_picked(e, cx)).detach();
+        let mut me = Self { _modal: crate::ui::ModalGuard::new(), project, name, cfg: cfg.clone(), roles: vec![], open_role: None, models: vec![], name_err: None, removed: None, before_preset: None, mp, mp_role: None, vh: gpui::Pixels::ZERO };
         me.set_roles(cfg.roster, cx);
         me.load_models(cx);
         me
@@ -89,11 +104,86 @@ impl OrchestratorDialog {
                 name: input(cx, &r.name, i.t("orch.role.namePh"), false),
                 desc: input(cx, &r.description, i.t("orch.role.descPh"), true),
                 instr: input(cx, &r.instructions, i.t("orch.role.instrPh"), true),
-                variant: input(cx, r.variant.as_deref().unwrap_or(""), i.t("orch.role.variantPh"), false),
                 role: r,
             })
             .collect();
         self.open_role = None;
+        self.close_picker(cx);
+        cx.notify();
+    }
+
+    /// "Pulihkan preset" dengan Urungkan (perubahan peran yang panjang tidak hilang karena salah klik).
+    fn restore_preset(&mut self, cx: &mut Context<Self>) {
+        let prev = std::mem::take(&mut self.roles);
+        self.set_roles(default_roster(), cx);
+        self.before_preset = Some(prev);
+        let i = cx.global::<I18n>().clone();
+        let me = cx.entity().downgrade();
+        Toasts::show(
+            ToastInput {
+                action: Some(crate::ui::ToastAction {
+                    label: i.t("ui.undo").into(),
+                    on_click: std::rc::Rc::new(move |_, cx| {
+                        me.update(cx, |s, cx| {
+                            if let Some(prev) = s.before_preset.take() {
+                                s.roles = prev;
+                                s.open_role = None;
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                    }),
+                }),
+                ..ToastInput::new(i.t("orch.presetRestored"))
+            },
+            cx,
+        );
+    }
+
+    fn close_picker(&mut self, cx: &mut Context<Self>) {
+        self.mp_role = None;
+        self.mp.update(cx, |p, cx| p.close(cx));
+    }
+
+    /// Buka pemilih model untuk peran `ix` (atau tutup bila sudah terbuka untuk peran itu).
+    fn toggle_picker(&mut self, ix: usize, w: &mut Window, cx: &mut Context<Self>) {
+        if self.mp_role == Some(ix) && self.mp.read(cx).open {
+            self.close_picker(cx);
+            return;
+        }
+        let Some(r) = self.roles.get(ix) else { return };
+        let (cur, var, models) = (r.role.model_ref(), r.role.variant.clone(), self.models.clone());
+        self.mp_role = Some(ix);
+        self.mp.update(cx, |p, cx| {
+            p.models = models;
+            p.current = cur;
+            p.variant = var;
+            p.show(w, cx);
+        });
+    }
+
+    fn on_model_picked(&mut self, e: &ModelPickerEvent, cx: &mut Context<Self>) {
+        let Some(ix) = self.mp_role else { return };
+        match e {
+            ModelPickerEvent::Model(m) => {
+                let vars = m.as_ref().and_then(|m| self.models.iter().find(|x| x.provider_id == m.provider_id && x.model_id == m.model_id)).map(|x| x.variants.clone()).unwrap_or_default();
+                if let Some(r) = self.roles.get_mut(ix) {
+                    let (p, id) = m.as_ref().map(|m| (m.provider_id.clone(), m.model_id.clone())).unwrap_or_default();
+                    r.role.provider_id = p;
+                    r.role.model_id = id;
+                    // Penalaran yang tidak dikenal model baru (atau model warisan) dikembalikan ke bawaan.
+                    if m.is_none() || r.role.variant.as_ref().is_some_and(|v| !vars.contains(v)) {
+                        r.role.variant = None;
+                    }
+                }
+            }
+            ModelPickerEvent::Variant(v) => {
+                if let Some(r) = self.roles.get_mut(ix) {
+                    r.role.variant = v.clone();
+                }
+            }
+            ModelPickerEvent::Closed => self.mp_role = None,
+        }
         cx.notify();
     }
 
@@ -135,7 +225,6 @@ impl OrchestratorDialog {
             name: input(cx, &role.name, i.t("orch.role.namePh"), false),
             desc: input(cx, "", i.t("orch.role.descPh"), true),
             instr: input(cx, "", i.t("orch.role.instrPh"), true),
-            variant: input(cx, "", i.t("orch.role.variantPh"), false),
             role,
         });
         self.open_role = Some(self.roles.len() - 1);
@@ -146,6 +235,7 @@ impl OrchestratorDialog {
         if ix >= self.roles.len() {
             return;
         }
+        self.close_picker(cx);
         let r = self.roles.remove(ix);
         let name = r.name.read(cx).text().to_string();
         self.removed = Some((ix, r));
@@ -189,7 +279,6 @@ impl OrchestratorDialog {
             }
             role.description = r.desc.read(cx).text().trim().to_string();
             role.instructions = r.instr.read(cx).text().trim().to_string();
-            role.variant = Some(r.variant.read(cx).text().trim().to_string()).filter(|v| !v.is_empty());
             roster.push(role);
         }
         let mut cfg = self.cfg.clone();
@@ -204,10 +293,18 @@ impl OrchestratorDialog {
         let r = &self.roles[ix];
         let open = self.open_role == Some(ix);
         let name = r.name.read(cx).text().to_string();
-        let model_label = match r.role.model_ref() {
-            Some(m) => self.models.iter().find(|x| x.provider_id == m.provider_id && x.model_id == m.model_id).map(|x| x.name.clone()).unwrap_or(m.model_id),
-            None => i.t("orch.model.inherit"),
+        let model_opt = r.role.model_ref().and_then(|m| self.models.iter().find(|x| x.provider_id == m.provider_id && x.model_id == m.model_id).cloned());
+        let model_label = match (r.role.model_ref(), &model_opt) {
+            (Some(_), Some(x)) => x.name.clone(),
+            (Some(m), None) => m.model_id,
+            (None, _) => i.t("orch.model.inherit"),
         };
+        let model_label = match r.role.variant.as_deref().filter(|v| !v.is_empty()) {
+            Some(v) => format!("{model_label} · {v}"),
+            None => model_label,
+        };
+        // Subjudul = fungsi peran (kapan dipanggil); model tampil kecil di samping nama.
+        let desc = r.desc.read(cx).text().split_whitespace().collect::<Vec<_>>().join(" ");
         let gid = SharedString::from(format!("orr-g-{ix}"));
         let me = cx.entity().downgrade();
         let head = div()
@@ -230,8 +327,16 @@ impl OrchestratorDialog {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(div().truncate().text_color(if r.role.enabled { t.colors.fg } else { t.colors.fg_muted }).child(if name.trim().is_empty() { i.t("orch.role.unnamed") } else { name.clone() }))
-                    .child(div().truncate().small(t).text_color(t.colors.fg_muted).child(model_label)),
+                    .child(
+                        div()
+                            .flex()
+                            .items_baseline()
+                            .gap(t.space(2))
+                            .min_w_0()
+                            .child(div().flex_none().text_color(if r.role.enabled { t.colors.fg } else { t.colors.fg_muted }).child(if name.trim().is_empty() { i.t("orch.role.unnamed") } else { name.clone() }))
+                            .child(div().min_w_0().truncate().small(t).text_color(t.colors.fg_subtle).child(model_label.clone())),
+                    )
+                    .when(!desc.is_empty(), |d| d.child(div().truncate().small(t).text_color(t.colors.fg_muted).child(desc))),
             )
             .child(div().opacity(0.).group_hover(gid, |d| d.opacity(1.)).child(icon_button(SharedString::from(format!("orr-del-{ix}")), "close", i.tp("orch.role.remove", &[("name", &name)])).variant(ButtonVariant::Ghost).on_click(cx.listener(move |s, _, _, cx| {
                 cx.stop_propagation();
@@ -251,28 +356,25 @@ impl OrchestratorDialog {
             })));
         let mut col = div().flex().flex_col().child(head);
         if open {
-            let cur_key = r.role.model_ref().map(|m| format!("{}/{}", m.provider_id, m.model_id)).unwrap_or_default();
-            let mut items: Vec<(SharedString, SharedString)> = vec![("".into(), i.t("orch.model.inherit").into())];
-            for m in &self.models {
-                items.push((format!("{}/{}", m.provider_id, m.model_id).into(), format!("{} · {}", m.provider_name, m.name).into()));
-            }
-            if !cur_key.is_empty() && !items.iter().any(|x| x.0.as_ref() == cur_key) {
-                items.push((cur_key.clone().into(), cur_key.clone().into()));
-            }
-            let model_sel = select(SharedString::from(format!("orr-model-{ix}")), items, cur_key).on_change({
-                let me = me.clone();
-                move |v, _, cx| {
-                    me.update(cx, |s, cx| {
-                        if let Some(r) = s.roles.get_mut(ix) {
-                            let (p, m) = v.split_once('/').map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or_default();
-                            r.role.provider_id = p;
-                            r.role.model_id = m;
-                        }
-                        cx.notify();
-                    })
-                    .ok();
-                }
-            });
+            let mp_open = self.mp_role == Some(ix) && self.mp.read(cx).open;
+            let vh = self.vh;
+            let model_btn = div()
+                .relative()
+                .w_full()
+                .child(
+                    button(SharedString::from(format!("orr-model-{ix}")))
+                        .variant(ButtonVariant::Outline)
+                        .full_width(true)
+                        .pressed(mp_open)
+                        .child(match &model_opt {
+                            Some(m) => crate::shell::widgets::model_logo(t, cx, Some(&m.provider_id), Some(&m.model_id), &m.provider_name, false, &format!("orr-ml-{ix}")).into_any_element(),
+                            None => icon("link").size(IconSize::Sm).color(t.colors.fg_muted).into_any_element(),
+                        })
+                        .child(div().flex_1().min_w_0().truncate().text_left().child(model_label.clone()))
+                        .child(icon("chevrons_up_down").size(IconSize::Sm).color(t.colors.fg_muted))
+                        .on_click(cx.listener(move |s, _, w, cx| s.toggle_picker(ix, w, cx))),
+                )
+                .children(if self.mp_role == Some(ix) { self.mp.update(cx, |p, cx| p.overlay(false, vh, cx)) } else { None });
             let mut perm_items: Vec<(SharedString, SharedString)> = vec![("".into(), i.t("orch.perm.default").into())];
             for m in crate::core::composer::PERMISSION_MODES {
                 perm_items.push((m.into(), i.t(&format!("chat.mode.{m}")).into()));
@@ -290,6 +392,7 @@ impl OrchestratorDialog {
                 }
             });
             let iso_items: Vec<(SharedString, SharedString)> = vec![("shared".into(), i.t("orch.iso.shared").into()), ("worktree".into(), i.t("orch.iso.worktree").into())];
+            let me = cx.entity().downgrade();
             let iso_sel = select(SharedString::from(format!("orr-iso-{ix}")), iso_items, r.role.isolation.as_str()).on_change(move |v, _, cx| {
                 me.update(cx, |s, cx| {
                     if let Some(r) = s.roles.get_mut(ix) {
@@ -320,9 +423,8 @@ impl OrchestratorDialog {
                     .pt(t.space(1))
                     .pb(t.space(4))
                     .child(div().flex().flex_col().gap(t.space(1)).child(fld(i.t("orch.role.name"), None, r.name.clone().into_any_element())).when(err, |d| d.child(div().small(t).text_color(t.colors.danger).text_right().child(i.t("orch.err.emptyName")))))
-                    .child(fld(i.t("orch.role.model"), None, model_sel.into_any_element()))
-                    .child(fld(i.t("orch.role.variant"), Some(i.t("orch.role.variantHint")), r.variant.clone().into_any_element()))
-                    .child(fld(i.t("orch.role.perm"), None, perm_sel.into_any_element()))
+                    .child(fld(i.t("orch.role.model"), Some(i.t("orch.role.modelHint")), model_btn.into_any_element()))
+                    .child(fld(i.t("orch.role.perm"), Some(i.t("orch.role.permHint")), perm_sel.into_any_element()))
                     .child(fld(i.t("orch.role.iso"), Some(i.t("orch.role.isoHint")), iso_sel.into_any_element()))
                     .child(full(i.t("orch.role.desc"), i.t("orch.role.descHint"), div().max_h(t.rem(6.)).child(r.desc.clone()).into_any_element()))
                     .child(full(i.t("orch.role.instr"), i.t("orch.role.instrHint"), div().max_h(t.rem(12.)).child(r.instr.clone()).into_any_element())),
@@ -333,24 +435,17 @@ impl OrchestratorDialog {
 }
 
 impl Render for OrchestratorDialog {
-    fn render(&mut self, _w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.vh = w.viewport_size().height;
         let t = cx.global::<Theme>().clone();
         let i = cx.global::<I18n>().clone();
         let orch = self.cfg.mode == ProjectMode::Orchestrator;
         let me = cx.entity().downgrade();
-        let mode = tabs(
-            "orch-mode",
-            vec![
-                TabItem { value: "single".into(), label: i.t("orch.mode.single").into(), icon: Some("chat"), disabled: false },
-                TabItem { value: "orchestrator".into(), label: i.t("orch.mode.orchestrator").into(), icon: Some("bot"), disabled: false },
-            ],
-            if orch { "orchestrator" } else { "single" },
-        )
-        .on_change({
+        let mode = switch("orch-mode", "", orch).on_change({
             let me = me.clone();
             move |v, _, cx| {
                 me.update(cx, |s, cx| {
-                    s.cfg.mode = if v.as_ref() == "orchestrator" { ProjectMode::Orchestrator } else { ProjectMode::Single };
+                    s.cfg.mode = if v { ProjectMode::Orchestrator } else { ProjectMode::Single };
                     cx.notify();
                 })
                 .ok();
@@ -375,19 +470,21 @@ impl Render for OrchestratorDialog {
             .ok();
         });
         // v2: grup "Mode" (baris kartu) lalu grup "Tim agent" (kartu daftar dengan aksi di judul).
-        let mode_rows = vec![
-            crate::ui::settings_row(&t, i.t("orch.mode.title"), Some(i.t(if orch { "orch.mode.orchestratorDesc" } else { "orch.mode.singleDesc" }).into()), mode, None),
-            crate::ui::settings_row(&t, i.t("orch.maxParallel"), Some(i.t("orch.maxParallelDesc").into()), par, None),
-            crate::ui::settings_row(&t, i.t("orch.anyModelTitle"), Some(i.t("orch.anyModelDesc").into()), any, None),
-        ];
+        // Saat mati, pengaturan lain tidak berpengaruh apa-apa: disembunyikan agar tidak terkesan sudah berlaku.
+        let mut mode_rows = vec![crate::ui::settings_row(&t, i.t("orch.enable"), Some(i.t("orch.enableDesc").into()), mode, None)];
+        if orch {
+            mode_rows.push(crate::ui::settings_row(&t, i.t("orch.maxParallel"), Some(i.t("orch.maxParallelDesc").into()), par, None));
+            mode_rows.push(crate::ui::settings_row(&t, i.t("orch.anyModelTitle"), Some(i.t("orch.anyModelDesc").into()), any, None));
+        }
+        let active = self.roles.iter().filter(|r| r.role.enabled).count();
         let team_head = div()
             .flex()
             .items_center()
             .gap(t.space(2))
             .px(t.space(1))
             .mb(t.space(2))
-            .child(div().flex_1().flex().flex_col().gap(t.rem(0.125)).child(div().typo(&t, crate::theme::H3).child(i.tp("orch.roster", &[("n", &self.roles.len().to_string())]))).child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("orch.rosterDesc"))))
-            .child(button("orch-preset").label(i.t("orch.restorePreset")).variant(ButtonVariant::Ghost).leading_icon("undo").on_click(cx.listener(|s, _, _, cx| s.set_roles(default_roster(), cx))))
+            .child(div().flex_1().flex().flex_col().gap(t.rem(0.125)).child(div().typo(&t, crate::theme::H3).child(i.tp("orch.rosterActive", &[("on", &active.to_string()), ("n", &self.roles.len().to_string())]))).child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("orch.rosterDesc"))))
+            .child(button("orch-preset").label(i.t("orch.restorePreset")).variant(ButtonVariant::Ghost).leading_icon("undo").on_click(cx.listener(|s, _, _, cx| s.restore_preset(cx))))
             .child(button("orch-add").label(i.t("orch.addRole")).variant(ButtonVariant::Outline).leading_icon("plus").on_click(cx.listener(|s, _, _, cx| s.add_role(cx))));
         let mut team: Vec<AnyElement> = vec![];
         if self.roles.is_empty() {
@@ -400,8 +497,7 @@ impl Render for OrchestratorDialog {
             .flex()
             .flex_col()
             .child(crate::ui::settings_group(&t, i.t("orch.mode.group"), None, mode_rows))
-            .child(team_head)
-            .child(crate::ui::list_group(&t, "", None, team));
+            .when(orch, |d| d.child(team_head).child(crate::ui::list_group(&t, "", None, team)));
         crate::ui::dialog(i.tp("orch.title", &[("name", &self.name)]))
             .description(i.t("orch.desc"))
             .width_rem(rem::SPACE[7] * 13.)
