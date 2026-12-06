@@ -474,11 +474,34 @@ impl ChatPanel {
             None => SuggestionContext::default(),
             Some(_) => self.welcome_ctx(cx)?.ctx,
         };
-        let list = suggest_prompts(&ctx, 16);
+        let marquee_on = crate::core::settings::SettingsStore::global(cx).read(cx).bool("chatSuggestMarquee");
+        let list = suggest_prompts(&ctx, if marquee_on { 16 } else { 4 });
         if list.is_empty() {
             return None;
         }
         let hidden = !self.input.read(cx).text().is_empty();
+        if !marquee_on {
+            // Bawaan: beberapa saran paling relevan, diam dan dibungkus ke tengah.
+            let mut row = div().flex().flex_wrap().justify_center().gap(t.space(1)).when(hidden, |d| d.invisible());
+            for s in list {
+                let params: Vec<(&str, &str)> = s.params.iter().map(|(k, v)| (*k, v.as_str())).collect();
+                let label = i.tp(&format!("sugg.{}.label", s.id), &params);
+                let prompt = i.tp(&format!("sugg.{}.prompt", s.id), &params).replace("\\n", "\n");
+                let p2 = prompt.clone();
+                row = row.child(
+                    chip(SharedString::from(format!("sugg-{}", s.id)), label)
+                        .tone(ChipTone::Neutral)
+                        .tooltip_text(prompt)
+                        .on_click(cx.listener(move |s, _, w, cx| {
+                            s.input.update(cx, |inp, cx| inp.set_text(&p2, cx));
+                            let fh = gpui::Focusable::focus_handle(s.input.read(cx), cx);
+                            fh.focus(w, cx);
+                            cx.notify();
+                        })),
+                );
+            }
+            return Some(row.into_any_element());
+        }
         let gap = 8.0_f32;
         let fade = 56.0_f32;
         let speed = 28.0_f32; // px per detik
@@ -491,7 +514,7 @@ impl ChatPanel {
         for s in list {
             let params: Vec<(&str, &str)> = s.params.iter().map(|(k, v)| (*k, v.as_str())).collect();
             let label = i.tp(&format!("sugg.{}.label", s.id), &params);
-            let prompt = i.tp(&format!("sugg.{}.prompt", s.id), &params).replace("\n", "\n");
+            let prompt = i.tp(&format!("sugg.{}.prompt", s.id), &params).replace("\\n", "\n");
             let key = format!("w:{}", s.id);
             let w = marquee::get(&key).unwrap_or(label.chars().count() as f32 * 7.5 + 26.);
             items.push((s.id, label, prompt, key, x, w));

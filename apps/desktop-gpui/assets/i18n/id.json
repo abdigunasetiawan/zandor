@@ -243,6 +243,8 @@
   "pstyle.uploadError": "Gagal memuat gambar: {error}",
   "settings.general": "Umum",
   "settings.appearance": "Tampilan",
+  "settings.chatSuggestMarquee": "Saran bergulir",
+  "settings.chatSuggestMarqueeBody": "Tampilkan lebih banyak saran di bawah kotak chat sebagai baris yang bergulir pelan.",
   "settings.distinctChrome": "Bedakan warna Sidebar dan rel alat",
   "settings.distinctChromeBody": "Beri warna latar lebih redup pada Sidebar dan rel alat agar terpisah halus dari kanvas utama.",
   "settings.chatBackdrop": "Dekorasi latar chat",

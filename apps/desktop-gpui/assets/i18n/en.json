@@ -243,6 +243,8 @@
   "pstyle.uploadError": "Could not load the image: {error}",
   "settings.general": "General",
   "settings.appearance": "Appearance",
+  "settings.chatSuggestMarquee": "Scrolling suggestions",
+  "settings.chatSuggestMarqueeBody": "Show more suggestions under the chat box as a slowly scrolling row.",
   "settings.distinctChrome": "Distinct Sidebar and tool rail color",
   "settings.distinctChromeBody": "Use a subtly recessed background for the Sidebar and tool rail to separate them from the main canvas.",
   "settings.chatBackdrop": "Chat background decoration",
