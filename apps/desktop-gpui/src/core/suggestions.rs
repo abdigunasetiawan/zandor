@@ -33,9 +33,9 @@ pub fn suggest_prompts(ctx: &SuggestionContext, max: usize) -> Vec<Suggestion> {
         }
     };
     if !ctx.has_project {
-        add("plan-week", vec![]);
-        add("summarize-text", vec![]);
-        add("explain-concept", vec![]);
+        for id in ["plan-week", "summarize-text", "explain-concept", "write-email", "brainstorm", "learn-plan", "translate", "proofread", "make-table", "compare-options", "meeting-notes", "decide"] {
+            add(id, vec![]);
+        }
         out.truncate(max);
         return out;
     }
@@ -46,27 +46,75 @@ pub fn suggest_prompts(ctx: &SuggestionContext, max: usize) -> Vec<Suggestion> {
         }
     }
     if let Some((path, kind)) = &ctx.active_doc {
-        let name = path.rsplit('/').next().unwrap_or(path).to_string();
+        let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_string();
         if kind == "code" || kind == "markdown" {
             add("explain-file", vec![("name", name.clone()), ("path", path.clone())]);
         }
         let test_re = crate::core::re::re(r"(?i)\.(?:test|spec)\.");
         if kind == "code" && is_code(path) && !test_re.is_match(path) {
-            add("write-tests", vec![("name", name), ("path", path.clone())]);
+            add("write-tests", vec![("name", name.clone()), ("path", path.clone())]);
+            add("refactor-file", vec![("name", name), ("path", path.clone())]);
         }
     }
     if let Some(root) = &ctx.root_files {
-        let readme = crate::core::re::re(r"(?i)^readme(?:\.[a-z]+)?$");
-        if !root.iter().any(|f| readme.is_match(f)) {
-            add("write-readme", vec![]);
+        let has = |pat: &'static str| {
+            let re = crate::core::re::re(pat);
+            root.iter().any(|f| re.is_match(f))
+        };
+        let visible = root.iter().filter(|f| !f.starts_with('.')).count();
+        if visible == 0 {
+            // Folder kosong: saran memulai, bukan menelaah kode yang belum ada.
+            for id in ["start-project", "start-website", "start-script", "plan-project"] {
+                add(id, vec![]);
+            }
+        } else {
+            if !has(r"(?i)^readme(?:\.[a-z]+)?$") {
+                add("write-readme", vec![]);
+            }
+            let manifest = has(r"(?i)^(?:package\.json|cargo\.toml|pyproject\.toml|requirements\.txt|go\.mod|pom\.xml|build\.gradle(?:\.kts)?|composer\.json|gemfile)$");
+            if manifest {
+                add("run-tests", vec![]);
+                add("fix-build", vec![]);
+                add("update-deps", vec![]);
+            }
+            if has(r"(?i)^package\.json$") {
+                add("run-dev", vec![]);
+            }
+            if has(r"(?i)^cargo\.toml$") {
+                add("rust-clippy", vec![]);
+            }
+            if has(r"(?i)^(?:pyproject\.toml|requirements\.txt|setup\.py)$") {
+                add("python-types", vec![]);
+            }
+            if has(r"(?i)^index\.html?$") {
+                add("web-mobile", vec![]);
+                add("web-a11y", vec![]);
+            }
+            if has(r"(?i)^(?:dockerfile|docker-compose\.ya?ml|compose\.ya?ml)$") {
+                add("docker-review", vec![]);
+            }
+            if has(r"(?i)^\.github$") {
+                add("ci-review", vec![]);
+            }
+            if has(r"(?i)^\.env(?:\..+)?$") || manifest {
+                add("security-review", vec![]);
+            }
+            let docs = root.iter().filter(|f| crate::core::re::re(r"(?i)\.(?:md|txt|docx?|pdf)$").is_match(f)).count();
+            if !manifest && docs > 0 {
+                add("summarize-docs", vec![]);
+            }
+            add("explain-project", vec![]);
+            add("find-todos", vec![]);
+            add("find-bugs", vec![]);
+            if manifest {
+                add("perf-review", vec![]);
+            }
+            add("next-steps", vec![]);
         }
-        let manifest = crate::core::re::re(r"(?i)^(?:package\.json|cargo\.toml|pyproject\.toml|go\.mod|pom\.xml)$");
-        if root.iter().any(|f| manifest.is_match(f)) {
-            add("run-tests", vec![]);
-        }
+    } else {
+        add("explain-project", vec![]);
+        add("find-todos", vec![]);
     }
-    add("explain-project", vec![]);
-    add("find-todos", vec![]);
     out.truncate(max);
     out
 }
@@ -79,7 +127,7 @@ mod tests {
     }
     #[test]
     fn tanpa_project() {
-        assert_eq!(ids(&suggest_prompts(&SuggestionContext::default(), 4)), vec!["plan-week", "summarize-text", "explain-concept"]);
+        assert_eq!(ids(&suggest_prompts(&SuggestionContext::default(), 4)), vec!["plan-week", "summarize-text", "explain-concept", "write-email"]);
     }
     #[test]
     fn dengan_project() {
@@ -94,6 +142,8 @@ mod tests {
         assert_eq!(ids(&v), vec!["review-changes", "commit-message", "explain-file", "write-tests"]);
         assert_eq!(v[0].params, vec![("n", "2".to_string())]);
         let ctx2 = SuggestionContext { has_project: true, root_files: Some(vec!["README.md".into(), "package.json".into()]), ..Default::default() };
-        assert_eq!(ids(&suggest_prompts(&ctx2, 4)), vec!["run-tests", "explain-project", "find-todos"]);
+        assert_eq!(ids(&suggest_prompts(&ctx2, 4)), vec!["run-tests", "fix-build", "update-deps", "run-dev"]);
+        let kosong = SuggestionContext { has_project: true, root_files: Some(vec![".git".into()]), ..Default::default() };
+        assert_eq!(suggest_prompts(&kosong, 20)[0].id, "start-project");
     }
 }

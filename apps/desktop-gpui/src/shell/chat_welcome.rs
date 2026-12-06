@@ -466,36 +466,107 @@ impl ChatPanel {
         .detach();
     }
 
-    /// Chip saran di bawah composer (port `.suggest`): disembunyikan tanpa melepas ruang saat mengetik.
+    /// Chip saran di bawah composer: marquee yang bergulir pelan ke kiri, memudar di kedua tepi. Fade dibuat lewat
+    /// opasitas per chip menurut posisinya (bukan gradien warna) agar cocok di atas latar kustom chat. Disembunyikan
+    /// tanpa melepas ruang saat mengetik; animasi berhenti selama itu.
     pub(super) fn suggestion_chips(&mut self, t: &Theme, i: &I18n, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ctx = match self.welcome_root(cx) {
             None => SuggestionContext::default(),
             Some(_) => self.welcome_ctx(cx)?.ctx,
         };
-        let list = suggest_prompts(&ctx, 4);
+        let list = suggest_prompts(&ctx, 16);
         if list.is_empty() {
             return None;
         }
         let hidden = !self.input.read(cx).text().is_empty();
-        let mut row = div().flex().flex_wrap().justify_center().gap(t.space(1)).when(hidden, |d| d.invisible());
+        let gap = 8.0_f32;
+        let fade = 56.0_f32;
+        let speed = 28.0_f32; // px per detik
+        let cont_w = marquee::get("cont").unwrap_or(600.);
+        let chip_h = marquee::get("h").unwrap_or(28.);
+        // Posisi awal tiap chip dari lebar terukur (frame pertama memakai perkiraan dari panjang label).
+        let mut items = vec![];
+        let mut x = 0.0_f32;
+        let mut max_w = 0.0_f32;
         for s in list {
             let params: Vec<(&str, &str)> = s.params.iter().map(|(k, v)| (*k, v.as_str())).collect();
             let label = i.tp(&format!("sugg.{}.label", s.id), &params);
-            let prompt = i.tp(&format!("sugg.{}.prompt", s.id), &params).replace("\\n", "\n");
-            let p2 = prompt.clone();
-            row = row.child(
-                chip(SharedString::from(format!("sugg-{}", s.id)), label)
-                    .tone(ChipTone::Neutral)
-                    .tooltip_text(prompt)
-                    .on_click(cx.listener(move |s, _, w, cx| {
-                        s.input.update(cx, |inp, cx| inp.set_text(&p2, cx));
-                        let fh = gpui::Focusable::focus_handle(s.input.read(cx), cx);
-                        fh.focus(w, cx);
-                        cx.notify();
-                    })),
-            );
+            let prompt = i.tp(&format!("sugg.{}.prompt", s.id), &params).replace("\n", "\n");
+            let key = format!("w:{}", s.id);
+            let w = marquee::get(&key).unwrap_or(label.chars().count() as f32 * 7.5 + 26.);
+            items.push((s.id, label, prompt, key, x, w));
+            x += w + gap;
+            max_w = max_w.max(w);
         }
-        Some(row.into_any_element())
+        // Panjang satu putaran; minimal selebar wadah + chip terlebar agar chip tak pernah muncul tiba-tiba.
+        let period = x.max(cont_w + max_w + gap);
+        let dur = std::time::Duration::from_secs_f32((period / speed).max(4.));
+        let mut track = div()
+            .id("sugg-marquee")
+            .relative()
+            .w_full()
+            .h(gpui::px(chip_h))
+            .overflow_hidden()
+            .when(hidden, |d| d.invisible())
+            .child(gpui::canvas(|b, _, _| marquee::set("cont", f32::from(b.size.width)), |_, _, _, _| {}).absolute().size_full());
+        for (n, (id, label, prompt, key, x0, w)) in items.into_iter().enumerate() {
+            let p2 = prompt.clone();
+            let k2 = key.clone();
+            let measured = div()
+                .relative()
+                .child(
+                    chip(SharedString::from(format!("sugg-{id}")), label)
+                        .tone(ChipTone::Neutral)
+                        .tooltip_text(prompt)
+                        .on_click(cx.listener(move |s, _, w, cx| {
+                            s.input.update(cx, |inp, cx| inp.set_text(&p2, cx));
+                            let fh = gpui::Focusable::focus_handle(s.input.read(cx), cx);
+                            fh.focus(w, cx);
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    gpui::canvas(
+                        move |b, _, _| {
+                            marquee::set(&k2, f32::from(b.size.width));
+                            if n == 0 {
+                                marquee::set("h", f32::from(b.size.height));
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .size_full(),
+                );
+            let place = move |d: gpui::Div, delta: f32| {
+                let pos = (x0 - delta * period + w).rem_euclid(period) - w;
+                let c = pos + w / 2.;
+                let o = ((c.min(cont_w - c)) / fade).clamp(0., 1.);
+                d.left(gpui::px(pos)).opacity(o * o * (3. - 2. * o))
+            };
+            let el = div().absolute().top_0().flex_none().child(measured);
+            if hidden {
+                track = track.child(place(el, 0.));
+            } else {
+                track = track.child(gpui::AnimationExt::with_animation(el, SharedString::from(format!("sugg-anim-{id}")), gpui::Animation::new(dur).repeat(), place));
+            }
+        }
+        Some(div().w_full().max_w(t.rem(48.)).child(track).into_any_element())
+    }
+}
+
+/// Ukuran terukur chip marquee (diisi saat prepaint, dipakai frame berikutnya).
+mod marquee {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    thread_local! { static SIZES: RefCell<HashMap<String, f32>> = RefCell::new(HashMap::new()); }
+    pub fn get(k: &str) -> Option<f32> {
+        SIZES.with(|m| m.borrow().get(k).copied())
+    }
+    pub fn set(k: &str, v: f32) {
+        SIZES.with(|m| {
+            m.borrow_mut().insert(k.to_string(), v);
+        });
     }
 }
 
