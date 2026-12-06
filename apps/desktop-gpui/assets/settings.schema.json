@@ -1369,11 +1369,10 @@
     "defaultWorkMode": {
       "type": "string",
       "title": "Mode kerja bawaan",
-      "description": "Mode kerja agent untuk sesi baru: Grill me (wawancara dulu), Plan (rencana dulu), atau Build (langsung kerjakan).",
+      "description": "Mode kerja agent untuk sesi baru: Plan (rencana dulu) atau Build (langsung kerjakan).",
       "enum": [
         "build",
-        "plan",
-        "grill"
+        "plan"
       ],
       "default": "build",
       "x-zandor": {
@@ -1382,33 +1381,33 @@
         "group": "chat",
         "enumLabelKeys": {
           "build": "workmode.build",
-          "plan": "workmode.plan",
-          "grill": "workmode.grill"
+          "plan": "workmode.plan"
         }
-      }
-    },
-    "grillSkill": {
-      "type": "string",
-      "title": "Skill Grill me",
-      "description": "Skill yang dipakai mode Grill me. Kosong = instruksi bawaan Zandor.",
-      "default": "",
-      "x-zandor": {
-        "titleKey": "settings.grillSkill",
-        "descriptionKey": "settings.grillSkill.desc",
-        "group": "chat",
-        "options": "skills"
       }
     },
     "planSkill": {
       "type": "string",
-      "title": "Skill Plan",
-      "description": "Skill yang dipakai mode Plan. Kosong = instruksi bawaan Zandor.",
+      "title": "Metode Plan",
+      "description": "Metode mode Plan: kosong = Zandor, \"pocock\" = Matt Pocock (dibundel), atau nama skill.",
       "default": "",
       "x-zandor": {
         "titleKey": "settings.planSkill",
         "descriptionKey": "settings.planSkill.desc",
         "group": "chat",
-        "options": "skills"
+        "options": "planMethods"
+      }
+    },
+    "planMethods": {
+      "type": "array",
+      "items": { "type": "string" },
+      "title": "Metode Plan tambahan",
+      "description": "Skill terpasang yang ikut muncul sebagai pilihan metode di panah tab Plan.",
+      "default": [],
+      "x-zandor": {
+        "titleKey": "settings.planMethods",
+        "descriptionKey": "settings.planMethods.desc",
+        "group": "chat",
+        "options": "skillsMulti"
       }
     },
     "autoCompact": {

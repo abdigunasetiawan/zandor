@@ -33,6 +33,7 @@ pub fn validate(key: &str, v: &Value) -> Option<String> {
         "string" => v.is_string(),
         "number" => v.as_f64().is_some_and(f64::is_finite),
         "boolean" => v.is_boolean(),
+        "array" => v.as_array().is_some_and(|a| a.iter().all(Value::is_string)),
         _ => false,
     };
     if !ok_type {

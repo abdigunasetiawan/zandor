@@ -142,6 +142,8 @@ pub struct ChatPanel {
     assist: composer_assist::AssistState,
     attach_menu: bool,
     voice_menu: bool,
+    /// Menu metode Plan (panah di sebelah tab mode) sedang terbuka.
+    pub(super) plan_menu: bool,
     ticking: bool,
     /// Fokus area pesan: dipegang saat memblok teks jawaban agar Ctrl+C menyalin seleksi (ui::text_select).
     sel_focus: gpui::FocusHandle,
@@ -369,6 +371,7 @@ impl ChatPanel {
             assist: Default::default(),
             attach_menu: false,
             voice_menu: false,
+            plan_menu: false,
             ticking: false,
             sel_focus: cx.focus_handle(),
             msg_menu: None,

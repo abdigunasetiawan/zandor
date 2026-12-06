@@ -1,10 +1,10 @@
-//! Mode kerja agent di composer: Grill me (wawancara), Plan (rencana), Build (kerjakan).
+//! Mode kerja agent di composer: Plan (rencana) dan Build (kerjakan). Plan punya beberapa metode (bawaan Zandor,
+//! Matt Pocock yang dibundel, atau skill pilihan pengguna). Grill me lama dilebur ke Plan.
 //! Mode non-Build dikirim sebagai teks sintetis per giliran (tidak tampil sebagai pesan pengguna), sehingga berlaku
 //! sama untuk engine OpenCode maupun agent ACP.
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum WorkMode {
-    Grill,
     Plan,
     #[default]
     Build,
@@ -15,26 +15,54 @@ pub fn default_from(cx: &gpui::App) -> WorkMode {
     super::settings::SettingsStore::try_global(cx).map_or(WorkMode::Build, |s| WorkMode::parse(&s.read(cx).str("defaultWorkMode")))
 }
 
-pub const ALL: [WorkMode; 3] = [WorkMode::Grill, WorkMode::Plan, WorkMode::Build];
+pub const ALL: [WorkMode; 2] = [WorkMode::Plan, WorkMode::Build];
+
+/// Kunci pengaturan metode Plan yang aktif: `""` = Zandor, [`METHOD_POCOCK`], atau nama skill.
+pub const METHOD_SETTING: &str = "planSkill";
+/// Kunci pengaturan daftar skill tambahan yang muncul sebagai metode Plan.
+pub const METHODS_SETTING: &str = "planMethods";
+pub const METHOD_POCOCK: &str = "pocock";
+/// Skill "grilling" karya Matt Pocock (MIT, lihat LICENSE di sebelahnya), dibundel tanpa perubahan.
+const POCOCK_SKILL: &str = include_str!("../../assets/skills/mattpocock-grilling/SKILL.md");
+
+/// Metode Plan yang bisa dipilih: (id, label). Dua bawaan lalu skill tambahan pengguna yang masih terpasang.
+pub fn plan_methods(cx: &gpui::App, zandor_label: &str) -> Vec<(String, String)> {
+    let mut out = vec![(String::new(), zandor_label.to_string()), (METHOD_POCOCK.to_string(), "Matt Pocock".to_string())];
+    let extra = super::settings::SettingsStore::try_global(cx).map(|s| s.read(cx).get(METHODS_SETTING)).unwrap_or_default();
+    let names: Vec<String> = extra.as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
+    if !names.is_empty() {
+        let paths = super::acp::zandor::Paths::new(super::services::app_data_dir());
+        let installed = super::acp::zandor::skills(&paths, "");
+        for n in names {
+            if installed.iter().any(|s| s.name == n) && !out.iter().any(|(id, _)| *id == n) {
+                out.push((n.clone(), n));
+            }
+        }
+    }
+    out
+}
+
+/// Metode Plan aktif (`planSkill`).
+pub fn plan_method(cx: &gpui::App) -> String {
+    super::settings::SettingsStore::try_global(cx).map(|s| s.read(cx).str(METHOD_SETTING)).unwrap_or_default()
+}
 
 impl WorkMode {
     pub fn id(self) -> &'static str {
         match self {
-            WorkMode::Grill => "grill",
             WorkMode::Plan => "plan",
             WorkMode::Build => "build",
         }
     }
+    /// `grill` (mode lama) dibaca sebagai Plan.
     pub fn parse(s: &str) -> Self {
         match s {
-            "grill" => WorkMode::Grill,
-            "plan" => WorkMode::Plan,
+            "plan" | "grill" => WorkMode::Plan,
             _ => WorkMode::Build,
         }
     }
     pub fn icon(self) -> &'static str {
         match self {
-            WorkMode::Grill => "chat",
             WorkMode::Plan => "list_checks",
             WorkMode::Build => "hammer",
         }
@@ -42,74 +70,59 @@ impl WorkMode {
     /// Kunci i18n label tab.
     pub fn label_key(self) -> &'static str {
         match self {
-            WorkMode::Grill => "workmode.grill",
             WorkMode::Plan => "workmode.plan",
             WorkMode::Build => "workmode.build",
         }
     }
-    /// Urutan Shift+Tab: Grill → Plan → Build → Grill.
+    /// Urutan Shift+Tab: Plan ↔ Build.
     pub fn next(self) -> Self {
         match self {
-            WorkMode::Grill => WorkMode::Plan,
             WorkMode::Plan => WorkMode::Build,
-            WorkMode::Build => WorkMode::Grill,
+            WorkMode::Build => WorkMode::Plan,
         }
     }
-    /// Agent engine OpenCode: Grill me dan Plan memakai agent `plan` bawaan engine (edit berkas ditolak engine).
+    /// Agent engine OpenCode: Plan memakai agent `plan` bawaan engine (edit berkas ditolak engine).
     pub fn engine_agent(self) -> &'static str {
         if self == WorkMode::Build { "build" } else { "plan" }
     }
-    /// Kunci pengaturan skill pilihan pengguna untuk mode ini (`grillSkill`/`planSkill`).
-    pub fn skill_setting(self) -> Option<&'static str> {
-        match self {
-            WorkMode::Grill => Some("grillSkill"),
-            WorkMode::Plan => Some("planSkill"),
-            WorkMode::Build => None,
-        }
-    }
-    /// Instruksi giliran ini: bila pengguna memilih skill untuk mode ini dan skill itu ada, isi skill dipakai
-    /// (dengan larangan mengubah berkas tetap berlaku); bila tidak, instruksi bawaan.
+    /// Instruksi giliran ini menurut metode Plan aktif. Skill pengguna yang sudah tidak ada jatuh ke bawaan Zandor.
     pub fn instruction_for(self, cx: &gpui::App) -> Option<String> {
         let base = self.instruction()?;
-        let name = self.skill_setting().and_then(|k| super::settings::SettingsStore::try_global(cx).map(|s| s.read(cx).str(k))).unwrap_or_default();
-        if name.trim().is_empty() {
-            return Some(base.to_string());
-        }
-        let paths = super::acp::zandor::Paths::new(super::services::app_data_dir());
-        let body = super::acp::zandor::skills(&paths, "").into_iter().find(|s| s.name == name).and_then(|s| std::fs::read_to_string(&s.file).ok());
-        Some(match body {
-            Some(b) => with_skill(self, &name, &b),
-            None => base.to_string(),
-        })
+        Some(method_instruction(&plan_method(cx), base, |name| {
+            let paths = super::acp::zandor::Paths::new(super::services::app_data_dir());
+            super::acp::zandor::skills(&paths, "").into_iter().find(|s| s.name == name).and_then(|s| std::fs::read_to_string(&s.file).ok())
+        }))
     }
     /// Instruksi sintetis untuk giliran ini; `None` untuk Build (perilaku normal).
     pub fn instruction(self) -> Option<&'static str> {
         match self {
-            WorkMode::Grill => Some(GRILL),
             WorkMode::Plan => Some(PLAN),
             WorkMode::Build => None,
         }
     }
 }
 
-const GRILL: &str = "[Mode Zandor: GRILL ME] Pengguna meminta Anda mewawancarainya sebelum ada pekerjaan. \
-Jangan mengubah, membuat, atau menghapus berkas dan jangan menjalankan perintah yang mengubah apa pun; membaca berkas \
-untuk memahami konteks boleh. Ajukan pertanyaan tajam satu per satu (pakai tool pertanyaan bila tersedia), sertakan \
-rekomendasi Anda di tiap pertanyaan, dan gali asumsi, batasan, kasus tepi, serta kriteria selesai. Bila semua sudah \
-jelas, tulis ringkasan keputusan dalam daftar singkat lalu berhenti; jangan mulai mengerjakan.";
+fn method_instruction(method: &str, base: &str, read_skill: impl Fn(&str) -> Option<String>) -> String {
+    match method.trim() {
+        "" => base.to_string(),
+        METHOD_POCOCK => with_skill("grilling (Matt Pocock)", POCOCK_SKILL),
+        name => read_skill(name).map(|b| with_skill(name, &b)).unwrap_or_else(|| base.to_string()),
+    }
+}
 
 const PLAN: &str = "[Mode Zandor: PLAN] Susun rencana kerja, jangan mengerjakannya. Jangan mengubah, membuat, atau \
-menghapus berkas dan jangan menjalankan perintah yang mengubah apa pun; membaca dan mencari berkas boleh. Tulis rencana \
-bernomor yang konkret (berkas yang disentuh, langkah, risiko, cara verifikasi). Bila ada keputusan yang belum jelas, \
-tanyakan dulu. Akhiri dengan rencana lalu berhenti dan tunggu persetujuan pengguna.";
+menghapus berkas dan jangan menjalankan perintah yang mengubah apa pun; membaca dan mencari berkas boleh. Bila ada \
+keputusan yang belum jelas, tanyakan dulu satu per satu (pakai tool pertanyaan bila tersedia) dan sertakan rekomendasi \
+Anda. Lalu tulis rencana bernomor yang konkret (berkas yang disentuh, langkah, risiko, cara verifikasi). Akhiri dengan \
+rencana lalu berhenti dan tunggu persetujuan pengguna.";
 
-/// Instruksi mode berbasis skill pilihan pengguna.
-pub fn with_skill(mode: WorkMode, name: &str, body: &str) -> String {
-    let tag = if mode == WorkMode::Grill { "GRILL ME" } else { "PLAN" };
+/// Instruksi metode Plan berbasis skill: isi skill diikuti, aturan Plan Zandor tetap berlaku.
+pub fn with_skill(name: &str, body: &str) -> String {
     format!(
-        "[Mode Zandor: {tag}] Untuk giliran ini ikuti skill \"{name}\" di bawah. Aturan tetap: jangan mengubah, membuat, \
-atau menghapus berkas dan jangan menjalankan perintah yang mengubah apa pun; membaca berkas boleh. Jangan mulai \
-mengerjakan sebelum pengguna menyetujui.\n\n<skill name=\"{name}\">\n{}\n</skill>",
+        "[Mode Zandor: PLAN] Untuk giliran ini ikuti skill \"{name}\" di bawah. Aturan tetap: jangan mengubah, membuat, \
+atau menghapus berkas dan jangan menjalankan perintah yang mengubah apa pun; membaca berkas boleh. Setelah pemahaman \
+bersama tercapai, tulis rencana kerja bernomor (berkas yang disentuh, langkah, risiko, cara verifikasi) lalu berhenti. \
+Jangan mulai mengerjakan sebelum pengguna menyetujui.\n\n<skill name=\"{name}\">\n{}\n</skill>",
         body.trim()
     )
 }
@@ -120,7 +133,7 @@ pub fn mode_from_user(msgs: &[&super::types::ChatMessage]) -> WorkMode {
     for p in &u.parts {
         if let super::types::PartKind::Text { text, synthetic: true } = &p.kind {
             if text.starts_with("[Mode Zandor: GRILL ME]") {
-                return WorkMode::Grill;
+                return WorkMode::Plan;
             }
             if text.starts_with("[Mode Zandor: PLAN]") {
                 return WorkMode::Plan;
@@ -169,22 +182,30 @@ pub fn plan_markdown(title: &str, body: &str) -> String {
 
 /// Pesan yang dikirim tombol "Jalankan" pada kartu rencana (mode beralih ke Build).
 pub const RUN_PLAN_PROMPT: &str = "Rencana disetujui. Kerjakan rencana di atas sekarang.";
-/// Pesan tombol "Lanjut ke Plan" setelah wawancara Grill me.
-pub const TO_PLAN_PROMPT: &str = "Wawancara cukup. Susun rencana kerja berdasarkan jawaban di atas.";
 
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn siklus_dan_parse() {
-        assert_eq!(WorkMode::Build.next(), WorkMode::Grill);
-        assert_eq!(WorkMode::Grill.next().next(), WorkMode::Build);
+        assert_eq!(WorkMode::Build.next(), WorkMode::Plan);
+        assert_eq!(WorkMode::Plan.next(), WorkMode::Build);
+        assert_eq!(WorkMode::parse("grill"), WorkMode::Plan);
         for m in ALL {
             assert_eq!(WorkMode::parse(m.id()), m);
         }
         assert_eq!(WorkMode::parse("x"), WorkMode::Build);
         assert!(WorkMode::Build.instruction().is_none());
         assert!(WorkMode::Plan.instruction().is_some());
+    }
+    #[test]
+    fn metode_plan() {
+        let none = |_: &str| None;
+        assert_eq!(method_instruction("", PLAN, none), PLAN);
+        let p = method_instruction(METHOD_POCOCK, PLAN, none);
+        assert!(p.starts_with("[Mode Zandor: PLAN]") && p.contains("design tree"));
+        assert_eq!(method_instruction("hilang", PLAN, none), PLAN);
+        assert!(method_instruction("x", PLAN, |_| Some("isi".into())).contains("<skill name=\"x\">\nisi\n</skill>"));
     }
     #[test]
     fn markdown_rencana() {

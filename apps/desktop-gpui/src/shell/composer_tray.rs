@@ -1,10 +1,10 @@
 //! Baki di bawah composer (desain Labs → Composer, variasi 05): konteks kerja (folder, branch/repo) di kiri dan tab
-//! mode kerja Grill me / Plan / Build di kanan. Plus kartu tindak lanjut mode (Lanjut ke Plan / Jalankan rencana).
+//! mode kerja Plan / Build di kanan (Plan punya panah pilihan metode). Plus kartu tindak lanjut (Jalankan rencana).
 use super::ChatPanel;
-use crate::core::work_mode::{WorkMode, ALL, RUN_PLAN_PROMPT, TO_PLAN_PROMPT};
+use crate::core::work_mode::{WorkMode, ALL, RUN_PLAN_PROMPT};
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
-use crate::ui::{button, icon, tabs, ButtonVariant, ControlSize, IconSize, TabItem, TypeExt};
+use crate::ui::{button, icon, icon_button, tabs, ButtonVariant, ControlSize, IconSize, TabItem, TypeExt};
 use gpui::{div, prelude::*, AnyElement, Context, SharedString};
 
 impl ChatPanel {
@@ -19,14 +19,19 @@ impl ChatPanel {
         let plugins = self.plugins_chip(t, i, cx);
         let chat = self.chat.clone();
         let items = ALL.iter().map(|m| TabItem { value: m.id().into(), label: i.t(m.label_key()).into(), icon: Some(m.icon()), disabled: false }).collect();
-        let mode_tabs = div()
+        let tabs_el = div()
             .flex_none()
             .id("workmode-tabs")
             .tooltip(crate::ui::tooltip::text_tooltip(i.t("workmode.tip").into()))
-            .child(tabs("workmode", items, SharedString::from(mode.id())).compact(true).on_change(move |v, _, cx| {
+            .child(tabs("workmode", items, SharedString::from(mode.id())).compact(true).on_change({
+                let chat = chat.clone();
                 let sid = sid.clone();
-                chat.update(cx, |c, cx| c.set_work_mode(sid.as_deref(), WorkMode::parse(&v), cx));
+                move |v, _, cx| {
+                    let sid = sid.clone();
+                    chat.update(cx, |c, cx| c.set_work_mode(sid.as_deref(), WorkMode::parse(&v), cx));
+                }
             }));
+        let mode_tabs = div().flex().items_center().gap(t.space(1)).child(tabs_el).child(self.plan_method_picker(t, i, sid, cx));
         div()
             .mx(t.rem(1.))
             .mt(-t.space(2))
@@ -45,6 +50,60 @@ impl ChatPanel {
             .flex_wrap()
             .child(div().flex().flex_wrap().items_center().gap(t.space(1)).flex_1().min_w(t.rem(14.)).child(div().min_w_0().max_w_full().child(scope)).children(worktree).children(plugins))
             .child(div().ml_auto().child(mode_tabs))
+            .into_any_element()
+    }
+
+    /// Panah di sebelah tab mode: pilih metode Plan (Zandor, Matt Pocock, skill tambahan dari Pengaturan → Chat).
+    /// Memilih metode juga memindahkan mode ke Plan.
+    fn plan_method_picker(&mut self, t: &Theme, i: &I18n, sid: Option<String>, cx: &mut Context<Self>) -> AnyElement {
+        use crate::core::work_mode::{plan_method, plan_methods, METHOD_SETTING};
+        let me = cx.entity().downgrade();
+        let cur = plan_method(cx);
+        let methods = plan_methods(cx, &i.t("workmode.methodZandor"));
+        let label = methods.iter().find(|(id, _)| *id == cur).map_or_else(|| i.t("workmode.methodZandor"), |(_, l)| l.clone());
+        let mut entries: Vec<_> = methods
+            .into_iter()
+            .map(|(id, l)| {
+                let me = me.clone();
+                let sid = sid.clone();
+                let checked = id == cur;
+                crate::ui::entry(i.tp("workmode.methodItem", &[("name", &l)]), move |_, cx| {
+                    let id = id.clone();
+                    if let Some(st) = crate::core::settings::SettingsStore::try_global(cx) {
+                        st.update(cx, |s, cx| s.set(METHOD_SETTING, serde_json::Value::String(id), cx)).ok();
+                    }
+                    me.update(cx, |s, cx| {
+                        s.plan_menu = false;
+                        let sid = sid.clone();
+                        s.chat.update(cx, |c, cx| c.set_work_mode(sid.as_deref(), WorkMode::Plan, cx));
+                        cx.notify();
+                    })
+                    .ok();
+                })
+                .checked(checked)
+            })
+            .collect();
+        entries.push(crate::ui::entry(i.t("workmode.manageMethods"), |_, cx| super::super::state::AppState::global(cx).update(cx, |a, cx| a.push("/settings/chat", cx))));
+        div()
+            .relative()
+            .child(
+                icon_button("wm-plan-method", "chevron_down", i.tp("workmode.methodTip", &[("name", &label)]))
+                    .size(ControlSize::Sm)
+                    .variant(ButtonVariant::Ghost)
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.plan_menu = !s.plan_menu;
+                        cx.notify();
+                    })),
+            )
+            .when(self.plan_menu, |d| {
+                d.child(crate::ui::menu_popup("m-plan-method", t, entries, gpui::Anchor::BottomRight, move |_, cx| {
+                    me.update(cx, |s, cx| {
+                        s.plan_menu = false;
+                        cx.notify();
+                    })
+                    .ok();
+                }))
+            })
             .into_any_element()
     }
 
@@ -407,7 +466,7 @@ impl ChatPanel {
         Some(path).filter(|p| !p.is_empty())
     }
 
-    /// Kartu tindak lanjut setelah giliran Grill me / Plan selesai. Kartu mengikuti mode yang menghasilkan giliran
+    /// Kartu tindak lanjut setelah giliran Plan selesai. Kartu mengikuti mode yang menghasilkan giliran
     /// terakhir (bukan tab yang sedang dipilih), dan disembunyikan bila pengguna sudah memilih Build.
     pub(super) fn work_mode_followup(&mut self, t: &Theme, i: &I18n, sid: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
         use crate::core::work_mode::{doc_path, PLAN_FILE, PRD_FILE};
@@ -430,10 +489,7 @@ impl ChatPanel {
         let last_id = last.info.id.clone();
         let plan = (mode == WorkMode::Plan).then(|| self.ensure_plan_doc(i, sid, &last_id, cx)).flatten();
         let prd = Some(doc_path(sid, PRD_FILE)).filter(|p| mode == WorkMode::Plan && p.exists()).map(|p| p.to_string_lossy().into_owned());
-        let (title, desc) = match mode {
-            WorkMode::Grill => (i.t("workmode.followGrill"), i.t("workmode.followGrillDesc")),
-            _ => (i.t("workmode.followPlan"), i.t(if plan.is_some() { "workmode.followPlanDescSaved" } else { "workmode.followPlanDesc" })),
-        };
+        let (title, desc) = (i.t("workmode.followPlan"), i.t(if plan.is_some() { "workmode.followPlanDescSaved" } else { "workmode.followPlanDesc" }));
         let doc_btn = |id: &'static str, file: &'static str, tip: String, path: String| {
             button(id)
                 .size(ControlSize::Sm)
@@ -445,11 +501,8 @@ impl ChatPanel {
         };
         let prd_btn = prd.map(|p| doc_btn("wm-prd-doc", PRD_FILE, i.t("workmode.prdDoc"), p));
         let plan_btn = plan.map(|p| doc_btn("wm-plan-doc", PLAN_FILE, i.t("workmode.planDoc"), p));
-        // Meninggalkan wawancara (Lanjut ke Plan / Langsung Build) = wawancara selesai: ringkasannya disimpan ke prd.md.
-        let save_prd = mode == WorkMode::Grill;
         let go = |id: &'static str, label: String, ic: &'static str, solid: bool, next: WorkMode, prompt: Option<&'static str>| {
             let sid = sid.to_string();
-            let i = i.clone();
             button(id)
                 .size(ControlSize::Sm)
                 .variant(if solid { ButtonVariant::Solid } else { ButtonVariant::Outline })
@@ -457,9 +510,6 @@ impl ChatPanel {
                 .label(label)
                 .on_click(cx.listener(move |me, _, _, cx| {
                     let sid = sid.clone();
-                    if save_prd {
-                        me.save_turn_doc(&i, &sid, PRD_FILE, "workmode.prdDocTitle", cx);
-                    }
                     me.chat.update(cx, |c, cx| {
                         c.set_work_mode(Some(&sid), next, cx);
                         if let Some(p) = prompt {
@@ -468,10 +518,8 @@ impl ChatPanel {
                     });
                 }))
         };
-        let actions = match mode {
-            WorkMode::Grill => div().flex().gap(t.space(2)).child(go("wm-to-build", i.t("workmode.skipToBuild"), "hammer", false, WorkMode::Build, None)).child(go("wm-to-plan", i.t("workmode.toPlan"), "list_checks", true, WorkMode::Plan, Some(TO_PLAN_PROMPT))),
-            _ => div().flex().gap(t.space(2)).children(prd_btn).children(plan_btn).child(go("wm-ask", i.t("workmode.askMore"), "chat", false, WorkMode::Grill, None)).child(go("wm-run", i.t("workmode.runPlan"), "play", true, WorkMode::Build, Some(RUN_PLAN_PROMPT))),
-        };
+        // prd.md hanya ada pada sesi lama (dari mode Grill me yang sudah dilebur ke Plan).
+        let actions = div().flex().gap(t.space(2)).children(prd_btn).children(plan_btn).child(go("wm-run", i.t("workmode.runPlan"), "play", true, WorkMode::Build, Some(RUN_PLAN_PROMPT)));
         Some(
             crate::ui::surface(t, crate::ui::SurfaceKind::Composer)
                 .flex()

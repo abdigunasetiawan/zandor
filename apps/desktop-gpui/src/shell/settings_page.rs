@@ -46,6 +46,8 @@ const ADVANCED: [&str; 6] = ["distinctChrome", "pasteLongText", "contextMax", "a
 
 pub struct SettingsPage {
     adv_open: bool,
+    /// Menu pilih-banyak (`options: skillsMulti`) yang sedang terbuka.
+    multi_menu: Option<&'static str>,
     app: Entity<AppState>,
     settings: Entity<SettingsStore>,
     search: Entity<TextInput>,
@@ -85,6 +87,58 @@ pub struct SettingsPage {
 }
 
 impl SettingsPage {
+    /// Pilih-banyak skill terpasang (mis. metode Plan tambahan): tombol berisi jumlah terpilih + menu bercentang.
+    fn multi_skill_control(t: &Theme, i: &I18n, key: &'static str, value: &Value, open: bool, me: gpui::WeakEntity<Self>) -> AnyElement {
+        let picked: Vec<String> = value.as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
+        let paths = crate::core::acp::zandor::Paths::new(crate::core::services::app_data_dir());
+        let names: Vec<String> = crate::core::acp::zandor::skills(&paths, "").into_iter().map(|s| s.name).collect();
+        let n = picked.iter().filter(|p| names.contains(p)).count();
+        let label = if n == 0 { i.t("settings.planMethods.none") } else { i.tp("settings.planMethods.count", &[("n", &n.to_string())]) };
+        let mut entries: Vec<_> = names
+            .iter()
+            .map(|name| {
+                let me = me.clone();
+                let name = name.clone();
+                let on = picked.contains(&name);
+                let picked = picked.clone();
+                crate::ui::entry(name.clone(), move |_, cx| {
+                    let mut next: Vec<Value> = picked.iter().filter(|p| **p != name).cloned().map(Value::String).collect();
+                    if !on {
+                        next.push(Value::String(name.clone()));
+                    }
+                    me.update(cx, |s, cx| s.set(key, Value::Array(next), cx)).ok();
+                })
+                .checked(on)
+            })
+            .collect();
+        if entries.is_empty() {
+            entries.push(crate::ui::entry(i.t("settings.planMethods.empty"), |_, _| {}).disabled(true));
+        }
+        let toggle = me.clone();
+        div()
+            .relative()
+            .child(button(SharedString::from(format!("multi-{key}"))).size(ControlSize::Sm).variant(ButtonVariant::Outline).label(label).trailing_icon("chevron_down").on_click(
+                move |_, _, cx| {
+                    toggle
+                        .update(cx, |s, cx| {
+                            s.multi_menu = if s.multi_menu == Some(key) { None } else { Some(key) };
+                            cx.notify();
+                        })
+                        .ok();
+                },
+            ))
+            .when(open, |d| {
+                d.child(crate::ui::menu_popup(SharedString::from(format!("m-multi-{key}")), t, entries, gpui::Anchor::TopRight, move |_, cx| {
+                    me.update(cx, |s, cx| {
+                        s.multi_menu = None;
+                        cx.notify();
+                    })
+                    .ok();
+                }))
+            })
+            .into_any_element()
+    }
+
     pub fn new(app: Entity<AppState>, cx: &mut Context<Self>) -> Self {
         let settings = SettingsStore::global(cx);
         let ph = cx.global::<I18n>().t("settings.search");
@@ -195,7 +249,7 @@ impl SettingsPage {
             }
         })
         .detach();
-        let mut me = Self { adv_open: false, sliders, num_inputs, memory, skills, automation, app, settings, search, active: "general", ap_tab: "themes", models_tab: "agents", scroll: ScrollHandle::new(), scroll_drag: Default::default(), models: None, show_json: false, on_reset_layout: None, providers, agents, update, models_sec, notif, profile, voice, themes, typography, chat_style, keys, pstyles, editor, remote, mcp, docs_style, browser_agent };
+        let mut me = Self { adv_open: false, multi_menu: None, sliders, num_inputs, memory, skills, automation, app, settings, search, active: "general", ap_tab: "themes", models_tab: "agents", scroll: ScrollHandle::new(), scroll_drag: Default::default(), models: None, show_json: false, on_reset_layout: None, providers, agents, update, models_sec, notif, profile, voice, themes, typography, chat_style, keys, pstyles, editor, remote, mcp, docs_style, browser_agent };
         me.load_models(cx);
         me
     }
@@ -418,6 +472,8 @@ impl Render for SettingsPage {
                             me.update(cx, |s, cx| s.set(key, Value::Bool(v), cx)).ok();
                         })
                         .into_any_element()
+                } else if meta["options"].as_str() == Some("skillsMulti") {
+                    Self::multi_skill_control(&t, &i, key, &value, self.multi_menu == Some(key), cx.entity().downgrade())
                 } else {
                     let num = p["type"] == "number";
                     let items: Vec<(SharedString, SharedString)> = p["enum"]
@@ -445,7 +501,9 @@ impl Render for SettingsPage {
                         })
                         .unwrap_or_default();
                     // Pilihan dinamis: skill terpasang (global + sumber luar), dengan "Bawaan Zandor" di atas.
-                    let items = if meta["options"].as_str() == Some("skills") {
+                    let items = if meta["options"].as_str() == Some("planMethods") {
+                        crate::core::work_mode::plan_methods(cx, &i.t("workmode.methodZandor")).into_iter().map(|(a, b)| (SharedString::from(a), SharedString::from(b))).collect()
+                    } else if meta["options"].as_str() == Some("skills") {
                         let paths = crate::core::acp::zandor::Paths::new(crate::core::services::app_data_dir());
                         let mut v: Vec<(SharedString, SharedString)> = vec![("".into(), i.t("settings.skillBuiltin").into())];
                         v.extend(crate::core::acp::zandor::skills(&paths, "").into_iter().map(|s| (SharedString::from(s.name.clone()), SharedString::from(s.name))));
