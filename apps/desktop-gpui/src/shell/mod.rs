@@ -59,6 +59,7 @@ pub mod browser_devices;
 pub mod trajectory_panel;
 pub mod notes_panel;
 pub mod usage_page;
+pub mod sub_rail;
 pub mod type_section;
 pub mod titlebar;
 pub mod tools;

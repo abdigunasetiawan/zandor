@@ -73,8 +73,27 @@ pub struct UsagePage {
     options: Option<(usize, Rc<Options>)>,
 }
 
+/// Permintaan membuka tab **Batas** (mis. dari daftar langganan di rel kanan) sebelum rute `/usage` dibuka.
+#[derive(Default)]
+pub struct OpenLimitsRequest(pub bool);
+impl gpui::Global for OpenLimitsRequest {}
+
+/// Buka halaman Pemakaian langsung di tab Batas.
+pub fn open_limits(app: &Entity<AppState>, cx: &mut gpui::App) {
+    cx.set_global(OpenLimitsRequest(true));
+    app.update(cx, |a, cx| a.push("/usage", cx));
+}
+
 impl UsagePage {
     pub fn new(app: Entity<AppState>, cx: &mut Context<Self>) -> Self {
+        cx.set_global(OpenLimitsRequest(false));
+        cx.observe_global::<OpenLimitsRequest>(|s, cx| {
+            if cx.global::<OpenLimitsRequest>().0 {
+                cx.set_global(OpenLimitsRequest(false));
+                s.set_view(View::Limits, cx);
+            }
+        })
+        .detach();
         if let Some(u) = UsageStore::try_global(cx) {
             cx.observe(&u, |_, _, cx| cx.notify()).detach();
         }
@@ -263,7 +282,7 @@ fn source_provider(source: &str) -> String {
     if source == "opencode" { "opencode".into() } else { format!("acp-{source}") }
 }
 
-fn provider_name(pid: &str) -> String {
+pub(super) fn provider_name(pid: &str) -> String {
     if let Some(a) = crate::core::acp::agents::by_provider(pid) {
         return a.name.to_string();
     }

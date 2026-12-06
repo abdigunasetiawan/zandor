@@ -3568,5 +3568,11 @@
   "settings.unit.minutes": "minutes",
   "engine.sleeping": "Engine asleep (saving RAM)",
   "settings.terminalAutoClose": "Close idle terminals",
-  "settings.terminalAutoCloseBody": "Terminals left unused for the idle tolerance and not running any command are closed automatically. Terminals with a running command (such as a dev server) are left alone."
+  "settings.terminalAutoCloseBody": "Terminals left unused for the idle tolerance and not running any command are closed automatically. Terminals with a running command (such as a dev server) are left alone.",
+  "rail.subs.account": "Account: {name}",
+  "rail.subs.inner": "Inner ring",
+  "rail.subs.outer": "Outer ring",
+  "rail.subs.reset": "resets {time}",
+  "rail.subs.more": "+{n} more limits on the Limits page",
+  "rail.subs.click": "Click to open Usage › Limits"
 }

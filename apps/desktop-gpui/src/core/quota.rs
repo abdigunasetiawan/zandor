@@ -23,7 +23,7 @@ const FIVE_HOURS_MS: i64 = 5 * HOUR_MS;
 const SEVEN_DAYS_MS: i64 = 7 * 24 * HOUR_MS;
 
 /// Satu jendela kuota/limit (mis. Sesi 5 jam, Mingguan, Kredit, Saldo, atau batas permintaan/token).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct QuotaWindow {
     pub id: String,
     pub label: String,
@@ -458,6 +458,18 @@ fn window_rank(w: &QuotaWindow) -> u8 {
     } else {
         3
     }
+}
+
+/// Jendela untuk cincin ganda di rel kanan: (5 jam, mingguan). Bila ada beberapa jendela sejenis (mis. per keluarga
+/// model), yang sisanya paling sedikit dipakai karena itulah yang membatasi.
+pub fn ring_windows(windows: &[QuotaWindow]) -> (Option<&QuotaWindow>, Option<&QuotaWindow>) {
+    let tightest = |rank: u8| {
+        windows
+            .iter()
+            .filter(|w| window_rank(w) == rank)
+            .min_by(|a, b| a.remaining_percent.unwrap_or(101.).total_cmp(&b.remaining_percent.unwrap_or(101.)))
+    };
+    (tightest(0), tightest(1))
 }
 
 fn window_matches_model(w: &QuotaWindow, active_model: Option<&str>) -> bool {
@@ -1934,6 +1946,16 @@ fn get_json(agent: &ureq::Agent, url: &str, key: &str) -> Result<(Value, BTreeMa
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ring_windows_pilih_5jam_dan_mingguan_terketat() {
+        let w = |id: &str, r: f64| QuotaWindow { id: id.into(), label: id.into(), remaining_percent: Some(r), ..Default::default() };
+        let ws = vec![w("weekly_a", 70.), w("five_hour", 40.), w("weekly_b", 20.), w("monthly", 5.)];
+        let (inner, outer) = super::ring_windows(&ws);
+        assert_eq!(inner.map(|w| w.id.as_str()), Some("five_hour"));
+        assert_eq!(outer.map(|w| w.id.as_str()), Some("weekly_b"));
+        assert_eq!(super::ring_windows(&[]).0.map(|w| w.id.clone()), None);
+    }
+
     use super::*;
     use serde_json::json;
 

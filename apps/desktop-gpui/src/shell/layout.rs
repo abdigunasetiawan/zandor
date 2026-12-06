@@ -174,6 +174,7 @@ pub struct ShellLayout {
     prev_collapsed: Option<Vec<bool>>,
     /// Jumlah background job aktif (sesi terpilih, atau semua bila belum ada sesi) untuk lencana Jobs.
     jobs_badge: usize,
+    subs: Vec<(String, String)>,
 }
 
 fn layout_path() -> std::path::PathBuf {
@@ -198,7 +199,27 @@ impl ShellLayout {
             }
         })
         .detach();
-        let mut me = Self { app, sizes: DEFAULT_LAYOUT, active_tool: ToolId::Terminal, group: None, dragging: None, content, saved: String::new(), auto_smart: true, auto_w: 0., prev_collapsed: None, jobs_badge: 0 };
+        let mut me = Self { app, sizes: DEFAULT_LAYOUT, active_tool: ToolId::Terminal, group: None, dragging: None, content, saved: String::new(), auto_smart: true, auto_w: 0., prev_collapsed: None, jobs_badge: 0, subs: vec![] };
+        if let Some(q) = crate::core::quota::QuotaStore::try_global(cx) {
+            cx.observe(&q, |s, _, cx| if !s.subs.is_empty() { cx.notify() }).detach();
+        }
+        // Langganan (agent ACP terhubung) untuk bagian bawah rel: dideteksi di latar tiap 30 dtk (memeriksa CLI di disk).
+        cx.spawn(async move |this, cx| loop {
+            let subs = cx.background_executor().spawn(async { super::sub_rail::detect() }).await;
+            let alive = this
+                .update(cx, |s, cx| {
+                    if s.subs != subs {
+                        s.subs = subs;
+                        cx.notify();
+                    }
+                })
+                .is_ok();
+            if !alive {
+                break;
+            }
+            cx.background_executor().timer(std::time::Duration::from_secs(30)).await;
+        })
+        .detach();
         cx.observe_global::<RailCounts>(|_, cx| cx.notify()).detach();
         // Jumlah job aktif: baca berkas job di latar tiap 2 dtk (panel Jobs sendiri baru dibuat saat dibuka).
         cx.spawn(async move |this, cx| loop {
@@ -629,6 +650,9 @@ impl Render for ShellLayout {
                         .child(b)
                         .when(count > 0, |d| d.child(rail_badge(&t, count))),
                 );
+            }
+            if let Some(list) = super::sub_rail::list(&t, &self.app, &self.subs, cx) {
+                rail = rail.child(div().flex_1()).child(list);
             }
             body = body.child(rail);
         }
