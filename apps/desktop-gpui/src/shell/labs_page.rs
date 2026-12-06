@@ -8,7 +8,8 @@ use crate::ui::{button, list_row, ButtonVariant, ControlSize, TextInput, TypeExt
 use gpui::{div, prelude::*, AnyElement, Context, Entity, FontStyle, FontWeight, Hsla, IntoElement, SharedString, StyledText, UnderlineStyle, Window};
 
 /// Halaman lab yang tersedia: (id, kunci i18n judul).
-const PAGES: [(&str, &str); 5] = [
+const PAGES: [(&str, &str); 6] = [
+    ("subs", "labs.page.subs"),
     ("composer", "labs.page.composer"),
     ("inline-code", "labs.page.inlineCode"),
     ("notification", "labs.page.notification"),
@@ -154,6 +155,7 @@ pub struct LabsPage {
     page: &'static str,
     input: Entity<TextInput>,
     composer_mode: SharedString,
+    subs: [super::labs_subs::Sim; 3],
 }
 
 impl LabsPage {
@@ -166,7 +168,32 @@ impl LabsPage {
         let input = cx.new(|cx| TextInput::new(cx, "Teks contoh"));
         input.update(cx, |i, cx| i.set_text(DEFAULT_SAMPLE, cx));
         cx.observe(&input, |_, _, cx| cx.notify()).detach();
-        Self { app, page: PAGES[0].0, input, composer_mode: "build".into() }
+        Self { app, page: PAGES[0].0, input, composer_mode: "build".into(), subs: Default::default() }
+    }
+
+    /// Majukan simulasi agent: Pasang → (jeda) → Perlu login → Masuk → (jeda) → Siap; Siap → ulang dari awal.
+    fn subs_act(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        use super::labs_subs::{Sim, AGENTS};
+        let Some(n) = AGENTS.iter().position(|a| a.0 == id) else { return };
+        let (now, next) = match self.subs[n] {
+            Sim::NoCli => (Sim::Installing, Some(Sim::NeedLogin)),
+            Sim::NeedLogin => (Sim::LoggingIn, Some(Sim::Ready)),
+            Sim::Ready => (Sim::NoCli, None),
+            _ => return,
+        };
+        self.subs[n] = now;
+        cx.notify();
+        if let Some(next) = next {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(1600)).await;
+                this.update(cx, |s, cx| {
+                    s.subs[n] = next;
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
+        }
     }
 
     fn inline_code(&self, t: &Theme, i: &I18n, cx: &Context<Self>) -> AnyElement {
@@ -237,6 +264,13 @@ impl Render for LabsPage {
                     }))
             }));
         let body = match self.page {
+            "subs" => {
+                let me = cx.entity().downgrade();
+                let on: super::labs_subs::OnAct = std::rc::Rc::new(move |id, _, cx| {
+                    me.update(cx, |s, cx| s.subs_act(id, cx)).ok();
+                });
+                super::labs_subs::view(&t, &i, cx, &self.subs, on)
+            }
             "notification" => super::labs_notif::view(&t, &i),
             "components" => super::labs_components::view(&t),
             "banner" => super::labs_banner::view(&t, &i),

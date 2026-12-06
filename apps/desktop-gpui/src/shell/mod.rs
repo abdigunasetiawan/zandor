@@ -9,6 +9,7 @@ pub mod mcp_section;
 pub mod labs_components;
 pub mod labs_notif;
 pub mod labs_page;
+pub mod labs_subs;
 pub mod chat_panel;
 pub mod chat_style_section;
 pub mod doc_style_section;

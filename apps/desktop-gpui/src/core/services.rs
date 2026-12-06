@@ -311,6 +311,11 @@ fn engine_busy(cx: &App) -> bool {
     busy_work(cx).any()
 }
 
+/// Halaman tur pengenalan sedang terbuka.
+fn on_tour(cx: &App) -> bool {
+    cx.has_global::<crate::shell::state::AppStateHandle>() && crate::shell::state::AppState::global(cx).read(cx).current().starts_with("/welcome")
+}
+
 /// Penidur engine: tiap 15 dtk, bila engine siap, tidak sibuk, dan pengguna menganggur ≥ toleransi → tidurkan
 /// (proses opencode dihentikan, ±250–300 MB RAM kembali). Dibangunkan oleh `touch`.
 fn start_sleeper(cx: &mut App) {
@@ -322,7 +327,8 @@ fn start_sleeper(cx: &mut App) {
             if h.read(cx).state.status != "ready" {
                 return;
             }
-            if engine_busy(cx) {
+            // Tur pengenalan (/welcome) butuh engine bangun (daftar model, provider, pemeriksaan) → jangan ditidurkan.
+            if engine_busy(cx) || on_tour(cx) {
                 cx.set_global(LastActivity(std::time::Instant::now()));
                 return;
             }

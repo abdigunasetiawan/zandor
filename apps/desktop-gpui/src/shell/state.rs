@@ -81,7 +81,7 @@ pub enum AppEvent {
 }
 impl EventEmitter<AppEvent> for AppState {}
 
-struct AppStateHandle(Entity<AppState>);
+pub struct AppStateHandle(Entity<AppState>);
 impl Global for AppStateHandle {}
 
 /// Terapkan toggle panel pada himpunan `collapsed`.

@@ -77,7 +77,8 @@ impl Render for ProfileSection {
                     .flex()
                     .flex_col()
                     .child(div().font_weight(FontWeight::MEDIUM).child(display))
-                    .child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("profile.previewHint"))),
+                    // Di tur pengenalan (tanpa judul) petunjuk ini disembunyikan agar langkah Profil ringkas.
+                    .when(self.heading, |d| d.child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("profile.previewHint")))),
             );
 
         let name_field = crate::ui::settings_row(&t, i.t("profile.name"), Some(i.tp("profile.nameHint", &[("os", &os_name())]).into()), div().w(t.rem(16.)).child(self.name.clone()), None);
@@ -172,7 +173,7 @@ impl Render for ProfileSection {
                         .detach();
                     })),
                 )
-                .child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("profile.imageHint")))
+                .when(self.heading, |d| d.child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("profile.imageHint"))))
         } else {
             div()
                 .flex()
