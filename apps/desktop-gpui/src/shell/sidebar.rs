@@ -659,27 +659,45 @@ pub fn session_dot(t: &Theme, i: &I18n, st: crate::core::attention::Indicator, i
     wrap.child(status_dot(t, kind, id.to_string())).into_any_element()
 }
 
-/// Tooltip rincian sesi saat baris di-hover: judul, project (bila ada), mesin, branch (bila repo git), model.
+/// Tooltip rincian sesi saat baris di-hover: judul, lalu ikon + nilai untuk project (bila ada), mesin, branch, model.
+/// Branch: repo yang memuat folder sesi; bila folder itu bukan repo (monorepo/multi-repo), branch tiap sub-repo.
 /// Branch & model dibaca saat tooltip dibuka agar selalu terkini tanpa membebani render sidebar.
 fn session_tooltip(title: String, project: Option<String>, sid: String, dir: String) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
     use crate::ui::tooltip::{info_tooltip, InfoRow};
+    const MAX_REPOS: usize = 4;
     info_tooltip(move |cx| {
         let i = cx.global::<I18n>();
-        let row = |icon: &str, label: &str, value: String| InfoRow { icon: icon.to_string().into(), label: i.t(label).into(), value: value.into() };
+        let row = |icon: &str, value: String| InfoRow { icon: icon.to_string().into(), logo: None, value: value.into() };
         let mut rows = vec![];
         if let Some(p) = &project {
-            rows.push(row("folder", "sb.tip.project", p.clone()));
+            rows.push(row("folder", p.clone()));
         }
-        let host = std::env::var("COMPUTERNAME").ok().filter(|h| !h.is_empty());
-        let machine = match host {
+        let machine = match std::env::var("COMPUTERNAME").ok().filter(|h| !h.is_empty()) {
             Some(h) => i.tp("sb.tip.thisMachineNamed", &[("name", &h)]),
             None => i.t("sb.tip.thisMachine"),
         };
-        rows.push(row("laptop", "sb.tip.machine", machine));
-        if !dir.is_empty()
-            && let Some(b) = crate::core::worktree::current_branch(std::path::Path::new(&dir))
-        {
-            rows.push(row("git", "sb.tip.branch", b));
+        rows.push(row("laptop", machine));
+        if !dir.is_empty() {
+            let path = std::path::Path::new(&dir);
+            if let Some(b) = crate::core::worktree::current_branch(path) {
+                rows.push(row("git", b));
+            } else {
+                let subs: Vec<(String, String)> = crate::git::find_repos(path)
+                    .into_iter()
+                    .filter_map(|r| {
+                        let rp = std::path::Path::new(&r);
+                        let b = crate::core::worktree::current_branch(rp)?;
+                        let name = rp.strip_prefix(path).ok().map(|x| x.to_string_lossy().replace('\\', "/")).filter(|s| !s.is_empty()).unwrap_or(r.clone());
+                        Some((name, b))
+                    })
+                    .collect();
+                for (name, b) in subs.iter().take(MAX_REPOS) {
+                    rows.push(row("git", format!("{name} · {b}")));
+                }
+                if subs.len() > MAX_REPOS {
+                    rows.push(row("git", i.tp("sb.tip.moreRepos", &[("n", &(subs.len() - MAX_REPOS).to_string())])));
+                }
+            }
         }
         let (m, variant) = crate::core::chat_store::ChatStore::global(cx).read(cx).effective_model(&sid);
         if let Some(m) = m {
@@ -687,7 +705,7 @@ fn session_tooltip(title: String, project: Option<String>, sid: String, dir: Str
             if let Some(var) = variant {
                 v.push_str(&format!(" ({var})"));
             }
-            rows.push(row("brain", "sb.tip.model", v));
+            rows.push(InfoRow { icon: "brain".into(), logo: Some((m.provider_id.clone(), m.model_id.clone())), value: v.into() });
         }
         (title.clone().into(), rows)
     })
