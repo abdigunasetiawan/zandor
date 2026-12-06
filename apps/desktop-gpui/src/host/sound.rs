@@ -326,6 +326,30 @@ pub fn system_notify(_: &str, _: &str) -> Result<(), String> {
     Err("tidak tersedia".into())
 }
 
+/// Apakah jendela latar depan (foreground) milik proses Zandor ini. Dibaca langsung dari OS saat pemberitahuan
+/// akan dikirim, karena status aktif dari peristiwa aktivasi jendela bisa basi (mis. popup/dialog milik proses
+/// sendiri, atau peristiwa yang terlewat) sehingga toast Zandor dan notifikasi Windows muncul bersamaan.
+/// `None` bila tidak bisa ditentukan (bukan Windows).
+#[cfg(windows)]
+pub fn app_in_foreground() -> Option<bool> {
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId, IsIconic};
+    // SAFETY: panggilan Win32 tanpa pointer milik kita selain `pid` lokal.
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_null() {
+            return Some(false); // mis. layar terkunci / desktop aman
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        Some(pid == GetCurrentProcessId() && IsIconic(hwnd) == 0)
+    }
+}
+#[cfg(not(windows))]
+pub fn app_in_foreground() -> Option<bool> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

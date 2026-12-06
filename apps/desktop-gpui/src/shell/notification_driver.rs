@@ -52,17 +52,27 @@ impl Attention {
         }
     }
 
+    /// Jendela Zandor benar-benar aktif saat ini: dicek langsung ke OS (bila bisa), bukan hanya dari peristiwa
+    /// aktivasi yang bisa terlewat/basi. Status hasil cek juga menyegarkan `focused`.
+    fn active_now(&mut self) -> bool {
+        if let Some(f) = crate::sound::app_in_foreground() {
+            self.focused = f;
+        }
+        self.focused
+    }
+
     fn run(&mut self, cx: &mut Context<Self>) {
+        let active = self.active_now();
         let chat = ChatStore::global(cx);
         let projects = ProjectStore::global(cx);
         let viewing = projects.read(cx).selection.session_id.clone();
         let events = {
             let c = chat.read(cx);
             let list: Vec<(&str, &crate::core::chat::ChatState, bool)> = c.sessions.iter().map(|(k, v)| (k.as_str(), v, false)).collect();
-            self.tracker.observe(&list, viewing.as_deref(), self.focused, now_ms())
+            self.tracker.observe(&list, viewing.as_deref(), active, now_ms())
         };
         for ev in events {
-            self.handle(&ev, viewing.as_deref(), cx);
+            self.handle(&ev, viewing.as_deref(), active, cx);
         }
         if self.tracker.has_pending() && !self.settle {
             self.settle = true;
@@ -79,7 +89,7 @@ impl Attention {
         cx.notify();
     }
 
-    fn handle(&mut self, ev: &AttentionEvent, viewing: Option<&str>, cx: &mut Context<Self>) {
+    fn handle(&mut self, ev: &AttentionEvent, viewing: Option<&str>, active: bool, cx: &mut Context<Self>) {
         let s = SettingsStore::global(cx).read(cx).all();
         let b = |k: &str| s.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
         let enabled = match ev {
@@ -98,7 +108,7 @@ impl Attention {
         {
             return;
         }
-        let watching = viewing == Some(sid.as_str()) && self.focused;
+        let watching = viewing == Some(sid.as_str()) && active;
         if b("notifyOnlyAway") && watching {
             return;
         }
@@ -114,7 +124,10 @@ impl Attention {
             AttentionEvent::Done { reply, .. } => (i.t("notify.done"), if reply.is_empty() { name.clone() } else { format!("{name} — {reply}") }, crate::ui::ToastTone::Success, 6000, "done"),
             AttentionEvent::Failed { limit, message, .. } => (i.t(if *limit { "notify.limit" } else { "notify.failed" }), format!("{name} — {message}"), crate::ui::ToastTone::Danger, 10000, "failed"),
         };
-        if b("notifyToast") {
+        // Satu saluran saja: jendela Zandor aktif → toast Zandor; tidak aktif → notifikasi Windows mengambil alih.
+        // Toast tetap dipakai saat tidak aktif bila notifikasi sistem dimatikan (agar terlihat saat kembali).
+        let system = b("notifySystem") && !active;
+        if b("notifyToast") && !system {
             let action = found.map(|(key, _)| {
                 let sid = sid.clone();
                 crate::ui::ToastAction {
@@ -128,7 +141,7 @@ impl Attention {
             });
             crate::ui::Toasts::show(crate::ui::ToastInput { title: title.clone().into(), description: Some(body.clone().into()), tone, timeout_ms: Some(ms), action }, cx);
         }
-        if b("notifySystem") && !self.focused {
+        if system {
             let (t2, b2) = (title.clone(), body.clone());
             std::thread::spawn(move || {
                 let _ = crate::sound::system_notify(&t2, &b2);
