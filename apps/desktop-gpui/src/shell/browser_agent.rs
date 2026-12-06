@@ -28,6 +28,8 @@ const MAX_TREE_CHARS_FULL: usize = 16_000;
 const MAX_TEXT_CHARS: usize = 3_000;
 const MAX_TEXT_CHARS_FULL: usize = 6_000;
 const NAV_TIMEOUT_MS: u64 = 25_000;
+/// Lama maksimum menunggu giliran di antrean browser (aksi sesi lain).
+const QUEUE_TIMEOUT_MS: u64 = 120_000;
 const EVAL_TIMEOUT_MS: u64 = 10_000;
 const CDP_TIMEOUT_MS: u64 = 10_000;
 const SHOT_TIMEOUT_MS: u64 = 5_000;
@@ -146,12 +148,18 @@ impl TurnState {
 /// Agent browser beraksi dalam jendela giliran aktif (webview tak boleh dibuang walau pengguna menganggur).
 pub fn recently_active() -> bool {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
-    turn_state().lock().map(|t| t.last_action_ms > 0 && now.saturating_sub(t.last_action_ms) <= ACTIVE_WINDOW_MS as u64).unwrap_or(false)
+    turns().lock().map(|m| m.values().any(|t| t.last_action_ms > 0 && now.saturating_sub(t.last_action_ms) <= ACTIVE_WINDOW_MS as u64)).unwrap_or(false)
 }
 
-fn turn_state() -> &'static Mutex<TurnState> {
-    static STORE: OnceLock<Mutex<TurnState>> = OnceLock::new();
-    STORE.get_or_init(|| Mutex::new(TurnState::default()))
+/// Status giliran per sesi: batas aksi dan deretan domain baru dihitung terpisah, jadi sesi yang menguji bersamaan
+/// tidak saling mereset atau menghabiskan jatah sesi lain.
+fn turns() -> &'static Mutex<HashMap<String, TurnState>> {
+    static STORE: OnceLock<Mutex<HashMap<String, TurnState>>> = OnceLock::new();
+    STORE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn with_turn<R>(sid: &str, f: impl FnOnce(&mut TurnState) -> R) -> Option<R> {
+    turns().lock().ok().map(|mut m| f(m.entry(sid.to_string()).or_default()))
 }
 
 fn now_ms() -> u64 {
@@ -1304,24 +1312,29 @@ pub async fn run(job: Job, cx: &mut AsyncWindowContext) -> Result<Value, String>
     set_enabled(true);
     if job.action == "stop" {
         LAST_MS.store(0, Ordering::Relaxed);
-        if let Ok(mut ts) = turn_state().lock() {
-            ts.reset_all();
-        }
+        with_turn(&job.session_id, TurnState::reset_all);
         record_log("stop", "", "", true, "Sesi kendali browser dihentikan.");
         return Ok(json!("Sesi kendali browser agent dihentikan."));
     }
     if HALTED.load(Ordering::SeqCst) {
         return Err("Pengguna menghentikan agent di panel Browser. Jangan coba lagi sampai pengguna mengizinkan kembali.".into());
     }
-    if BUSY.swap(true, Ordering::SeqCst) {
-        return Err("Aksi browser lain masih berjalan; tunggu selesai lalu ulangi.".into());
+    // Antre: aksi browser dari sesi lain diproses satu per satu (bukan ditolak), agar banyak sesi bisa menguji bersamaan.
+    let mut waited = 0;
+    while BUSY.swap(true, Ordering::SeqCst) {
+        if waited >= QUEUE_TIMEOUT_MS {
+            return Err("Antrean browser penuh: aksi sesi lain belum selesai. Ulangi sebentar lagi, atau uji tanpa layar (Playwright headless).".into());
+        }
+        wait_ms(cx, 100).await;
+        waited += 100;
     }
     let _guard = BusyGuard;
+    super::browser::set_agent_owner(&job.session_id);
 
     // Batas 60 aksi per giliran (tidak menghitung `tabs` baca daftar ringan).
     if job.action != "tabs" {
         let now = now_ms();
-        let limit_res = turn_state().lock().map(|mut ts| ts.record_action(&job.session_id, now)).unwrap_or(Ok(0));
+        let limit_res = with_turn(&job.session_id, |ts| ts.record_action(&job.session_id, now)).unwrap_or(Ok(0));
         if let Err(e) = limit_res {
             record_log(&job.action, "", "", false, &e);
             return Err(e);
@@ -1477,10 +1490,7 @@ async fn navigate(job: &Job, new_tab: bool, cx: &mut AsyncWindowContext) -> Resu
         }
     }
     // Cek 3 navigasi domain baru beruntun dalam satu giliran (T8)
-    let need_streak_confirm = turn_state()
-        .lock()
-        .map(|mut ts| ts.check_new_domain_streak(&job.session_id, &host, now_ms()))
-        .unwrap_or(false);
+    let need_streak_confirm = with_turn(&job.session_id, |ts| ts.check_new_domain_streak(&job.session_id, &host, now_ms())).unwrap_or(false);
     if need_streak_confirm {
         let ok = ask_action(
             &host,
@@ -1514,9 +1524,7 @@ async fn navigate(job: &Job, new_tab: bool, cx: &mut AsyncWindowContext) -> Resu
     if let Ok(mut m) = tab_meta_store().lock() {
         m.remove(&id);
     }
-    if let Ok(mut ts) = turn_state().lock() {
-        ts.commit_navigation(&host, need_streak_confirm);
-    }
+    with_turn(&job.session_id, |ts| ts.commit_navigation(&host, need_streak_confirm));
     for _ in 0..(NAV_TIMEOUT_MS / 100) {
         if HALTED.load(Ordering::SeqCst) {
             return Err(halted_err());

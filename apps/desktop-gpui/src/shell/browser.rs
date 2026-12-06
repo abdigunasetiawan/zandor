@@ -24,6 +24,22 @@ pub struct Tab {
     pub url: String,
     /// Tab milik agent (profil terpisah, navigasi dibatasi izin domain; lihat browser_agent.rs).
     pub agent: bool,
+    /// Sesi pemilik tab Agent (kosong untuk tab pengguna). Tiap sesi hanya melihat dan menyentuh tabnya sendiri.
+    pub owner: String,
+}
+
+/// Sesi yang sedang menjalankan aksi browser agent. Aksi agent diproses satu per satu (antrean di browser_agent.rs),
+/// jadi nilai ini selalu milik aksi yang sedang berjalan.
+static AGENT_OWNER: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+pub fn set_agent_owner(sid: &str) {
+    if let Ok(mut o) = AGENT_OWNER.lock() {
+        *o = sid.to_string();
+    }
+}
+
+pub fn agent_owner() -> String {
+    AGENT_OWNER.lock().map(|o| o.clone()).unwrap_or_default()
 }
 
 /// Penunjuk global ke panel Browser (diisi saat panel dibuat) untuk kendali agent.
@@ -395,7 +411,7 @@ impl BrowserPanel {
             })
             .detach();
         }
-        Self { tabs: vec![Tab { id: "b1".into(), url: HOME_URL.into(), agent: false }], active: "b1".into(), address, views, low: Default::default(), loading: HashMap::new(), load_at: HashMap::new(), favicons: HashMap::new(), fav_tx, panel_w: Default::default(), error: None, system_fallback: false, shown: false, snap: Default::default(), trash: Default::default(), snap_raw: Default::default(), snap_busy: Default::default(), visible_now: Default::default(), hidden_at: None, parked: false, dev: dev::RESPONSIVE.into(), vw: 0, vh: 0, zoom: "fit".into(), dev_w, dev_h, show_device_bar: false, ua_applied: Default::default(), zoomed: Default::default(), rgn: Default::default(), geo: Default::default(), last_agent: None, create_tx, creating, parent }
+        Self { tabs: vec![Tab { id: "b1".into(), url: HOME_URL.into(), agent: false, owner: String::new() }], active: "b1".into(), address, views, low: Default::default(), loading: HashMap::new(), load_at: HashMap::new(), favicons: HashMap::new(), fav_tx, panel_w: Default::default(), error: None, system_fallback: false, shown: false, snap: Default::default(), trash: Default::default(), snap_raw: Default::default(), snap_busy: Default::default(), visible_now: Default::default(), hidden_at: None, parked: false, dev: dev::RESPONSIVE.into(), vw: 0, vh: 0, zoom: "fit".into(), dev_w, dev_h, show_device_bar: false, ua_applied: Default::default(), zoomed: Default::default(), rgn: Default::default(), geo: Default::default(), last_agent: None, create_tx, creating, parent }
     }
 
     /// Ukuran viewport simulasi (None = responsif).
@@ -615,7 +631,7 @@ impl BrowserPanel {
             return;
         }
         let id = next_id(&self.tabs);
-        self.tabs.push(Tab { id: id.clone(), url: HOME_URL.into(), agent: false });
+        self.tabs.push(Tab { id: id.clone(), url: HOME_URL.into(), agent: false, owner: String::new() });
         self.publish_count(cx);
         self.select(id, cx);
     }
@@ -672,20 +688,28 @@ impl BrowserPanel {
         self.visible_now.get()
     }
 
-    /// Jumlah tab milik agent saat ini.
-    pub fn agent_tab_count(&self) -> usize {
-        self.tabs.iter().filter(|t| t.agent).count()
+    /// Tab Agent milik sesi yang sedang beraksi ([`agent_owner`]).
+    pub fn is_own_agent_tab(&self, id: &str) -> bool {
+        let me = agent_owner();
+        self.tabs.iter().any(|t| t.id == id && t.agent && t.owner == me)
     }
 
-    /// Tab Agent aktif: tab aktif jika milik agent, kalau tidak tab Agent terakhir, lalu tab Agent pertama.
+    /// Jumlah tab Agent milik sesi yang sedang beraksi.
+    pub fn agent_tab_count(&self) -> usize {
+        let me = agent_owner();
+        self.tabs.iter().filter(|t| t.agent && t.owner == me).count()
+    }
+
+    /// Tab Agent sesi ini: tab aktif bila miliknya, lalu tab Agent terakhir yang dipakai, lalu tab Agent terbarunya.
     pub fn agent_tab_id(&self) -> Option<String> {
-        if self.is_agent_tab(&self.active) {
+        if self.is_own_agent_tab(&self.active) {
             return Some(self.active.clone());
         }
-        if let Some(id) = self.last_agent.as_deref().filter(|id| self.is_agent_tab(id)) {
+        if let Some(id) = self.last_agent.as_deref().filter(|id| self.is_own_agent_tab(id)) {
             return Some(id.to_string());
         }
-        self.tabs.iter().find(|t| t.agent).map(|t| t.id.clone())
+        let me = agent_owner();
+        self.tabs.iter().rev().find(|t| t.agent && t.owner == me).map(|t| t.id.clone())
     }
 
     /// (url, sedang memuat, webview sudah dibuat) untuk satu tab.
@@ -699,21 +723,22 @@ impl BrowserPanel {
         self.zoomed.borrow().get(id).copied().unwrap_or(1.0)
     }
 
-    /// (id, url, milik agent, aktif)
+    /// (id, url, milik agent, aktif). Tab Agent milik sesi lain disembunyikan.
     pub fn tab_list(&self) -> Vec<(String, String, bool, bool)> {
-        self.tabs.iter().map(|t| (t.id.clone(), t.url.clone(), t.agent, t.id == self.active)).collect()
+        let me = agent_owner();
+        self.tabs.iter().filter(|t| !t.agent || t.owner == me).map(|t| (t.id.clone(), t.url.clone(), t.agent, t.id == self.active)).collect()
     }
 
-    /// Buka tab Agent baru dengan `url` (maks `MAX_AGENT_TABS`, berbagi profil agent yang sama) dan jadikan aktif.
+    /// Buka tab Agent baru dengan `url` (maks `MAX_AGENT_TABS` per sesi, berbagi profil agent yang sama) dan jadikan aktif.
     pub fn agent_open_tab(&mut self, url: String, cx: &mut Context<Self>) -> Result<String, String> {
         if self.agent_tab_count() >= MAX_AGENT_TABS {
-            return Err(format!("Batas {MAX_AGENT_TABS} tab Agent sudah tercapai; tutup salah satu tab Agent dulu."));
+            return Err(format!("Batas {MAX_AGENT_TABS} tab Agent untuk sesi ini sudah tercapai; tutup salah satu tab Agent sesi ini dulu."));
         }
         if self.tabs.len() >= MAX_BROWSER_TABS {
             return Err("Tab browser sudah penuh; tutup satu tab lalu ulangi.".into());
         }
         let id = next_id(&self.tabs);
-        self.tabs.push(Tab { id: id.clone(), url: url.clone(), agent: true });
+        self.tabs.push(Tab { id: id.clone(), url: url.clone(), agent: true, owner: agent_owner() });
         self.publish_count(cx);
         self.select(id.clone(), cx);
         self.error = None;
@@ -732,6 +757,9 @@ impl BrowserPanel {
         if !tab.agent {
             return Err(format!("Tab \"{id}\" milik pengguna dan tidak boleh disentuh agent."));
         }
+        if tab.owner != agent_owner() {
+            return Err(format!("Tab \"{id}\" milik sesi lain; pakai tab Agent sesi ini (open/navigate)."));
+        }
         let url = tab.url.clone();
         self.select(id.to_string(), cx);
         Ok(url)
@@ -744,6 +772,9 @@ impl BrowserPanel {
         };
         if !tab.agent {
             return Err(format!("Tab \"{id}\" milik pengguna dan tidak boleh ditutup agent."));
+        }
+        if tab.owner != agent_owner() {
+            return Err(format!("Tab \"{id}\" milik sesi lain dan tidak boleh ditutup."));
         }
         self.close(id.to_string(), cx);
         Ok(())
@@ -765,6 +796,9 @@ impl BrowserPanel {
                 if !tab.agent {
                     return Err(format!("Tab \"{tid}\" milik pengguna dan tidak boleh dinavigasi agent."));
                 }
+                if tab.owner != agent_owner() {
+                    return Err(format!("Tab \"{tid}\" milik sesi lain; pakai tab Agent sesi ini."));
+                }
                 tid.to_string()
             }
             None => match self.agent_tab_id() {
@@ -774,7 +808,7 @@ impl BrowserPanel {
                         return Err("Tab browser sudah penuh; tutup satu tab lalu ulangi.".into());
                     }
                     let id = next_id(&self.tabs);
-                    self.tabs.push(Tab { id: id.clone(), url: String::new(), agent: true });
+                    self.tabs.push(Tab { id: id.clone(), url: String::new(), agent: true, owner: agent_owner() });
                     self.publish_count(cx);
                     id
                 }
