@@ -113,7 +113,10 @@ fn method_instruction(method: &str, base: &str, read_skill: impl Fn(&str) -> Opt
 const PLAN: &str = "[Mode Zandor: PLAN] Susun rencana kerja, jangan mengerjakannya. Jangan mengubah, membuat, atau \
 menghapus berkas dan jangan menjalankan perintah yang mengubah apa pun; membaca dan mencari berkas boleh. Bila ada \
 keputusan yang belum jelas, tanyakan dulu satu per satu (pakai tool pertanyaan bila tersedia) dan sertakan rekomendasi \
-Anda. Lalu tulis rencana bernomor yang konkret (berkas yang disentuh, langkah, risiko, cara verifikasi). Akhiri dengan \
+Anda. Lalu tulis rencana bernomor yang konkret (berkas yang disentuh, langkah, risiko, cara verifikasi). \
+Periksa skill yang tersedia, lalu tambahkan bagian \"Skill yang dipakai\" berisi skill relevan per langkah; bila ada \
+beberapa skill yang mirip, tanyakan pilihan pengguna beserta rekomendasi Anda, dan bila tidak ada yang relevan tulis \
+\"tidak ada\". Akhiri dengan \
 rencana lalu berhenti dan tunggu persetujuan pengguna.";
 
 /// Instruksi metode Plan berbasis skill: isi skill diikuti, aturan Plan Zandor tetap berlaku.
@@ -121,8 +124,9 @@ pub fn with_skill(name: &str, body: &str) -> String {
     format!(
         "[Mode Zandor: PLAN] Untuk giliran ini ikuti skill \"{name}\" di bawah. Aturan tetap: jangan mengubah, membuat, \
 atau menghapus berkas dan jangan menjalankan perintah yang mengubah apa pun; membaca berkas boleh. Setelah pemahaman \
-bersama tercapai, tulis rencana kerja bernomor (berkas yang disentuh, langkah, risiko, cara verifikasi) lalu berhenti. \
-Jangan mulai mengerjakan sebelum pengguna menyetujui.\n\n<skill name=\"{name}\">\n{}\n</skill>",
+bersama tercapai, tulis rencana kerja bernomor (berkas yang disentuh, langkah, risiko, cara verifikasi) plus bagian \
+\"Skill yang dipakai\" (periksa skill yang tersedia, cantumkan skill relevan per langkah, tanyakan bila ada beberapa \
+yang mirip) lalu berhenti. Jangan mulai mengerjakan sebelum pengguna menyetujui.\n\n<skill name=\"{name}\">\n{}\n</skill>",
         body.trim()
     )
 }
@@ -181,7 +185,7 @@ pub fn plan_markdown(title: &str, body: &str) -> String {
 }
 
 /// Pesan yang dikirim tombol "Jalankan" pada kartu rencana (mode beralih ke Build).
-pub const RUN_PLAN_PROMPT: &str = "Rencana disetujui. Kerjakan rencana di atas sekarang.";
+pub const RUN_PLAN_PROMPT: &str = "Rencana disetujui. Kerjakan rencana di atas sekarang, pakai skill yang tercantum di bagian \"Skill yang dipakai\".";
 
 #[cfg(test)]
 mod tests {
@@ -196,7 +200,8 @@ mod tests {
         }
         assert_eq!(WorkMode::parse("x"), WorkMode::Build);
         assert!(WorkMode::Build.instruction().is_none());
-        assert!(WorkMode::Plan.instruction().is_some());
+        assert!(WorkMode::Plan.instruction().is_some_and(|p| p.contains("Skill yang dipakai")));
+        assert!(with_skill("x", "isi").contains("Skill yang dipakai"));
     }
     #[test]
     fn metode_plan() {
