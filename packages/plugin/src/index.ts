@@ -35,6 +35,16 @@ const SKILL_POLICY =
   "Package manager project web: untuk project baru pakai pnpm (pnpm create, pnpm install, pnpm add, pnpm dev). Bila project sudah ada dan memakai npm (package-lock.json), yarn atau bun, lanjutkan dengan yang sama; jangan mengganti dan jangan membuat lockfile kedua. Bila pnpm belum terpasang, coba `corepack enable pnpm`, lalu tanya user, jangan diam-diam pindah ke npm.\n" +
   "</zandor-skill-policy>";
 
+/** Uji/validasi tanpa mengambil alih komputer user (sama dengan VERIFY_RULE di apps/desktop-gpui/src/core/acp/zandor.rs). */
+const VERIFY_HINT =
+  "<zandor-verify>\n" +
+  "ATURAN UJI & VALIDASI (web, desktop, mobile, CLI, dll.): user sedang memakai komputernya dan sesi lain bisa menguji bersamaan, jadi JANGAN mengambil alih mouse, keyboard, atau layar. Urutan wajib: " +
+  "(1) tanpa layar dulu: tes otomatis, build/lint, curl; web lewat Playwright/Puppeteer/Chrome headless (klik dan screenshot di latar, port dan profil browser sendiri per sesi); desktop lewat tes UI framework atau UI Automation/aksesibilitas (invoke tanpa menggerakkan kursor) dan screenshot per jendela; mobile lewat emulator/simulator headless dengan adb (`adb shell input`, `adb exec-out screencap`) atau xcrun simctl; " +
+  "(2) web yang perlu ditunjukkan ke user: zandor_browser (tab milik sesi ini, tidak mengganggu sesi lain); " +
+  "(3) kontrol komputer (menggerakkan kursor/klik layar sungguhan) HANYA bila (1) dan (2) benar-benar tidak bisa: jelaskan alasannya, minta izin user dulu, dan jangan jalankan sebelum diizinkan. " +
+  "Simpan screenshot di folder kerja (mis. screenshots/) dan sebut path-nya.\n" +
+  "</zandor-verify>";
+
 /** Daftar tugas (todowrite): engine tidak memintanya, jadi model sering hanya membuat di giliran pertama. */
 const TASK_HINT =
   "<zandor-tasks>\n" +
@@ -175,7 +185,7 @@ const buildHooks: Plugin = async (input, options) => {
       return {
         ...guard,
         "experimental.chat.system.transform": async (i, output) => {
-          output.system.push(SKILL_POLICY, TASK_HINT);
+          output.system.push(SKILL_POLICY, TASK_HINT, VERIFY_HINT);
           if (chatHint) output.system.push(chatHint);
           const orch = orchestratorContextBlock(orchestratorDir, workDir, i.sessionID);
           if (orch) output.system.push(orch);
@@ -187,7 +197,7 @@ const buildHooks: Plugin = async (input, options) => {
       ...guard,
       "experimental.chat.system.transform": async (i, output) => {
         jobHooks.system(i.sessionID, output.system);
-        output.system.push(SKILL_POLICY, TASK_HINT);
+        output.system.push(SKILL_POLICY, TASK_HINT, VERIFY_HINT);
         if (chatHint) output.system.push(chatHint);
         const orch = orchestratorContextBlock(orchestratorDir, workDir, i.sessionID);
         if (orch) output.system.push(orch);
@@ -212,7 +222,7 @@ const buildHooks: Plugin = async (input, options) => {
     // Blok memori + sematan + petunjuk skill disuntik tiap giliran (dibaca ulang → edit UI langsung berlaku).
     "experimental.chat.system.transform": async (i, output) => {
       jobHooks?.system(i.sessionID, output.system);
-      output.system.push(SKILL_POLICY, TASK_HINT);
+      output.system.push(SKILL_POLICY, TASK_HINT, VERIFY_HINT);
       if (chatHint) output.system.push(chatHint);
       const orch = orchestratorContextBlock(orchestratorDir, workDir, i.sessionID);
       if (orch) output.system.push(orch);

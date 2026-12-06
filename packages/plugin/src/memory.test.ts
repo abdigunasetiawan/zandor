@@ -205,8 +205,8 @@ describe("plugin (hook)", () => {
   ) => {
     const out = { system: [] as string[] };
     await (h["experimental.chat.system.transform"] as (i: unknown, o: unknown) => Promise<void>)({ sessionID }, out);
-    // Aturan skill (zandor-skill-policy) dan petunjuk tugas (zandor-tasks) selalu disuntik; tes memori memeriksa sisanya.
-    return out.system.filter((x) => !x.startsWith("<zandor-skill-policy>") && !x.startsWith("<zandor-tasks>")).join("\n");
+    // Aturan skill (zandor-skill-policy) dan petunjuk tugas (zandor-tasks), aturan uji (zandor-verify) selalu disuntik; tes memori memeriksa sisanya.
+    return out.system.filter((x) => !x.startsWith("<zandor-skill-policy>") && !x.startsWith("<zandor-tasks>") && !x.startsWith("<zandor-verify>")).join("\n");
   };
 
   test("petunjuk tugas (todowrite) disuntik tiap giliran, juga di permintaan lanjutan", async () => {
