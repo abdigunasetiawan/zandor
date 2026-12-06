@@ -1077,6 +1077,54 @@ impl ChatPanel {
     }
 }
 
+/// Info lampiran untuk kartu: ukuran, apakah teks, jumlah baris, dan cuplikan awal. Di-cache per path+mtime.
+struct AttMeta {
+    size: u64,
+    text: bool,
+    lines: Option<usize>,
+    snippet: String,
+}
+
+fn att_meta(path: &str) -> std::sync::Arc<AttMeta> {
+    use std::sync::{Arc, Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<std::collections::HashMap<String, (Option<std::time::SystemTime>, Arc<AttMeta>)>>> = OnceLock::new();
+    let md = std::fs::metadata(path).ok();
+    let mtime = md.as_ref().and_then(|m| m.modified().ok());
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some((mt, v)) = cache.lock().ok().and_then(|c| c.get(path).cloned()) {
+        if mt == mtime {
+            return v;
+        }
+    }
+    let size = md.map(|m| m.len()).unwrap_or(0);
+    let (mut text, mut lines, mut snippet) = (false, None, String::new());
+    if size <= 2 * 1024 * 1024 {
+        if let Ok(bytes) = std::fs::read(path) {
+            if !bytes.iter().take(8192).any(|b| *b == 0) {
+                if let Ok(s) = std::str::from_utf8(&bytes) {
+                    text = true;
+                    lines = Some(s.lines().count().max(1));
+                    snippet = s.lines().take(4).map(|l| l.chars().take(80).collect::<String>()).collect::<Vec<_>>().join("
+");
+                }
+            }
+        }
+    }
+    let v = Arc::new(AttMeta { size, text, lines, snippet });
+    if let Ok(mut c) = cache.lock() {
+        c.insert(path.to_string(), (mtime, v.clone()));
+    }
+    v
+}
+
+/// Ukuran berkas ringkas mengikuti bahasa UI (koma desimal di ID): `512 B`, `2,4 KB`, `1,1 MB`.
+fn fmt_size(b: u64) -> String {
+    let (v, u) = if b < 1024 { return format!("{b} B") } else if b < 1024 * 1024 { (b as f64 / 1024., "KB") } else { (b as f64 / 1048576., "MB") };
+    let s = if v < 10. { format!("{v:.1}") } else { format!("{v:.0}") };
+    let s = crate::i18n::localize_decimal(s);
+    format!("{s} {u}")
+}
+
 fn user_msg(t: &Theme, i: &I18n, m: &ChatMessage, dir: &str, id: SharedString, toolbar: AnyElement, bubble_bg: gpui::Hsla) -> Option<AnyElement> {
     let text = message_text(m);
     let mut attachments: Vec<(String, Option<String>)> = Vec::new();
@@ -1121,27 +1169,72 @@ fn user_msg(t: &Theme, i: &I18n, m: &ChatMessage, dir: &str, id: SharedString, t
     let short = created.map(|d| d.format("%-d %b %H.%M").to_string()).unwrap_or_default();
     let full = created.map(|d| d.format("%A, %-d %B %Y %H.%M.%S %Z").to_string()).unwrap_or_default();
     let att_count = attachments.len();
-    let multi_col = att_count >= 2;
     let mut bubble = div()
         .max_w_full()
-        .when(multi_col, |d| d.w_full())
         .px(t.space(3))
         .py(t.space(2))
         .rounded(t.rem(rem::RADIUS_LG))
         .bg(bubble_bg);
     if !attachments.is_empty() {
-        // Kartu lampiran dengan pratinjau: 3 kolom, maksimal 3 baris (9 kartu) terlihat; selebihnya digulir.
-        let cols = att_count.min(3) as u16;
-        let (thumb_h, name_h, gap) = (4.5_f32, 1.75_f32, rem::SPACE[1]);
+        // Lampiran berukuran tetap (tidak ikut melebar), berjajar lalu turun baris. Teks tempelan = chip satu baris;
+        // berkas teks = cuplikan isi; gambar/PDF = thumbnail; lainnya = ikon jenis berkas.
+        let (card_w, thumb_h, name_h, gap) = (11.25_f32, 4.5_f32, 2.5_f32, rem::SPACE[1]);
         let card_h = thumb_h + name_h;
         let card_r = t.rem(rem::RADIUS_MD);
-        let mut grid = div().grid().grid_cols(cols).w_full().min_w_0().gap(t.rem(gap));
+        let mut row = div().flex().flex_wrap().justify_end().max_w_full().min_w_0().gap(t.rem(gap));
         for (idx, (name, target)) in attachments.into_iter().enumerate() {
             let tip = if target.is_some() { i.tp("doc.open", &[("name", &name)]) } else { name.clone() };
             let lower = name.to_lowercase();
             let ext = lower.rsplit_once('.').map(|(_, e)| e.to_string()).unwrap_or_default();
             let local = target.clone().filter(|p| std::path::Path::new(p).is_file());
+            let meta = local.as_deref().map(att_meta);
             let is_img = matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" | "ico");
+            let pasted = lower.starts_with("teks-ditempel-") || lower.starts_with("pasted-text-");
+            let on_click = move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| match &target {
+                Some(p) if std::path::Path::new(p).is_file() => {
+                    crate::shell::docs_panel::DocsState::global(cx).update(cx, |d, cx| d.open_file(p.clone(), cx));
+                }
+                Some(_) => {
+                    let title = cx.global::<I18n>().t("doc.outside");
+                    crate::ui::Toasts::show(crate::ui::ToastInput { tone: crate::ui::ToastTone::Warning, ..crate::ui::ToastInput::new(title) }, cx);
+                }
+                None => {
+                    let title = cx.global::<I18n>().t("file.noPath");
+                    crate::ui::Toasts::show(crate::ui::ToastInput { tone: crate::ui::ToastTone::Warning, ..crate::ui::ToastInput::new(title) }, cx);
+                }
+            };
+            let sub = meta.as_ref().map(|m| match m.lines {
+                Some(n) if m.text => i.tp("att.lines", &[("n", &n.to_string())]),
+                _ => format!("{} · {}", if ext.is_empty() { "FILE".into() } else { ext.to_uppercase() }, fmt_size(m.size)),
+            });
+            let base = div()
+                .id(SharedString::from(format!("{id}-att-{idx}")))
+                .min_w_0()
+                .overflow_hidden()
+                .bg(t.colors.surface)
+                .border_1()
+                .border_color(t.colors.border_soft)
+                .cursor_pointer()
+                .hover(|s| s.border_color(t.colors.border))
+                .tooltip(crate::ui::tooltip::text_tooltip(tip.into()))
+                .on_click(on_click);
+            if pasted {
+                let chip = base
+                    .flex()
+                    .items_center()
+                    .gap(t.space(2))
+                    .max_w(t.rem(card_w * 1.5))
+                    .h(t.rem(rem::CONTROL_MD))
+                    .px(t.space(3))
+                    .rounded(t.rem(rem::RADIUS_FULL))
+                    .text_size(t.rem(t.ty(crate::theme::SMALL).size))
+                    .text_color(t.colors.fg)
+                    .child(crate::shell::file_icons::file_type_icon(t, &name, false, false, rem::ICON_SM))
+                    .child(div().min_w_0().truncate().child(name))
+                    .when_some(sub, |d, s| d.child(div().flex_none().text_color(t.colors.fg_muted).child(s)));
+                row = row.child(chip);
+                continue;
+            }
             let thumb: AnyElement = match (&local, ext.as_str()) {
                 (Some(p), _) if is_img => gpui::img(std::path::PathBuf::from(p)).size_full().object_fit(gpui::ObjectFit::Cover).into_any_element(),
                 (Some(p), "pdf") => {
@@ -1153,56 +1246,65 @@ fn user_msg(t: &Theme, i: &I18n, m: &ChatMessage, dir: &str, id: SharedString, t
                         .with_fallback(move || crate::shell::file_icons::file_type_icon(&t2, &n2, false, false, rem::ICON_LG))
                         .into_any_element()
                 }
-                _ => crate::shell::file_icons::file_type_icon(t, &name, false, false, rem::ICON_LG),
+                _ => match meta.as_ref().filter(|m| m.text && !m.snippet.trim().is_empty()) {
+                    // Cuplikan isi berkas teks: monospace kecil, memudar di bawah (lapisan gradien ke warna kartu).
+                    Some(m) => div()
+                        .relative()
+                        .size_full()
+                        .px(t.space(2))
+                        .py(t.space(1))
+                        .font_family(t.font_code.clone())
+                        .text_size(t.rem(t.ty(crate::theme::LABEL).size))
+                        .text_color(t.colors.fg_muted)
+                        .children(m.snippet.lines().take(4).map(|l| div().truncate().child(l.to_string())))
+                        .child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .right_0()
+                                .bottom_0()
+                                .h(t.rem(thumb_h / 2.))
+                                .bg(gpui::linear_gradient(180., gpui::linear_color_stop(t.colors.surface.opacity(0.), 0.), gpui::linear_color_stop(t.colors.surface, 1.))),
+                        )
+                        .into_any_element(),
+                    None => crate::shell::file_icons::file_type_icon(t, &name, false, false, rem::ICON_LG),
+                },
             };
-            let card = div()
-                .id(SharedString::from(format!("{id}-att-{idx}")))
+            let card = base
                 .flex()
                 .flex_col()
-                .min_w_0()
+                .w(t.rem(card_w))
                 .h(t.rem(card_h))
                 .rounded(card_r)
-                .overflow_hidden()
-                .bg(t.colors.surface)
-                .border_1()
-                .border_color(t.colors.border_soft)
-                .cursor_pointer()
-                .hover(|s| s.border_color(t.colors.border))
-                .tooltip(crate::ui::tooltip::text_tooltip(tip.into()))
-                .on_click(move |_, _, cx| match &target {
-                    Some(p) if std::path::Path::new(p).is_file() => {
-                        crate::shell::docs_panel::DocsState::global(cx).update(cx, |d, cx| d.open_file(p.clone(), cx));
-                    }
-                    Some(_) => {
-                        let title = cx.global::<I18n>().t("doc.outside");
-                        crate::ui::Toasts::show(crate::ui::ToastInput { tone: crate::ui::ToastTone::Warning, ..crate::ui::ToastInput::new(title) }, cx);
-                    }
-                    None => {
-                        let title = cx.global::<I18n>().t("file.noPath");
-                        crate::ui::Toasts::show(crate::ui::ToastInput { tone: crate::ui::ToastTone::Warning, ..crate::ui::ToastInput::new(title) }, cx);
-                    }
-                })
                 .child(div().flex().flex_none().items_center().justify_center().w_full().h(t.rem(thumb_h)).overflow_hidden().bg(t.colors.hover).child(thumb))
                 .child(
                     div()
                         .flex()
+                        .flex_col()
                         .flex_none()
-                        .items_center()
-                        .gap(t.space(1))
+                        .justify_center()
                         .h(t.rem(name_h))
                         .px(t.space(2))
                         .min_w_0()
                         .text_size(t.rem(t.ty(crate::theme::SMALL).size))
-                        .text_color(t.colors.fg)
-                        .child(crate::shell::file_icons::file_type_icon(t, &name, false, false, rem::ICON_SM))
-                        .child(div().flex_1().min_w_0().truncate().child(name)),
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(t.space(1))
+                                .min_w_0()
+                                .text_color(t.colors.fg)
+                                .child(crate::shell::file_icons::file_type_icon(t, &name, false, false, rem::ICON_SM))
+                                .child(div().flex_1().min_w_0().truncate().child(name)),
+                        )
+                        .when_some(sub, |d, s| d.child(div().truncate().text_color(t.colors.fg_muted).child(s))),
                 );
-            grid = grid.child(card);
+            row = row.child(card);
         }
         let rows = att_count.div_ceil(3);
-        let wrap = div().id(SharedString::from(format!("{id}-atts"))).w_full().min_w_0().when(!text.is_empty(), |d| d.mb(t.space(2)));
+        let wrap = div().id(SharedString::from(format!("{id}-atts"))).flex().justify_end().max_w_full().min_w_0().when(!text.is_empty(), |d| d.mb(t.space(2)));
         let wrap = if rows > 3 { wrap.max_h(t.rem(card_h * 3. + gap * 2.)).overflow_y_scroll() } else { wrap };
-        bubble = bubble.child(wrap.child(grid));
+        bubble = bubble.child(wrap.child(row));
     }
     if !text.is_empty() {
         bubble = bubble.child(chat_text(div(), t).child(text));
@@ -1216,8 +1318,7 @@ fn user_msg(t: &Theme, i: &I18n, m: &ChatMessage, dir: &str, id: SharedString, t
             .items_end()
             .self_end()
             .max_w(gpui::relative(0.85))
-            .when(multi_col, |d| d.w_full())
-            .child(div().min_w_0().max_w_full().when(multi_col, |d| d.w_full()).child(bubble))
+            .child(div().min_w_0().max_w_full().child(bubble))
             // footer di bawah bubble: tinggi tetap (CONTROL_SM) selalu dicadangkan agar layout tidak melompat saat hover
             .child(
                 div()

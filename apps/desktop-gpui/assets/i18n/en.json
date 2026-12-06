@@ -1444,6 +1444,7 @@
   "doc.zoomIn": "Zoom in",
   "doc.zoomOut": "Zoom out",
   "doc.open": "Open {name} in the Documents panel",
+  "att.lines": "{n} lines",
   "doc.outside": "File not found at that location, so it cannot be opened in the Documents panel.",
   "doc.openShort": "Open",
   "tm.empty": "No terminal for this project yet.",

@@ -1444,6 +1444,7 @@
   "doc.zoomIn": "Perbesar",
   "doc.zoomOut": "Perkecil",
   "doc.open": "Buka {name} di panel Dokumen",
+  "att.lines": "{n} baris",
   "doc.outside": "Berkas tidak ditemukan di lokasi itu, jadi tidak bisa dibuka di panel Dokumen.",
   "doc.openShort": "Buka",
   "tm.empty": "Belum ada terminal untuk project ini.",
