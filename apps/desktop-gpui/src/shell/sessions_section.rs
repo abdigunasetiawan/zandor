@@ -5,7 +5,7 @@ use crate::core::archive::ArchiveStore;
 use crate::core::projects::{session_title, ProjectStore, CHAT_KEY};
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
-use crate::ui::{button, checkbox, icon_button, search_box, select, tabs, ButtonVariant, ControlSize, InputChanged, TabItem, TextInput, ToastInput, Toasts, TypeExt};
+use crate::ui::{button, checkbox, icon_button, search_box, tabs, ButtonVariant, ControlSize, InputChanged, TabItem, TextInput, ToastInput, Toasts, TypeExt};
 use gpui::{div, prelude::*, AnyElement, Context, Entity, IntoElement, SharedString, Window};
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -369,15 +369,14 @@ impl Render for SessionsSection {
                 me.update(cx, |s, cx| s.set_kind(if v.as_ref() == "folders" { Kind::Folders } else { Kind::Sessions }, cx)).ok();
             }
         });
-        let view_select = select(
+        let view_select = tabs(
             "sess-view",
             vec![
-                ("active".into(), i.tp("sess.view.active", &[("n", &n_active.to_string())]).into()),
-                ("archived".into(), i.tp("sess.view.archived", &[("n", &n_archived.to_string())]).into()),
+                TabItem { value: "active".into(), label: i.tp("sess.view.active", &[("n", &n_active.to_string())]).into(), icon: Some("chat"), disabled: false },
+                TabItem { value: "archived".into(), label: i.tp("sess.view.archived", &[("n", &n_archived.to_string())]).into(), icon: Some("archive"), disabled: false },
             ],
             if self.archived_view { "archived" } else { "active" },
         )
-        .size(ControlSize::Sm)
         .on_change({
             let me = me.clone();
             move |v, _, cx| {
@@ -467,7 +466,7 @@ impl Render for SessionsSection {
             .flex()
             .flex_col()
             .gap(t.space(3))
-            .child(div().flex().items_center().gap(t.space(2)).child(div().flex_1().min_w_0().child(kind_tabs)).child(div().flex_none().w(t.rem(12.)).child(view_select)))
+            .child(div().flex().items_center().gap(t.space(2)).child(div().flex_1().min_w_0().child(kind_tabs)).child(div().flex_none().child(view_select)))
             .child(div().small(&t).text_color(t.colors.fg_muted).child(i.t(if self.kind == Kind::Sessions { "sess.intro.sessions" } else { "sess.intro.folders" })))
             .child(search_box(self.query.clone()))
             .child(toolbar)
