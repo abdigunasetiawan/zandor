@@ -497,7 +497,7 @@ impl Render for OrchestratorDialog {
             .flex()
             .flex_col()
             .child(crate::ui::settings_group(&t, i.t("orch.mode.group"), None, mode_rows))
-            .when(orch, |d| d.child(team_head).child(crate::ui::list_group(&t, "", None, team)));
+            .when(orch, |d| d.child(team_head).child(crate::ui::settings_group(&t, "", None, team)));
         crate::ui::dialog(i.tp("orch.title", &[("name", &self.name)]))
             .description(i.t("orch.desc"))
             .width_rem(rem::SPACE[7] * 13.)
