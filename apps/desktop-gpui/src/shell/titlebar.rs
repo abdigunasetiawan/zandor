@@ -317,7 +317,7 @@ impl Render for TitleBar {
                 move |_, _, cx| app.update(cx, |a, cx| a.forward(cx))
             }));
 
-        let (surface, hover, border, border_soft, muted) = (t.colors.surface, t.colors.hover, t.colors.border, t.colors.border_soft, t.colors.fg_muted);
+        let (hover, border, border_soft, muted) = (t.colors.hover, t.colors.border, t.colors.border_soft, t.colors.fg_muted);
         // Area seret mengisi sisa ruang; kotak pencarian dipusatkan terhadap lebar jendela (lapisan absolut),
         // bukan terhadap sisa ruang di antara kiri/kanan yang lebarnya berbeda.
         let drag = div().flex_1().min_w_0().h_full().window_control_area(WindowControlArea::Drag);
@@ -349,7 +349,6 @@ impl Render for TitleBar {
                     .border_1()
                     .border_color(border_soft)
                     .rounded(t.rem(rem::RADIUS_MD))
-                    .bg(surface)
                     .text_color(muted)
                     .text_size(t.rem(t.ty(crate::theme::BUTTON).size))
                     .cursor_pointer()

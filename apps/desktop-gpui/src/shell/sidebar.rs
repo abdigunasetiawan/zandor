@@ -1005,7 +1005,7 @@ impl Render for Sidebar {
             .when(cfg!(debug_assertions), |d| d.child(badge("Dev").tone(BadgeTone::Neutral)))
             .child(div().flex_1())
             .child(
-                icon_button("sb-search", "search", i.t("sb.searchToggle"))
+                icon_button("sb-search", "search", i.t("sb.searchToggle")).muted(true)
                     .variant(ButtonVariant::Ghost)
                     .size(ControlSize::Sm)
                     .pressed(self.show_search)
