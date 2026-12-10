@@ -1367,7 +1367,7 @@
         30,
         60
       ],
-      "default": 30,
+      "default": 60,
       "x-zandor": {
         "titleKey": "settings.chatBackdropFps",
         "descriptionKey": "settings.chatBackdropFpsBody",
