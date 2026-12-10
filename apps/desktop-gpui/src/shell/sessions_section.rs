@@ -296,6 +296,7 @@ impl SessionsSection {
         div()
             .id(SharedString::from(format!("sess-r-{}", r.sel)))
             .flex()
+            .w_full()
             .items_center()
             .gap(t.space(3))
             .h(t.rem(3.25))
