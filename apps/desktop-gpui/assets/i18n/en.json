@@ -2716,6 +2716,7 @@
   "update.modal.size": "Download size",
   "update.modal.whatsNew": "What's new",
   "update.modal.noNotes": "This release has no change notes.",
+  "update.modal.history": "Previous versions",
   "update.modal.close": "Close",
   "update.modal.download": "Download",
   "update.modal.install": "Update now",

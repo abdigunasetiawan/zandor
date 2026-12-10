@@ -32,6 +32,8 @@ rquickjs = "0.9"
 smallvec = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
+# Pembaruan delta: berkas aplikasi diunduh terkompresi gzip (sudah ada di pohon dependensi lewat zip).
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 roxmltree = "0.20"
 futures = "0.3"
 getrandom = "0.3"

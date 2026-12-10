@@ -89,6 +89,60 @@ function vcRuntimeDir(): string | undefined {
   return found[0]?.dir;
 }
 
+/** Berkas terpasang dari folder stage → jalur relatif folder instalasi (sama dengan tata letak installer NSIS). */
+function stageFiles(stage: string): { path: string; file: string }[] {
+  const out: { path: string; file: string }[] = [];
+  for (const rel of readdirSync(stage, { recursive: true }) as string[]) {
+    const file = join(stage, rel);
+    if (!statSync(file).isFile()) continue;
+    const parts = rel.split(/[\\/]/);
+    // DLL runtime Visual C++ dipasang di akar folder instalasi.
+    const path = parts[0] === "vcrt" ? parts.slice(1).join("/") : parts.join("/");
+    out.push({ path, file });
+  }
+  return out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+/** Pesan bertanda tangan daftar berkas delta — harus sama persis dengan `files_message` di core/update.rs. */
+const filesMessage = (version: string, files: { path: string; sha256: string; size: number }[]) =>
+  `zandor-files\n${version}\n` +
+  [...files]
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+    .map((f) => `${f.path}\n${f.sha256.toLowerCase()}\n${f.size}\n`)
+    .join("");
+
+/** Manifes rilis sebelumnya di saluran yang sama (untuk memakai ulang aset berkas yang tidak berubah). */
+function previousManifest(insider: boolean): any | undefined {
+  const tag = insider ? "insider" : undefined;
+  const args = ["gh", "release", "download", ...(tag ? [tag] : []), "--repo", REPO, "--pattern", "latest.json", "--output", "-"];
+  const text = run(args, { quiet: true, allowFail: true });
+  try {
+    return text ? JSON.parse(text) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Catatan rilis versi-versi sebelumnya (terbaru dulu, maks. 10) untuk popup riwayat update. */
+function releaseHistory(currentTag: string, insider: boolean): { version: string; date: string; notes: string }[] {
+  const list = run(["gh", "release", "list", "--repo", REPO, "--limit", "30", "--json", "tagName,publishedAt,isPrerelease"], { quiet: true, allowFail: true });
+  let rows: { tagName: string; publishedAt: string; isPrerelease: boolean }[] = [];
+  try {
+    rows = list ? JSON.parse(list) : [];
+  } catch {
+    rows = [];
+  }
+  return rows
+    .filter((r) => r.tagName !== currentTag && r.tagName !== "insider" && /^v\d+\.\d+\.\d+/.test(r.tagName) && (insider || !r.isPrerelease))
+    .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt))
+    .slice(0, 10)
+    .map((r) => ({
+      version: r.tagName.replace(/^v/, ""),
+      date: r.publishedAt,
+      notes: run(["gh", "release", "view", r.tagName, "--repo", REPO, "--json", "body", "-q", ".body"], { quiet: true, allowFail: true }),
+    }));
+}
+
 const signedMessage = (version: string, sha256: string, size: number) => `zandor-update\n${version}\n${sha256.toLowerCase()}\n${size}`;
 
 function release(version: string) {
@@ -162,6 +216,30 @@ function release(version: string) {
   const signature = sign(null, Buffer.from(signedMessage(version, sha256, size)), key).toString("hex");
   const notesFile = opt("--notes-file");
   const notes = notesFile ? readFileSync(notesFile, "utf8").trim() : (opt("--notes") ?? "");
+  // Pembaruan delta: daftar seluruh berkas terpasang (isi asli + aset gzip). Berkas yang sama dengan rilis
+  // sebelumnya memakai ulang aset lamanya, jadi hanya berkas yang berubah diunggah (dan diunduh pengguna).
+  console.log("• menyusun berkas delta");
+  const prev = previousManifest(insider);
+  const deltaDir = join(OUT, "delta");
+  rmSync(deltaDir, { recursive: true, force: true });
+  mkdirSync(deltaDir, { recursive: true });
+  const deltaAssets: string[] = [];
+  const appFiles = stageFiles(stage).map(({ path, file }) => {
+    const data = readFileSync(file);
+    const sha = createHash("sha256").update(data).digest("hex");
+    const old = prev?.files?.find((f: any) => f.path === path && f.sha256 === sha && f.url && f.gz_size);
+    if (old) return { path, sha256: sha, size: data.length, url: old.url, gz_size: old.gz_size };
+    const name = `f-${path.replaceAll("/", "__")}.gz`;
+    const gz = Bun.gzipSync(data, { level: 9 });
+    const out = join(deltaDir, name);
+    writeFileSync(out, gz);
+    deltaAssets.push(out);
+    return { path, sha256: sha, size: data.length, url: `https://github.com/${REPO}/releases/download/${tag}/${name}`, gz_size: gz.length };
+  });
+  const filesSignature = sign(null, Buffer.from(filesMessage(version, appFiles)), key).toString("hex");
+  const changed = deltaAssets.length;
+  const deltaBytes = appFiles.filter((f) => f.url.includes(`/download/${tag}/`)).reduce((a, f) => a + f.gz_size, 0);
+  console.log(`✓ ${appFiles.length} berkas, ${changed} berubah (${(deltaBytes / 1048576).toFixed(1)} MB terkompresi)`);
   const manifest = {
     version,
     notes,
@@ -170,6 +248,9 @@ function release(version: string) {
     sha256,
     size,
     signature,
+    files: appFiles,
+    files_signature: filesSignature,
+    history: releaseHistory(tag, insider),
   };
   const manifestPath = join(OUT, "latest.json");
   writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
@@ -184,7 +265,7 @@ function release(version: string) {
     // Prerelease tidak pernah menjadi "latest", jadi pengguna publik tidak menerimanya. Manifes insider ditaruh di
     // rilis bertag tetap `insider` (dibuat sekali) agar updater build insider punya alamat yang tidak berubah.
     console.log(`• mengunggah rilis insider ${tag}`);
-    run(["gh", "release", "create", tag, installer, "--repo", REPO, "--target", head, "--prerelease",
+    run(["gh", "release", "create", tag, installer, ...deltaAssets, "--repo", REPO, "--target", head, "--prerelease",
       "--title", `Zandor ${version} (insider)`, "--notes", notes || `Zandor ${version} (insider).`]);
     if (!run(["gh", "release", "view", "insider", "--repo", REPO, "--json", "tagName"], { quiet: true, allowFail: true })) {
       run(["gh", "release", "create", "insider", "--repo", REPO, "--target", head, "--prerelease",
@@ -200,7 +281,7 @@ function release(version: string) {
   copyFileSync(installer, stable);
   console.log(`• mengunggah rilis ${tag}`);
   run([
-    "gh", "release", "create", tag, installer, stable, manifestPath,
+    "gh", "release", "create", tag, installer, stable, manifestPath, ...deltaAssets,
     "--repo", REPO, "--target", head, "--title", `Zandor ${version} (beta)`, "--notes", notes || `Zandor ${version} (beta).`,
   ]);
   if (withInsiderFeature) {

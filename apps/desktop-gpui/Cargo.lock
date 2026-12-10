@@ -7635,6 +7635,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "embed-resource",
+ "flate2",
  "futures",
  "getrandom 0.3.4",
  "gpui",

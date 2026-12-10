@@ -2716,6 +2716,7 @@
   "update.modal.size": "Ukuran unduhan",
   "update.modal.whatsNew": "Apa yang baru",
   "update.modal.noNotes": "Rilis ini tidak menyertakan catatan perubahan.",
+  "update.modal.history": "Versi sebelumnya",
   "update.modal.close": "Tutup",
   "update.modal.download": "Unduh",
   "update.modal.install": "Update sekarang",

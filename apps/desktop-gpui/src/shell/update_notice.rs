@@ -154,6 +154,7 @@ impl Render for UpdateNotice {
         let i = cx.global::<I18n>().clone();
         let phase = up.phase.clone();
         let (notes, size, preview) = (up.notes(), up.size(), up.preview);
+        let history = up.history();
         let dismissed = up.dismissed.as_deref() == Some(version.as_str());
         let mut root = div();
         if !dismissed || self.modal.is_some() {
@@ -161,7 +162,7 @@ impl Render for UpdateNotice {
         }
         if self.modal.is_some() {
             let busy = busy_work(cx);
-            root = root.child(self.modal_view(&t, &i, window, &u, &version, &phase, &notes, size, preview, busy, cx));
+            root = root.child(self.modal_view(&t, &i, window, &u, &version, &phase, &notes, &history, size, preview, busy, cx));
         }
         root.into_any_element()
     }
@@ -254,6 +255,7 @@ impl UpdateNotice {
         version: &str,
         phase: &Phase,
         notes: &str,
+        history: &[crate::core::update::HistoryEntry],
         size: Option<u64>,
         preview: bool,
         busy: BusyWork,
@@ -302,11 +304,31 @@ impl UpdateNotice {
             .child(meta);
 
         // Kolom kanan: catatan rilis + aksi.
-        let body: AnyElement = if notes.trim().is_empty() {
+        let latest: AnyElement = if notes.trim().is_empty() {
             div().small(t).text_color(c.fg_muted).child(i.t("update.modal.noNotes")).into_any_element()
         } else {
             crate::ui::markdown::markdown(notes, t, i)
         };
+        // Riwayat: catatan versi-versi sebelumnya di bawah catatan versi baru, dipisah garis.
+        let mut body = div().flex().flex_col().gap(t.space(4)).child(latest);
+        if !history.is_empty() {
+            body = body.child(crate::ui::divider(t)).child(div().typo(t, crate::theme::H3).child(i.t("update.modal.history")));
+            for h in history {
+                let date = h.date.get(..10).unwrap_or(&h.date).to_string();
+                let head = div()
+                    .flex()
+                    .items_baseline()
+                    .gap(t.space(2))
+                    .child(div().typo(t, crate::theme::H4).child(format!("v{}", h.version.trim_start_matches('v'))))
+                    .when(!date.is_empty(), |d| d.child(div().small(t).text_color(c.fg_muted).child(date)));
+                let text: AnyElement = if h.notes.trim().is_empty() {
+                    div().small(t).text_color(c.fg_muted).child(i.t("update.modal.noNotes")).into_any_element()
+                } else {
+                    crate::ui::markdown::markdown(&h.notes, t, i)
+                };
+                body = body.child(div().flex().flex_col().gap(t.space(1)).child(head).child(text));
+            }
+        }
         let mut notice: Option<AnyElement> = None;
         if preview {
             notice = Some(banner(BannerTone::Info, i.t("update.modal.previewTitle")).description(i.t("update.modal.previewBody")).into_any_element());

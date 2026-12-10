@@ -47,6 +47,73 @@ pub struct Manifest {
     pub size: u64,
     /// Tanda tangan Ed25519 (hex) atas `signed_message`.
     pub signature: String,
+    /// Catatan rilis versi-versi sebelumnya (terbaru dulu), untuk popup riwayat update. Hanya teks tampilan.
+    #[serde(default)]
+    pub history: Vec<HistoryEntry>,
+    /// Pembaruan delta: seluruh berkas terpasang versi ini (jalur relatif folder instalasi). Hanya yang berbeda dari
+    /// berkas lokal yang diunduh. Kosong = hanya installer penuh.
+    #[serde(default)]
+    pub files: Vec<FileEntry>,
+    /// Tanda tangan Ed25519 (hex) atas `files_message`.
+    #[serde(default)]
+    pub files_signature: String,
+    /// Ukuran unduhan delta untuk instalasi ini (dihitung lokal saat cek), bila delta bisa dipakai.
+    #[serde(skip)]
+    pub delta_size: Option<u64>,
+}
+
+/// Satu berkas aplikasi pada manifes delta: isi asli (SHA-256, ukuran) dan aset gzip-nya.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct FileEntry {
+    pub path: String,
+    pub sha256: String,
+    pub size: u64,
+    pub url: String,
+    pub gz_size: u64,
+}
+
+/// Pesan bertanda tangan untuk daftar berkas delta (urut jalur). Isi asli yang diikat; aset gzip diverifikasi lewat
+/// isi hasil dekompresinya.
+pub fn files_message(version: &str, files: &[FileEntry]) -> String {
+    let mut v: Vec<&FileEntry> = files.iter().collect();
+    v.sort_by(|a, b| a.path.cmp(&b.path));
+    let mut s = format!("zandor-files\n{version}\n");
+    for f in v {
+        s.push_str(&format!("{}\n{}\n{}\n", f.path, f.sha256.to_ascii_lowercase(), f.size));
+    }
+    s
+}
+
+/// Jalur relatif aman: tanpa `..`, tanpa jalur absolut/drive, pemisah `/`.
+fn safe_rel(path: &str) -> bool {
+    !path.is_empty() && !path.contains(':') && !path.starts_with('/') && !path.starts_with('\\') && path.split(['/', '\\']).all(|c| !c.is_empty() && c != "." && c != "..")
+}
+
+pub fn verify_files(m: &Manifest, public_key: &[u8]) -> Result<(), String> {
+    if m.files.is_empty() {
+        return Err("manifes tanpa daftar berkas".into());
+    }
+    if m.files.iter().any(|f| !safe_rel(&f.path) || hex_decode(&f.sha256).is_none_or(|h| h.len() != 32)) {
+        return Err("daftar berkas manifes tidak valid".into());
+    }
+    let sig = hex_decode(&m.files_signature).ok_or("tanda tangan daftar berkas tidak valid")?;
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, public_key)
+        .verify(files_message(&m.version, &m.files).as_bytes(), &sig)
+        .map_err(|_| "tanda tangan daftar berkas tidak cocok".to_string())
+}
+
+/// Berkas yang perlu diunduh untuk memperbarui folder `install`: yang belum ada atau isinya berbeda.
+pub fn delta_plan(m: &Manifest, install: &Path) -> Vec<FileEntry> {
+    m.files.iter().filter(|f| !sha256_file(&install.join(&f.path)).is_ok_and(|h| h.eq_ignore_ascii_case(&f.sha256))).cloned().collect()
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct HistoryEntry {
+    pub version: String,
+    #[serde(default)]
+    pub date: String,
+    #[serde(default)]
+    pub notes: String,
 }
 
 /// Pesan yang ditandatangani skrip rilis. Versi, isi berkas (SHA-256), dan ukuran terikat bersama sehingga
@@ -91,8 +158,34 @@ pub fn updates_dir() -> PathBuf {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 struct Pending {
     version: String,
+    /// Installer penuh (kosong bila pembaruan delta).
+    #[serde(default)]
     sha256: String,
+    #[serde(default)]
     installer: PathBuf,
+    /// Pembaruan delta: berkas siap pasang (jalur relatif instalasi → berkas di folder staging).
+    #[serde(default)]
+    files: Vec<StagedFile>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+struct StagedFile {
+    path: String,
+    sha256: String,
+    staged: PathBuf,
+}
+
+/// Folder staging pembaruan delta versi `version`.
+fn stage_dir(dir: &Path, version: &str) -> PathBuf {
+    dir.join(format!("delta-{version}"))
+}
+
+fn remove_pending_payload(dir: &Path, p: &Pending) {
+    if p.files.is_empty() {
+        let _ = std::fs::remove_file(&p.installer);
+    } else {
+        let _ = std::fs::remove_dir_all(stage_dir(dir, &p.version));
+    }
 }
 
 fn pending_file(dir: &Path) -> PathBuf {
@@ -116,10 +209,15 @@ fn sha256_file(path: &Path) -> std::io::Result<String> {
 /// Pembaruan tertunda yang masih sah: versinya lebih baru dan isi installer belum berubah.
 fn valid_pending(dir: &Path, current: &str) -> Option<Pending> {
     let p: Pending = serde_json::from_str(&std::fs::read_to_string(pending_file(dir)).ok()?).ok()?;
-    let ok = is_newer(&p.version, current) && sha256_file(&p.installer).ok()?.eq_ignore_ascii_case(&p.sha256);
+    let intact = if p.files.is_empty() {
+        sha256_file(&p.installer).is_ok_and(|h| h.eq_ignore_ascii_case(&p.sha256))
+    } else {
+        p.files.iter().all(|f| safe_rel(&f.path) && f.staged.starts_with(stage_dir(dir, &p.version)) && sha256_file(&f.staged).is_ok_and(|h| h.eq_ignore_ascii_case(&f.sha256)))
+    };
+    let ok = is_newer(&p.version, current) && intact;
     if !ok {
         let _ = std::fs::remove_file(pending_file(dir));
-        let _ = std::fs::remove_file(&p.installer);
+        remove_pending_payload(dir, &p);
     }
     ok.then_some(p)
 }
@@ -173,17 +271,21 @@ fn disabled_reason() -> Option<Disabled> {
 fn launch_apply(p: &Pending, relaunch: bool) -> Result<(), String> {
     let dir = updates_dir();
     let (Some(install), Some(exe)) = (exe_dir(), current_exe()) else { return Err("folder instalasi tidak diketahui".into()) };
-    let script = dir.join("apply.ps1");
-    std::fs::write(&script, APPLY_PS1).map_err(|e| e.to_string())?;
+    let delta = !p.files.is_empty();
+    let script = dir.join(if delta { "apply-files.ps1" } else { "apply.ps1" });
+    std::fs::write(&script, if delta { APPLY_FILES_PS1 } else { APPLY_PS1 }).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(pending_file(&dir));
     let mut cmd = std::process::Command::new("powershell");
-    cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"])
-        .arg(&script)
-        .arg("-AppPid")
-        .arg(std::process::id().to_string())
-        .arg("-Installer")
-        .arg(&p.installer)
-        .arg("-InstallDir")
+    cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"]).arg(&script).arg("-AppPid").arg(std::process::id().to_string());
+    if delta {
+        let list = stage_dir(&dir, &p.version).join("files.json");
+        let items: Vec<serde_json::Value> = p.files.iter().map(|f| serde_json::json!({ "path": f.path.replace('/', "\\"), "staged": f.staged })).collect();
+        std::fs::write(&list, serde_json::to_vec(&items).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        cmd.arg("-List").arg(&list).arg("-Version").arg(&p.version);
+    } else {
+        cmd.arg("-Installer").arg(&p.installer);
+    }
+    cmd.arg("-InstallDir")
         .arg(&install)
         .arg("-Exe")
         .arg(&exe)
@@ -236,6 +338,57 @@ for ($try = 1; $try -le 5; $try++) {
   Start-Sleep -Seconds 3
 }
 Remove-Item -LiteralPath $Installer -Force -ErrorAction SilentlyContinue
+if ($Relaunch -eq 1) { Start-Process -FilePath $Exe }
+"#;
+
+/// Penerap pembaruan delta: tunggu Zandor keluar, ganti berkas yang berubah (cadangan `.zandor-old`, dikembalikan bila
+/// ada yang gagal), perbarui versi di daftar aplikasi Windows, lalu (opsional) jalankan ulang Zandor.
+const APPLY_FILES_PS1: &str = r#"param([int]$AppPid, [string]$List, [string]$Version, [string]$InstallDir, [string]$Exe, [int]$Relaunch)
+$stage = Split-Path $List
+$log = Join-Path (Split-Path $stage) 'apply.log'
+function Log($m) { "$(Get-Date -Format o) $m" | Out-File -FilePath $log -Append -Encoding utf8 }
+Log "delta ${Version}: menunggu Zandor (pid $AppPid) keluar"
+try { Wait-Process -Id $AppPid -Timeout 120 -ErrorAction Stop } catch {}
+$engine = Join-Path $InstallDir 'opencode.exe'
+Get-Process -Name opencode -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $engine } | Stop-Process -Force -ErrorAction SilentlyContinue
+$items = @(Get-Content -Raw -LiteralPath $List | ConvertFrom-Json)
+$targets = @($items | ForEach-Object { Join-Path $InstallDir $_.path })
+for ($i = 0; $i -lt 120; $i++) {
+  $locked = $false
+  foreach ($t in $targets) {
+    if (Test-Path -LiteralPath $t) {
+      try { $f = [System.IO.File]::Open($t, 'Open', 'ReadWrite', 'None'); $f.Close() } catch { $locked = $true }
+    }
+  }
+  if (-not $locked) { break }
+  Start-Sleep -Milliseconds 500
+}
+$done = @(); $ok = $true
+foreach ($it in $items) {
+  $dest = Join-Path $InstallDir $it.path
+  $bak = "$dest.zandor-old"
+  try {
+    New-Item -ItemType Directory -Force -Path (Split-Path $dest) -ErrorAction Stop | Out-Null
+    if (Test-Path -LiteralPath $bak) { Remove-Item -LiteralPath $bak -Force -ErrorAction Stop }
+    if (Test-Path -LiteralPath $dest) { Move-Item -LiteralPath $dest -Destination $bak -Force -ErrorAction Stop }
+    $done += $dest
+    Copy-Item -LiteralPath $it.staged -Destination $dest -Force -ErrorAction Stop
+  } catch { Log "gagal menulis $($it.path): $_"; $ok = $false; break }
+}
+if ($ok) {
+  foreach ($d in $done) { Remove-Item -LiteralPath "$d.zandor-old" -Force -ErrorAction SilentlyContinue }
+  Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Zandor' -Name DisplayVersion -Value $Version -ErrorAction SilentlyContinue
+  Log "delta $Version terpasang ($($items.Count) berkas)"
+} else {
+  foreach ($d in $done) {
+    if (Test-Path -LiteralPath "$d.zandor-old") {
+      Remove-Item -LiteralPath $d -Force -ErrorAction SilentlyContinue
+      Move-Item -LiteralPath "$d.zandor-old" -Destination $d -Force -ErrorAction SilentlyContinue
+    }
+  }
+  Log "delta $Version dibatalkan; berkas lama dikembalikan"
+}
+Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
 if ($Relaunch -eq 1) { Start-Process -FilePath $Exe }
 "#;
 
@@ -349,9 +502,15 @@ impl Updater {
         }
     }
 
-    /// Ukuran installer versi yang ditawarkan (bita), bila diketahui.
+    /// Catatan rilis versi sebelumnya dari manifes (tanpa versi yang sedang ditawarkan).
+    pub fn history(&self) -> Vec<HistoryEntry> {
+        let Some(m) = self.manifest.as_ref() else { return vec![] };
+        m.history.iter().filter(|h| h.version.trim_start_matches('v') != m.version.trim_start_matches('v')).cloned().collect()
+    }
+
+    /// Ukuran unduhan versi yang ditawarkan (bita): delta bila bisa dipakai, selain itu installer penuh.
     pub fn size(&self) -> Option<u64> {
-        self.manifest.as_ref().map(|m| m.size).filter(|s| *s > 0)
+        self.manifest.as_ref().map(|m| m.delta_size.filter(|d| *d > 0).unwrap_or(m.size)).filter(|s| *s > 0)
     }
 
     pub fn dismiss(&mut self, cx: &mut Context<Self>) {
@@ -374,7 +533,17 @@ impl Updater {
         cx.notify();
         let baseline = self.pending.as_ref().map(|p| p.version.clone()).unwrap_or(current);
         self.spawn_worker(cx, move |tx| {
-            let _ = tx.unbounded_send(Event::Checked(fetch_manifest().map(|m| is_newer(&m.version, &baseline).then_some(m))));
+            let res = fetch_manifest().map(|m| {
+                is_newer(&m.version, &baseline).then(|| {
+                    let mut m = m;
+                    // Ukuran delta untuk instalasi ini (hash berkas lokal), bila manifes punya daftar berkas sah.
+                    if let Some(install) = exe_dir().filter(|_| public_key().is_ok_and(|k| verify_files(&m, &k).is_ok())) {
+                        m.delta_size = Some(delta_plan(&m, &install).iter().map(|f| f.gz_size).sum());
+                    }
+                    m
+                })
+            });
+            let _ = tx.unbounded_send(Event::Checked(res));
         });
     }
 
@@ -386,7 +555,7 @@ impl Updater {
         }
         let Some(m) = self.manifest.clone() else { return };
         self.install_after = then_install;
-        self.phase = Phase::Downloading { version: m.version.clone(), done: 0, total: m.size };
+        self.phase = Phase::Downloading { version: m.version.clone(), done: 0, total: m.delta_size.filter(|d| *d > 0).unwrap_or(m.size) };
         cx.notify();
         let have = self.pending.clone();
         self.spawn_worker(cx, move |tx| {
@@ -535,18 +704,108 @@ fn fetch_manifest() -> Result<Manifest, String> {
     Ok(m)
 }
 
-/// Unduh installer manifes (dilewati bila berkas yang cocok sudah ada), lalu catat sebagai pembaruan tertunda.
+/// Unduh pembaruan: delta (hanya berkas yang berubah) bila manifes mendukung dan berhasil, selain itu installer penuh.
 fn fetch_installer(m: &Manifest, have: Option<&Pending>, progress: &dyn Fn(&str, u64, u64)) -> Result<Pending, String> {
     let dir = updates_dir();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    if m.delta_size.is_some() {
+        match fetch_delta(m, &dir, progress) {
+            Ok(p) => {
+                if let Some(old) = have.filter(|o| *o != &p) {
+                    remove_pending_payload(&dir, old);
+                }
+                std::fs::write(pending_file(&dir), serde_json::to_vec(&p).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+                return Ok(p);
+            }
+            Err(e) => eprintln!("[zandor] update: delta gagal ({e}); memakai installer penuh"),
+        }
+    }
+    fetch_full(m, have, progress)
+}
+
+/// Unduh berkas yang berubah (gzip), dekompres ke folder staging, dan verifikasi isi tiap berkas.
+fn fetch_delta(m: &Manifest, dir: &Path, progress: &dyn Fn(&str, u64, u64)) -> Result<Pending, String> {
+    verify_files(m, &public_key()?)?;
+    let install = exe_dir().ok_or("folder instalasi tidak diketahui")?;
+    let plan = delta_plan(m, &install);
+    if plan.is_empty() {
+        return Err("tidak ada berkas yang berubah".into());
+    }
+    let stage = stage_dir(dir, &m.version);
+    let _ = std::fs::remove_dir_all(&stage);
+    let total: u64 = plan.iter().map(|f| f.gz_size).sum();
+    let agent = http();
+    let mut base = 0u64;
+    let mut files = vec![];
+    progress(&m.version, 0, total);
+    for f in &plan {
+        let dest = stage.join("files").join(&f.path);
+        std::fs::create_dir_all(dest.parent().ok_or("jalur berkas tidak valid")?).map_err(|e| e.to_string())?;
+        let mut resp = agent.get(&f.url).call().map_err(|e| format!("gagal mengunduh {}: {e}", f.path))?;
+        let counted = Counted { inner: resp.body_mut().as_reader(), done: 0, limit: f.gz_size, on: &|d| progress(&m.version, base + d, total) };
+        let mut gz = flate2::read::GzDecoder::new(counted);
+        let mut out = std::fs::File::create(&dest).map_err(|e| e.to_string())?;
+        let mut h = Sha256::new();
+        let mut buf = vec![0u8; 1 << 16];
+        let mut size = 0u64;
+        loop {
+            let n = gz.read(&mut buf).map_err(|e| format!("unduhan {} rusak: {e}", f.path))?;
+            if n == 0 {
+                break;
+            }
+            size += n as u64;
+            if size > f.size {
+                return Err(format!("{} lebih besar dari manifes", f.path));
+            }
+            h.update(&buf[..n]);
+            out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+        }
+        drop(out);
+        if size != f.size || !hex_encode(&h.finalize()).eq_ignore_ascii_case(&f.sha256) {
+            let _ = std::fs::remove_dir_all(&stage);
+            return Err(format!("{} tidak cocok dengan manifes (SHA-256)", f.path));
+        }
+        base += f.gz_size;
+        files.push(StagedFile { path: f.path.clone(), sha256: f.sha256.to_ascii_lowercase(), staged: dest });
+    }
+    progress(&m.version, total, total);
+    Ok(Pending { version: m.version.clone(), sha256: String::new(), installer: PathBuf::new(), files })
+}
+
+/// Pembaca yang menghitung bita terunduh (untuk progres) dan menolak melebihi ukuran aset.
+struct Counted<'a, R: Read> {
+    inner: R,
+    done: u64,
+    limit: u64,
+    on: &'a dyn Fn(u64),
+}
+
+impl<R: Read> Read for Counted<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        let before = self.done;
+        self.done += n as u64;
+        if self.done > self.limit {
+            return Err(std::io::Error::other("aset melebihi ukuran manifes"));
+        }
+        if self.done / (1 << 20) != before / (1 << 20) || n == 0 {
+            (self.on)(self.done);
+        }
+        Ok(n)
+    }
+}
+
+/// Unduh installer penuh (dilewati bila berkas yang cocok sudah ada), lalu catat sebagai pembaruan tertunda.
+fn fetch_full(m: &Manifest, have: Option<&Pending>, progress: &dyn Fn(&str, u64, u64)) -> Result<Pending, String> {
+    let dir = updates_dir();
     let file = dir.join(format!("Zandor-Setup-{}.exe", m.version));
-    let pending = Pending { version: m.version.clone(), sha256: m.sha256.to_ascii_lowercase(), installer: file.clone() };
+    let pending = Pending { version: m.version.clone(), sha256: m.sha256.to_ascii_lowercase(), installer: file.clone(), files: vec![] };
     if !sha256_file(&file).is_ok_and(|h| h == pending.sha256) {
         download(&http(), m, &file, progress)?;
     }
     // Versi lama yang sempat siap tidak diperlukan lagi.
     if let Some(old) = have.filter(|o| o.installer != file) {
-        let _ = std::fs::remove_file(&old.installer);
+        remove_pending_payload(&dir, old);
     }
     std::fs::write(pending_file(&dir), serde_json::to_vec(&pending).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     Ok(pending)
@@ -608,6 +867,10 @@ mod tests {
             sha256: sha.into(),
             size,
             signature: hex_encode(sig.as_ref()),
+            history: vec![],
+            files: vec![],
+            files_signature: String::new(),
+            delta_size: None,
         }
     }
 
@@ -653,7 +916,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let inst = dir.join("Zandor-Setup-0.2.0.exe");
         std::fs::write(&inst, b"isi").unwrap();
-        let p = Pending { version: "0.2.0".into(), sha256: sha256_file(&inst).unwrap(), installer: inst.clone() };
+        let p = Pending { version: "0.2.0".into(), sha256: sha256_file(&inst).unwrap(), installer: inst.clone(), files: vec![] };
         std::fs::write(pending_file(&dir), serde_json::to_vec(&p).unwrap()).unwrap();
         assert_eq!(valid_pending(&dir, "0.1.0"), Some(p.clone()));
         assert_eq!(valid_pending(&dir, "0.2.0"), None, "versi sama bukan pembaruan");
@@ -661,6 +924,56 @@ mod tests {
         std::fs::write(&inst, b"diubah").unwrap();
         assert_eq!(valid_pending(&dir, "0.1.0"), None);
         assert!(!pending_file(&dir).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn entry(path: &str, data: &[u8]) -> FileEntry {
+        FileEntry { path: path.into(), sha256: hex_encode(&Sha256::digest(data)), size: data.len() as u64, url: format!("https://example.invalid/{path}.gz"), gz_size: 1 }
+    }
+
+    #[test]
+    fn daftar_berkas_delta_ditandatangani() {
+        let kp = keypair();
+        let mut m = manifest(&kp, "0.3.0", &"ab".repeat(32), 1);
+        m.files = vec![entry("Zandor.exe", b"baru"), entry("resources/zandor-plugin/server.js", b"js")];
+        m.files_signature = hex_encode(kp.sign(files_message("0.3.0", &m.files).as_bytes()).as_ref());
+        assert_eq!(verify_files(&m, kp.public_key().as_ref()), Ok(()));
+        // Urutan daftar tidak memengaruhi tanda tangan.
+        m.files.reverse();
+        assert_eq!(verify_files(&m, kp.public_key().as_ref()), Ok(()));
+        let mut bad = m.clone();
+        bad.files[0].sha256 = "cd".repeat(32);
+        assert!(verify_files(&bad, kp.public_key().as_ref()).is_err());
+        let mut evil = m.clone();
+        evil.files[0].path = "../../Windows/x.exe".into();
+        evil.files_signature = hex_encode(kp.sign(files_message("0.3.0", &evil.files).as_bytes()).as_ref());
+        assert!(verify_files(&evil, kp.public_key().as_ref()).is_err(), "jalur keluar folder instalasi ditolak");
+    }
+
+    #[test]
+    fn pesan_berkas_sama_dengan_skrip_rilis() {
+        // Keluaran `filesMessage` di scripts/rilis.ts untuk masukan yang sama (urut jalur, sha huruf kecil).
+        let mut a = entry("resources/zandor-plugin/server.js", b"x");
+        a.sha256 = "AB".into();
+        a.size = 2;
+        let mut b = entry("Zandor.exe", b"y");
+        b.sha256 = "cd".into();
+        b.size = 4;
+        assert_eq!(files_message("0.3.0", &[a, b]), "zandor-files\n0.3.0\nZandor.exe\ncd\n4\nresources/zandor-plugin/server.js\nab\n2\n");
+    }
+
+    #[test]
+    fn delta_hanya_berkas_yang_berubah() {
+        let dir = std::env::temp_dir().join(format!("zandor-delta-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("resources")).unwrap();
+        std::fs::write(dir.join("Zandor.exe"), b"lama").unwrap();
+        std::fs::write(dir.join("opencode.exe"), b"engine").unwrap();
+        let kp = keypair();
+        let mut m = manifest(&kp, "0.3.0", &"ab".repeat(32), 1);
+        m.files = vec![entry("Zandor.exe", b"baru"), entry("opencode.exe", b"engine"), entry("resources/a.js", b"a")];
+        let plan: Vec<String> = delta_plan(&m, &dir).into_iter().map(|f| f.path).collect();
+        assert_eq!(plan, ["Zandor.exe", "resources/a.js"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
