@@ -37,6 +37,8 @@ struct Job {
     cancelled: AtomicBool,
     /// Login lewat ACP `authenticate`: hasil jawaban server (None = belum dijawab).
     acp: bool,
+    /// Metode login dipilih dari jawaban `initialize` (agent katalog); true = `authenticate` belum dikirim.
+    auto_method: AtomicBool,
     acp_result: Mutex<Option<Result<(), String>>>,
     /// Dijalankan sekali setelah login sukses (mis. menandai login biner ACP).
     on_ok: Mutex<Option<Box<dyn FnOnce() -> Result<(), String> + Send>>>,
@@ -63,15 +65,46 @@ pub fn find_url(line: &str) -> Option<String> {
 /// Id permintaan `authenticate` pada login ACP.
 const AUTH_ID: u64 = 2;
 
-/// Baris JSON-RPC yang dikirim ke server ACP untuk login dengan metode `method`.
-pub fn acp_login_lines(method: &str) -> String {
+fn init_line() -> String {
     let init = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
         "protocolVersion": 1,
         "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false },
         "clientInfo": { "name": "zandor", "title": "Zandor", "version": env!("CARGO_PKG_VERSION") }
     }});
-    let auth = serde_json::json!({ "jsonrpc": "2.0", "id": AUTH_ID, "method": "authenticate", "params": { "methodId": method } });
-    format!("{init}\n{auth}\n")
+    format!("{init}\n")
+}
+
+fn auth_line(method: &str) -> String {
+    format!("{}\n", serde_json::json!({ "jsonrpc": "2.0", "id": AUTH_ID, "method": "authenticate", "params": { "methodId": method } }))
+}
+
+/// Baris JSON-RPC yang dikirim ke server ACP untuk login dengan metode `method`.
+pub fn acp_login_lines(method: &str) -> String {
+    format!("{}{}", init_line(), auth_line(method))
+}
+
+/// Jawaban `initialize` (id 1) dari satu baris keluaran server: metode login yang dipilih Zandor dari `authMethods`.
+/// None = bukan jawabannya. Metode yang dijalankan agent sendiri (tanpa `type`, atau `agent`) didahulukan; metode
+/// kunci API (`env_var`) dan login terminal tidak bisa dijalankan lewat sini.
+pub fn pick_auth_method(line: &str) -> Option<Result<String, String>> {
+    let v: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
+    if v.get("id").and_then(|x| x.as_u64()) != Some(1) {
+        return None;
+    }
+    if let Some(e) = v.get("error") {
+        return Some(Err(e.get("message").and_then(|m| m.as_str()).unwrap_or("agent menolak initialize").chars().take(300).collect()));
+    }
+    let methods = v.pointer("/result/authMethods").and_then(|m| m.as_array()).cloned().unwrap_or_default();
+    let id = |m: &serde_json::Value| m.get("id").and_then(|x| x.as_str()).map(str::to_string);
+    let ty = |m: &serde_json::Value| m.get("type").and_then(|x| x.as_str()).unwrap_or("agent").to_string();
+    if let Some(m) = methods.iter().find(|m| ty(m) == "agent").and_then(id) {
+        return Some(Ok(m));
+    }
+    Some(Err(match methods.iter().map(ty).next() {
+        None => "agent ini tidak meminta login; langsung aktifkan".into(),
+        Some(t) if t == "env_var" => "agent ini memakai kunci API (variabel lingkungan), belum bisa login dari Zandor".into(),
+        Some(_) => "agent ini login lewat terminalnya sendiri; jalankan perintah login agent itu sekali di terminal".into(),
+    }))
 }
 
 /// Hasil `authenticate` dari satu baris keluaran server (None = bukan jawabannya).
@@ -112,8 +145,10 @@ pub fn start(
     let mut child = c.spawn().map_err(|e| format!("gagal menjalankan {}: {e}", launch.display()))?;
     let mut stdin = child.stdin.take();
     if let (Some(m), Some(w)) = (acp_method, stdin.as_mut()) {
-        // Stdin tetap terbuka: server ACP berhenti bila stdin ditutup.
-        if let Err(e) = w.write_all(acp_login_lines(m).as_bytes()).and_then(|_| w.flush()) {
+        // Stdin tetap terbuka: server ACP berhenti bila stdin ditutup. Metode kosong: `authenticate` menyusul
+        // setelah jawaban `initialize`.
+        let lines = if m.is_empty() { init_line() } else { acp_login_lines(m) };
+        if let Err(e) = w.write_all(lines.as_bytes()).and_then(|_| w.flush()) {
             kill_tree(child.id());
             let _ = child.kill();
             return Err(format!("gagal memulai login: {e}"));
@@ -128,6 +163,7 @@ pub fn start(
         child: Mutex::new(child),
         cancelled: AtomicBool::new(false),
         acp: acp_method.is_some(),
+        auto_method: AtomicBool::new(acp_method == Some("")),
         acp_result: Mutex::new(None),
         on_ok: Mutex::new(on_ok),
     });
@@ -174,6 +210,22 @@ fn push_line(job: &Job, raw: &[u8]) {
         return;
     }
     if job.acp {
+        if job.auto_method.load(Ordering::Relaxed) && let Some(m) = pick_auth_method(s) {
+            job.auto_method.store(false, Ordering::Relaxed);
+            let sent = m.and_then(|m| {
+                let mut w = lock(&job.stdin);
+                let w = w.as_mut().ok_or("stdin agent tertutup")?;
+                w.write_all(auth_line(&m).as_bytes()).and_then(|_| w.flush()).map_err(|e| e.to_string())
+            });
+            if let Err(e) = sent {
+                *lock(&job.acp_result) = Some(Err(e));
+                *lock(&job.stdin) = None;
+                let mut child = lock(&job.child);
+                kill_tree(child.id());
+                let _ = child.kill();
+            }
+            return;
+        }
         if let Some(r) = acp_auth_result(s) {
             *lock(&job.acp_result) = Some(r);
             // Login selesai: server tidak dibutuhkan lagi (stdin ditutup, proses dihentikan).
@@ -314,6 +366,10 @@ mod tests {
         assert_eq!(acp_auth_result(r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"x","data":{"message":"dibatalkan pengguna"}}}"#), Some(Err("dibatalkan pengguna".into())));
         assert_eq!(acp_auth_result(r#"{"jsonrpc":"2.0","id":1,"result":{}}"#), None);
         assert_eq!(acp_auth_result("Open the following link: https://accounts.google.com/x"), None);
+        assert_eq!(pick_auth_method(r#"{"jsonrpc":"2.0","id":1,"result":{"authMethods":[{"id":"api","type":"env_var"},{"id":"browser","name":"Masuk"}]}}"#), Some(Ok("browser".into())));
+        assert!(pick_auth_method(r#"{"jsonrpc":"2.0","id":1,"result":{"authMethods":[{"id":"api","type":"env_var"}]}}"#).unwrap().unwrap_err().contains("kunci API"));
+        assert!(pick_auth_method(r#"{"jsonrpc":"2.0","id":1,"result":{"authMethods":[]}}"#).unwrap().is_err());
+        assert_eq!(pick_auth_method(r#"{"jsonrpc":"2.0","id":2,"result":{}}"#), None);
         assert!(is_server_log("I1210 11:52:45.649203 30268 main.py:124] Starting"));
         assert!(!is_server_log("Open the following link to authenticate"));
     }

@@ -4,7 +4,7 @@
 //! dipasang, Node.js tidak ada, galat terakhir, siap + jumlah model), sakelar aktif, pasang adaptor npm, uji koneksi
 //! (ambil daftar model), dan perintah login untuk disalin. Zandor tidak memegang token: agent memakai login CLI-nya.
 //! Semua pemeriksaan (cari biner, jalankan agent, npm) berjalan di latar.
-use crate::core::acp::{self, agents::Missing, host::AgentStatus, login::LoginView};
+use crate::core::acp::{self, agents::Missing, catalog::{CatalogEntry, Dist}, host::AgentStatus, login::LoginView};
 use crate::core::services::EngineStatus;
 use crate::i18n::I18n;
 use crate::theme::Theme;
@@ -46,6 +46,20 @@ pub struct AcpSection {
     codes: HashMap<&'static str, Entity<TextInput>>,
     /// Kartu agent yang dibuka (rincian + akun). Bawaan tertutup agar daftar ringkas.
     open: HashSet<&'static str>,
+    /// Katalog ACP Registry (P3, hanya mode rinci). None = belum dibaca.
+    catalog: Option<Vec<CatalogEntry>>,
+    catalog_loading: bool,
+    catalog_error: Option<String>,
+    cat_query: Entity<TextInput>,
+    /// Id agent katalog (`reg-…`) yang sedang dipasang.
+    cat_installing: HashSet<String>,
+    /// Konfirmasi hapus agent katalog.
+    removing: Option<&'static str>,
+}
+
+/// Error status berarti agent perlu login (tombol Masuk ditawarkan).
+fn needs_login(s: &AgentStatus) -> bool {
+    s.error.as_ref().is_some_and(|e| e.contains(acp::host::NEEDS_LOGIN) || (!s.login.is_empty() && e.contains(s.login)))
 }
 
 impl AcpSection {
@@ -53,7 +67,29 @@ impl AcpSection {
         let i = cx.global::<I18n>().clone();
         let label = cx.new(|cx| TextInput::new(cx, i.t("acc.labelHint")));
         let codes = acp::agents::AGENTS.iter().map(|d| (d.id, cx.new(|cx| TextInput::new(cx, i.t("acp.acc.codeHint"))))).collect();
-        let mut me = Self { statuses: None, busy: HashMap::new(), heading: true, guided: false, logins: HashMap::new(), polling: false, opened: HashSet::new(), adding: None, renaming: None, confirm: None, label, codes, open: HashSet::new() };
+        let cat_query = cx.new(|cx| TextInput::new(cx, i.t("acp.cat.search")));
+        cx.observe(&cat_query, |_, _, cx| cx.notify()).detach();
+        let mut me = Self {
+            statuses: None,
+            busy: HashMap::new(),
+            heading: true,
+            guided: false,
+            logins: HashMap::new(),
+            polling: false,
+            opened: HashSet::new(),
+            adding: None,
+            renaming: None,
+            confirm: None,
+            label,
+            codes,
+            open: HashSet::new(),
+            catalog: None,
+            catalog_loading: false,
+            catalog_error: None,
+            cat_query,
+            cat_installing: HashSet::new(),
+            removing: None,
+        };
         me.reload(cx);
         me.poll(cx);
         me
@@ -79,7 +115,7 @@ impl AcpSection {
     fn poll_once(&mut self, cx: &mut Context<Self>) -> bool {
         let mut active = false;
         let mut finished = vec![];
-        for def in &acp::agents::AGENTS {
+        for def in acp::agents::all() {
             match acp::login::view(def.id) {
                 Some(v) if v.done.is_some() => finished.push((def.id, v)),
                 Some(v) => {
@@ -166,7 +202,12 @@ impl AcpSection {
 
     /// Baca ulang status semua agent di latar (mencari biner di PATH bisa lambat).
     pub fn reload(&mut self, cx: &mut Context<Self>) {
-        let task = cx.background_spawn(async move { acp::agents::AGENTS.iter().filter_map(|d| acp::host().status(d.id)).collect::<Vec<_>>() });
+        // Mode terpandu hanya tiga agent langganan; mode rinci ikut agent katalog yang terpasang.
+        let guided = self.guided;
+        let task = cx.background_spawn(async move {
+            let defs: Vec<&'static acp::agents::AgentDef> = if guided { acp::agents::AGENTS.iter().collect() } else { acp::agents::all() };
+            defs.into_iter().filter_map(|d| acp::host().status(d.id)).collect::<Vec<_>>()
+        });
         cx.spawn(async move |this, cx| {
             let list = task.await;
             this.update(cx, |s, cx| {
@@ -264,6 +305,169 @@ impl AcpSection {
         );
     }
 
+    /// Baca katalog ACP Registry: cadangan dulu (langsung tampil), lalu versi terbaru dari jaringan.
+    fn load_catalog(&mut self, cx: &mut Context<Self>) {
+        if self.catalog_loading {
+            return;
+        }
+        self.catalog_loading = true;
+        self.catalog_error = None;
+        if self.catalog.is_none() {
+            let cached = acp::host().catalog_cached();
+            if !cached.is_empty() {
+                self.catalog = Some(cached);
+            }
+        }
+        cx.notify();
+        let task = cx.background_spawn(async move { acp::host().catalog_refresh() });
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            this.update(cx, |s, cx| {
+                s.catalog_loading = false;
+                match r {
+                    Ok(list) => s.catalog = Some(list),
+                    Err(e) => s.catalog_error = Some(e),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn install_catalog(&mut self, e: CatalogEntry, cx: &mut Context<Self>) {
+        let key = e.agent_id();
+        if !self.cat_installing.insert(key.clone()) {
+            return;
+        }
+        // Teks kemajuan unduhan digambar ulang selama memasang.
+        let k2 = key.clone();
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(500)).await;
+            let alive = this.update(cx, |s, cx| {
+                cx.notify();
+                s.cat_installing.contains(&k2)
+            });
+            if !alive.unwrap_or(false) {
+                break;
+            }
+        })
+        .detach();
+        let name = e.name.clone();
+        let task = cx.background_spawn(async move {
+            let h = acp::host();
+            let id = h.catalog_install(&e)?;
+            // Langsung coba ambil daftar model; gagal karena belum login bukan kegagalan pasang.
+            Ok::<_, String>((id, h.refresh_models(id).err()))
+        });
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            this.update(cx, |s, cx| {
+                s.cat_installing.remove(&key);
+                let i = cx.global::<I18n>().clone();
+                match r {
+                    Ok((id, _)) => {
+                        s.open.insert(id);
+                        Toasts::show(ToastInput { tone: ToastTone::Success, ..ToastInput::new(i.tp("acp.toast.installed", &[("name", &name)])) }, cx);
+                    }
+                    Err(e) => {
+                        Toasts::show(ToastInput { tone: ToastTone::Danger, ..ToastInput::new(i.tp("acp.toast.failed", &[("name", &name), ("error", &e)])) }, cx);
+                    }
+                }
+                s.reload(cx);
+                EngineStatus::models_changed(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn remove_catalog(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        self.removing = None;
+        self.open.remove(id);
+        self.run(id, Busy::Toggle, move || acp::host().catalog_remove(id).map(|_| None), cx);
+    }
+
+    /// Bagian "Agent lain": katalog ACP Registry dengan pencarian dan tombol Pasang.
+    fn catalog_view(&mut self, t: &Theme, i: &I18n, cx: &mut Context<Self>) -> AnyElement {
+        if self.catalog.is_none() && !self.catalog_loading && self.catalog_error.is_none() {
+            self.load_catalog(cx);
+        }
+        let head = div()
+            .flex()
+            .items_center()
+            .gap(t.space(2))
+            .mt(t.space(4))
+            .child(div().flex_1().min_w_0().flex().flex_col().child(div().text_size(t.rem(crate::theme::H3.size)).font_weight(FontWeight::SEMIBOLD).child(i.t("acp.cat.title"))).child(div().small(t).text_color(t.colors.fg_muted).child(i.t("acp.cat.desc"))))
+            .child(icon_button("acp-cat-refresh", "refresh", i.t("acp.cat.refresh")).size(ControlSize::Sm).disabled(self.catalog_loading).on_click(cx.listener(|s, _, _, cx| s.load_catalog(cx))));
+        let mut col = div().flex().flex_col().gap(t.space(2)).child(head);
+        if let Some(e) = &self.catalog_error {
+            col = col.child(div().small(t).text_color(t.colors.danger).child(i.tp("acp.cat.error", &[("error", e)])));
+        }
+        let Some(list) = self.catalog.clone() else {
+            if self.catalog_loading {
+                col = col.child(div().flex().items_center().gap(t.space(2)).small(t).text_color(t.colors.fg_muted).child(crate::ui::spinner(IconSize::Sm)).child(i.t("acp.cat.loading")));
+            }
+            return col.into_any_element();
+        };
+        col = col.child(crate::ui::search_box(self.cat_query.clone()));
+        let q = self.cat_query.read(cx).text().to_lowercase();
+        let installed: HashSet<&str> = acp::catalog::agents().iter().map(|d| d.id).collect();
+        let rows: Vec<AnyElement> = list
+            .into_iter()
+            .filter(|e| q.is_empty() || e.name.to_lowercase().contains(&q) || e.description.to_lowercase().contains(&q))
+            .map(|e| self.catalog_row(t, i, e, &installed, cx))
+            .collect();
+        if rows.is_empty() {
+            col = col.child(div().small(t).text_color(t.colors.fg_muted).child(i.t("acp.cat.empty")));
+        } else {
+            col = col.child(crate::ui::settings_group(t, "", None, rows));
+        }
+        col.into_any_element()
+    }
+
+    fn catalog_row(&self, t: &Theme, i: &I18n, e: CatalogEntry, installed: &HashSet<&str>, cx: &mut Context<Self>) -> AnyElement {
+        let key = e.agent_id();
+        let installing = self.cat_installing.contains(&key);
+        let done = installed.contains(key.as_str());
+        let right: AnyElement = if installing {
+            div().flex().items_center().gap(t.space(2)).child(crate::ui::spinner(IconSize::Sm)).child(div().small(t).text_color(t.colors.fg_muted).child(i.t("acp.installing"))).into_any_element()
+        } else if done {
+            badge(i.t("acp.cat.installed")).tone(BadgeTone::Success).into_any_element()
+        } else if let Dist::Unsupported(why) = &e.dist {
+            div()
+                .id(SharedString::from(format!("acp-cat-na-{key}")))
+                .child(badge(i.t("acp.cat.unsupported")).tone(BadgeTone::Outline))
+                .tooltip(crate::ui::tooltip::text_tooltip(i.t(&format!("acp.cat.why.{why}")).into()))
+                .into_any_element()
+        } else {
+            let entry = e.clone();
+            button(SharedString::from(format!("acp-cat-inst-{key}")))
+                .size(ControlSize::Sm)
+                .label(i.t("acp.install"))
+                .tooltip_text(i.tp("acp.cat.installTip", &[("name", &e.name), ("version", &e.version)]))
+                .on_click(cx.listener(move |s, _, _, cx| s.install_catalog(entry.clone(), cx)))
+                .into_any_element()
+        };
+        let mut name_col = div().flex_1().min_w_0().flex().flex_col().child(div().truncate().font_weight(FontWeight::MEDIUM).child(e.name.clone()));
+        if !e.description.is_empty() {
+            name_col = name_col.child(div().small(t).text_color(t.colors.fg_muted).truncate().child(e.description.clone()));
+        }
+        let mut row = div().flex().items_center().gap(t.space(2)).child(name_col);
+        if let Some(url) = e.website.clone() {
+            row = row.child(icon_button(SharedString::from(format!("acp-cat-web-{key}")), "external_link", i.tp("acp.cat.website", &[("name", &e.name)])).size(ControlSize::Sm).variant(ButtonVariant::Ghost).on_click(move |_, _, cx| cx.open_url(&url)));
+        }
+        let mut col = div().flex().flex_col().gap(t.space(1)).px(t.space(4)).py(t.space(3)).child(row.child(right));
+        if installing {
+            if let Some(p) = acp::install::progress(&key) {
+                col = col.child(div().small(t).text_color(t.colors.fg_muted).child(p));
+            }
+        }
+        col.into_any_element()
+    }
+
     fn test(&mut self, id: &'static str, cx: &mut Context<Self>) {
         self.run(id, Busy::Test, move || acp::host().refresh_models(id).map(Some), cx);
     }
@@ -279,7 +483,7 @@ impl AcpSection {
             (Err(Missing::Node), _) => (BadgeTone::Warning, i.t("acp.status.noNode")),
             (Err(Missing::Agent), _) => (BadgeTone::Warning, i.t("acp.status.noAgent")),
             (Err(Missing::Command(_)), _) => (BadgeTone::Danger, i.t("acp.status.noCommand")),
-            (Ok(_), Some(e)) if e.contains(s.login) => (BadgeTone::Warning, i.t("acp.status.login")),
+            (Ok(_), Some(_)) if needs_login(s) => (BadgeTone::Warning, i.t("acp.status.login")),
             (Ok(_), Some(_)) => (BadgeTone::Danger, i.t("acp.status.error")),
             (Ok(_), None) if s.models > 0 => (BadgeTone::Success, i.tp("acp.status.ready", &[("n", &s.models.to_string())])),
             (Ok(_), None) => (BadgeTone::Outline, i.t("acp.status.untested")),
@@ -378,15 +582,60 @@ impl AcpSection {
                     .on_click(cx.listener(move |s, _, _, cx| s.test(id, cx))),
             );
         }
-        actions = actions.child(
-            icon_button(SharedString::from(format!("acp-login-{id}")), "copy", i.tp("acp.copyLogin", &[("cmd", &login)])).size(ControlSize::Sm).on_click(move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(login.clone()));
-                let title = cx.global::<I18n>().t("onb.sys.copied");
-                Toasts::show(ToastInput { timeout_ms: Some(2500), ..ToastInput::new(title) }, cx);
-            }),
-        );
-        let col = col.child(actions);
-        if s.cli.is_none() {
+        let catalog = acp::catalog::is_catalog(id);
+        if !login.is_empty() {
+            actions = actions.child(
+                icon_button(SharedString::from(format!("acp-login-{id}")), "copy", i.tp("acp.copyLogin", &[("cmd", &login)])).size(ControlSize::Sm).on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(login.clone()));
+                    let title = cx.global::<I18n>().t("onb.sys.copied");
+                    Toasts::show(ToastInput { timeout_ms: Some(2500), ..ToastInput::new(title) }, cx);
+                }),
+            );
+        }
+        // Agent katalog: tanpa akun terpisah; login lewat agent itu sendiri, dan bisa dihapus dari Zandor.
+        if catalog {
+            if s.cli.is_some() {
+                actions = actions.child(
+                    button(SharedString::from(format!("acp-cat-login-{id}")))
+                        .size(ControlSize::Sm)
+                        .variant(ButtonVariant::Ghost)
+                        .child(icon("user").size(IconSize::Sm))
+                        .label(i.t("acp.acc.login"))
+                        .disabled(busy.is_some() || self.logins.contains_key(id))
+                        .on_click(cx.listener(move |s, _, _, cx| s.start_login(id, None, cx))),
+                );
+            }
+            actions = actions.child(div().flex_1()).child(
+                button(SharedString::from(format!("acp-cat-rm-{id}")))
+                    .size(ControlSize::Sm)
+                    .variant(ButtonVariant::Ghost)
+                    .label(i.t("acp.cat.remove"))
+                    .disabled(busy.is_some())
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.removing = Some(id);
+                        cx.notify();
+                    })),
+            );
+        }
+        let mut col = col.child(actions);
+        if catalog && self.removing == Some(id) {
+            col = col.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(t.space(2))
+                    .child(div().flex_1().min_w_0().small(t).child(i.tp("acp.cat.removeConfirm", &[("name", s.name)])))
+                    .child(button(SharedString::from(format!("acp-cat-rmok-{id}"))).size(ControlSize::Sm).variant(ButtonVariant::Danger).label(i.t("acc.remove")).on_click(cx.listener(move |s, _, _, cx| s.remove_catalog(id, cx))))
+                    .child(button(SharedString::from(format!("acp-cat-rmno-{id}"))).size(ControlSize::Sm).label(i.t("ui.cancel")).on_click(cx.listener(|s, _, _, cx| {
+                        s.removing = None;
+                        cx.notify();
+                    }))),
+            );
+        }
+        if let Some(v) = self.logins.get(id).filter(|_| catalog) {
+            col = col.child(self.login_panel(t, i, id, v, cx));
+        }
+        if s.cli.is_none() || !acp::agents::by_id(id).is_some_and(acp::agents::supports_accounts) {
             return col.into_any_element();
         }
         col.child(self.accounts(t, i, s, cx)).into_any_element()
@@ -635,7 +884,7 @@ impl AcpSection {
             _ => {}
         }
         // Error selain "perlu login" (sudah jadi langkah Masuk): satu baris, teks lengkap di tooltip.
-        if let Some(e) = s.error.as_ref().filter(|e| !e.contains(s.login) && phase != Phase::LoggingIn) {
+        if let Some(e) = s.error.as_ref().filter(|_| !needs_login(s) && phase != Phase::LoggingIn) {
             col = col.child(div().id(SharedString::from(format!("acp-g-err-{id}"))).small(t).text_color(t.colors.danger).truncate().child(e.clone()).tooltip(crate::ui::tooltip::text_tooltip(e.clone().into())));
         }
         if let Some(v) = login {
@@ -725,6 +974,7 @@ impl Render for AcpSection {
                 // v2: semua agent di dalam satu kartu, dipisah hairline.
                 let rows = list.iter().map(|s| self.row(&t, &i, s, cx)).collect();
                 col = col.child(div().mt(t.space(2)).child(crate::ui::settings_group(&t, "", None, rows)));
+                col = col.child(self.catalog_view(&t, &i, cx));
             }
         }
         col
@@ -765,7 +1015,7 @@ fn guided_phase(s: &AgentStatus, busy: Option<Busy>, logging_in: bool) -> Phase 
     let signed = s.signed_in.iter().find(|(a, _)| *a == s.active_account).and_then(|(_, v)| *v);
     // Error login dari agent paling bisa dipercaya; berkas kredensial tidak selalu ada (mis. login lewat keyring OS),
     // jadi "belum masuk" menurut berkas hanya dipakai bila agent belum pernah berhasil memberi model.
-    let login_err = s.error.as_ref().is_some_and(|e| e.contains(s.login));
+    let login_err = needs_login(s);
     if login_err || (signed == Some(false) && s.models == 0) {
         return Phase::NeedLogin;
     }

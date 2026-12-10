@@ -2,6 +2,7 @@
 //! dengan langganan pengguna, di samping engine OpenCode. Pola diambil dari t3code (MIT): Zandor tidak menjual atau
 //! memegang token; ia mengendalikan agent yang sudah login di mesin pengguna. Lihat ADR-083.
 pub mod agents;
+pub mod catalog;
 pub mod convert;
 pub mod host;
 pub mod install;

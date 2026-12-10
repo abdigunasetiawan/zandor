@@ -387,11 +387,17 @@ fn acc_key(id: &str, cfg: &AgentsConfig) -> String {
     format!("{id}|{}", cfg.get(id).active().map(|a| a.id.as_str()).unwrap_or("sys"))
 }
 
+/// Penanda teks error "agent belum login" (dipakai UI untuk menawarkan tombol Masuk).
+pub const NEEDS_LOGIN: &str = " belum login.";
+
 fn auth_hint(def: &AgentDef, e: &RpcError) -> String {
     if e.is_auth() {
         // Rincian server (sering panjang dan teknis, mis. daftar metode auth + jalur berkas) cukup pesan utamanya.
         let short: String = e.message.chars().take(120).collect();
-        format!("{} belum login. Pilih Masuk di Pengaturan > Model > Agent CLI (atau jalankan `{}` di terminal), lalu coba lagi. ({short})", def.name, def.login)
+        if def.login.is_empty() {
+            return format!("{}{NEEDS_LOGIN} Pilih Masuk di Pengaturan > Model > Agent CLI, lalu coba lagi. ({short})", def.name);
+        }
+        format!("{}{NEEDS_LOGIN} Pilih Masuk di Pengaturan > Model > Agent CLI (atau jalankan `{}` di terminal), lalu coba lagi. ({short})", def.name, def.login)
     } else {
         format!("{}: {}", def.name, e.describe())
     }
@@ -413,6 +419,8 @@ impl AcpHost {
         let models = std::fs::read_to_string(root.join("models.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let commands = std::fs::read_to_string(root.join("commands.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let st = State { config, models, commands, permission_mode: "ask".into(), ..Default::default() };
+        // Agent katalog yang sudah dipasang (P3) didaftarkan sebelum konfigurasi/sesi memakainya.
+        super::catalog::scan(&root.join("tools"));
         AcpHost(Arc::new(Inner { root, st: Mutex::new(st), subs: Mutex::new(vec![]), spawn_lock: Mutex::new(()), epoch: AtomicU64::new(1), perm_seq: AtomicU64::new(1) }))
     }
 
@@ -691,7 +699,7 @@ impl AcpHost {
     pub fn models(&self) -> Vec<ModelOption> {
         let st = lock(&self.0.st);
         let mut out = vec![];
-        for def in &agents::AGENTS {
+        for def in agents::all() {
             if !st.config.get(def.id).enabled {
                 continue;
             }
@@ -720,7 +728,7 @@ impl AcpHost {
     /// Agent aktif yang daftar modelnya belum pernah diambil (untuk pengambilan awal di latar).
     pub fn agents_needing_models(&self) -> Vec<&'static str> {
         let st = lock(&self.0.st);
-        agents::AGENTS.iter().filter(|d| st.config.get(d.id).enabled && st.models.get(d.id).is_none_or(Vec::is_empty)).map(|d| d.id).collect()
+        agents::all().into_iter().filter(|d| st.config.get(d.id).enabled && st.models.get(d.id).is_none_or(Vec::is_empty)).map(|d| d.id).collect()
     }
 
     fn record_models(&self, def: &AgentDef, result: &Value, caps: &Value) {
@@ -778,6 +786,46 @@ impl AcpHost {
         agents::install(def, &self.tools_dir())
     }
 
+    /// Katalog ACP Registry (cadangan terakhir, tanpa jaringan).
+    pub fn catalog_cached(&self) -> Vec<super::catalog::CatalogEntry> {
+        super::catalog::cached(&self.tools_dir())
+    }
+
+    /// Katalog ACP Registry terbaru. Memblokir; panggil dari latar.
+    pub fn catalog_refresh(&self) -> Result<Vec<super::catalog::CatalogEntry>, String> {
+        super::catalog::refresh(&self.tools_dir())
+    }
+
+    /// Pasang agent dari katalog lalu aktifkan (pengguna memilihnya sendiri). Memblokir; panggil dari latar.
+    pub fn catalog_install(&self, e: &super::catalog::CatalogEntry) -> Result<&'static str, String> {
+        let def = super::catalog::install(e, &self.tools_dir())?;
+        self.set_enabled(def.id, true)?;
+        Ok(def.id)
+    }
+
+    /// Hapus agent katalog: proses dihentikan, program dihapus, model dan konfigurasinya dibuang.
+    pub fn catalog_remove(&self, id: &str) -> Result<(), String> {
+        if !super::catalog::is_catalog(id) {
+            return Err("hanya agent dari katalog yang bisa dihapus".into());
+        }
+        if agents::by_id(id).is_some() {
+            self.edit_config(id, true, |c| {
+                c.enabled = false;
+                Ok(())
+            })?;
+        }
+        super::catalog::uninstall(id, &self.tools_dir())?;
+        let mut st = lock(&self.0.st);
+        st.models.remove(id);
+        let _ = std::fs::write(self.0.root.join("models.json"), serde_json::to_string(&st.models).unwrap_or_default());
+        st.errors.remove(id);
+        let mut next = st.config.clone();
+        next.agents.remove(id);
+        next.save(&self.0.root.join("agents.json"))?;
+        st.config = next;
+        Ok(())
+    }
+
     // ---------------- proses agent ----------------
 
     fn ensure_conn(&self, def: &'static AgentDef, cwd: &Path) -> Result<(Arc<Conn>, Value, u64), String> {
@@ -793,7 +841,8 @@ impl AcpHost {
         };
         let mut launch = agents::resolve(def, &cfg, &self.tools_dir()).map_err(|m| missing_text(def, &m))?;
         // Akun terpisah: CLI memakai folder home akun aktif (kredensial sendiri).
-        launch.env_set = agents::active_env(def, &cfg, &self.0.root)?;
+        // Env bawaan program (mis. penanda mode ACP dari registry) tetap ikut.
+        launch.env_set.extend(agents::active_env(def, &cfg, &self.0.root)?);
         launch.env_set.extend(agents::run_env(def));
         let epoch = self.0.epoch.fetch_add(1, Ordering::Relaxed);
         let weak: Weak<Inner> = Arc::downgrade(&self.0);

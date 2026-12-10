@@ -132,12 +132,22 @@ pub const AGENTS: [AgentDef; 3] = [
 /// tersimpan tanpa panggilan `authenticate`.
 pub const ACP_SETTINGS: &str = "antigravity-acp/settings.json";
 
+/// Semua agent: tiga agent bawaan lalu agent katalog yang terpasang (P3).
+pub fn all() -> Vec<&'static AgentDef> {
+    AGENTS.iter().chain(super::catalog::agents()).collect()
+}
+
 pub fn by_id(id: &str) -> Option<&'static AgentDef> {
-    AGENTS.iter().find(|a| a.id == id)
+    AGENTS.iter().find(|a| a.id == id).or_else(|| super::catalog::agents().into_iter().find(|a| a.id == id))
 }
 
 pub fn by_provider(provider_id: &str) -> Option<&'static AgentDef> {
-    AGENTS.iter().find(|a| a.provider_id == provider_id)
+    AGENTS.iter().find(|a| a.provider_id == provider_id).or_else(|| super::catalog::agents().into_iter().find(|a| a.provider_id == provider_id))
+}
+
+/// Agent mendukung akun terpisah (folder home sendiri). Agent katalog belum: home-nya tidak diketahui Zandor.
+pub fn supports_accounts(def: &AgentDef) -> bool {
+    !def.home_env.is_empty()
 }
 
 pub fn is_acp_provider(provider_id: &str) -> bool {
@@ -244,6 +254,9 @@ fn home() -> Option<PathBuf> {
 
 /// Biner CLI resmi agent milik pengguna (PATH lalu lokasi pemasangan bawaan).
 pub fn find_cli(def: &AgentDef) -> Option<PathBuf> {
+    if def.cli.is_empty() {
+        return None;
+    }
     which(def.cli).or_else(|| {
         let h = home()?;
         def.home_bins.iter().map(|b| h.join(b)).find(|p| p.is_file())
@@ -333,8 +346,8 @@ pub fn resolve(def: &AgentDef, cfg: &AgentConfig, tools: &Path) -> Result<Launch
             if let Some(program) = find_cli(def) {
                 return Ok(Launch { program, args: def.native_args.iter().map(|s| s.to_string()).collect(), env_remove, env_set: vec![] });
             }
-            if let Some((program, args)) = super::install::installed_binary(def.id, tools) {
-                return Ok(Launch { program, args, env_remove, env_set: vec![] });
+            if let Some((program, args, env_set)) = super::install::installed_launch(def.id, tools) {
+                return Ok(Launch { program, args, env_remove, env_set });
             }
             Err(if installable(def) { Missing::Agent } else { Missing::Cli })
         }
@@ -356,7 +369,7 @@ pub fn resolve(def: &AgentDef, cfg: &AgentConfig, tools: &Path) -> Result<Launch
 }
 
 /// Perintah npm: milik pengguna, atau npm di dalam Node.js portabel Zandor (dipasang bila perlu).
-fn npm_launch(tools: &Path, key: &str) -> Result<Launch, String> {
+pub(crate) fn npm_launch(tools: &Path, key: &str) -> Result<Launch, String> {
     if let Some(npm) = which("npm") {
         return Ok(Launch { program: npm, ..Default::default() });
     }
@@ -374,6 +387,11 @@ fn npm_launch(tools: &Path, key: &str) -> Result<Launch, String> {
 /// - Agent adaptor npm (Claude, Codex): pasang adaptor (versi dikunci); Node.js portabel dipasang bila tidak ada.
 pub fn install(def: &AgentDef, tools: &Path) -> Result<(), String> {
     let r = match (def.adapter, def.registry_id) {
+        // Agent katalog: pasang ulang/perbarui dari entri registry terakhir.
+        (None, Some(reg)) if super::catalog::is_catalog(def.id) => {
+            let entry = super::catalog::cached(tools).into_iter().find(|e| e.reg_id == reg).ok_or_else(|| format!("{} tidak ada lagi di ACP Registry", def.name));
+            entry.and_then(|e| super::catalog::install(&e, tools).map(|_| ()))
+        }
         (None, Some(reg)) => super::install::install_binary(def.id, reg, tools).map(|_| ()),
         (Some(_), _) => install_adapter(def, tools),
         (None, None) => Err("agent ini tidak bisa dipasang otomatis".into()),
@@ -570,7 +588,8 @@ pub fn account_identity(def: &AgentDef, dir: Option<&Path>) -> Option<String> {
             (s(&c, "email")?, plan)
         }
         // Login berkas agy (akun terpisah) mencatat emailnya sendiri; login sistem lewat keyring memakai google_accounts.json.
-        _ => (read(base.join("antigravity-cli/antigravity-oauth-token")).and_then(|v| s(&v, "id_token_email")).or_else(|| s(&read(base.join("google_accounts.json"))?, "active"))?, None),
+        "antigravity" => (read(base.join("antigravity-cli/antigravity-oauth-token")).and_then(|v| s(&v, "id_token_email")).or_else(|| s(&read(base.join("google_accounts.json"))?, "active"))?, None),
+        _ => return None,
     };
     Some(match plan {
         Some(p) => format!("{email} · {p}"),
@@ -597,6 +616,9 @@ pub struct LoginPlan {
 /// Perintah login untuk akun `account` (None = login sistem).
 pub fn login_launch(def: &AgentDef, account: Option<&str>, acp_root: &Path, tools: &Path) -> Result<LoginPlan, String> {
     let via = login_via(def, tools).ok_or_else(|| format!("Program {} belum terpasang. Pasang dulu dari Pengaturan.", def.name))?;
+    if account.is_some() && !supports_accounts(def) {
+        return Err(format!("{} belum mendukung akun terpisah", def.name));
+    }
     let (env_set, dir) = match account {
         None => (vec![], None),
         Some(id) => {
@@ -609,7 +631,9 @@ pub fn login_launch(def: &AgentDef, account: Option<&str>, acp_root: &Path, tool
     Ok(match via {
         LoginVia::Cli(program) => LoginPlan { launch: Launch { program, args: def.login_args.iter().map(|s| s.to_string()).collect(), env_remove, env_set }, acp_method: None, home: None },
         LoginVia::Acp { program, args, method } => {
+            // Penanda login hanya untuk server ACP yang memakainya (Antigravity); agent katalog menyimpan loginnya sendiri.
             let home = match &dir {
+                _ if !def.signed_in_files.contains(&ACP_SETTINGS) => None,
                 Some(d) => Some(cli_home(def, d)),
                 None => default_home(def),
             };

@@ -21,15 +21,26 @@ pub const NODE_VERSION: &str = "26.14.0";
 const MARKER: &str = "zandor-install.json";
 
 /// Satu distribusi biner agent untuk platform ini.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct BinaryDist {
     pub version: String,
     pub archive: String,
-    /// Jalur program di dalam arsip (mis. `./agy_acp_server.exe`).
+    /// Jalur program di dalam arsip (mis. `./agy_acp_server.exe`). Untuk paket npm: skrip `bin` di dalam folder.
     pub cmd: String,
     #[serde(default)]
     pub args: Vec<String>,
+    /// Kosong = registry tidak memberi sha256 untuk arsip ini (unduhan tetap lewat https dari penerbitnya).
+    #[serde(default)]
     pub sha256: String,
+    /// Nama agent untuk tampilan (agent katalog).
+    #[serde(default)]
+    pub name: String,
+    /// Variabel lingkungan wajib dari registry (mis. penanda mode ACP).
+    #[serde(default)]
+    pub env: Vec<(String, String)>,
+    /// Program dijalankan lewat Node.js (paket npm dari katalog).
+    #[serde(default)]
+    pub node: bool,
 }
 
 /// Entri bawaan (registry 2026-12-10) dipakai bila registry dan cadangannya tidak bisa dibaca.
@@ -47,7 +58,7 @@ fn pinned(registry_id: &str, platform: &str) -> Option<BinaryDist> {
         ),
         _ => return None,
     };
-    Some(BinaryDist { version: "1.5.2".into(), archive: archive.into(), cmd: cmd.into(), args: vec![], sha256: sha.into() })
+    Some(BinaryDist { version: "1.5.2".into(), archive: archive.into(), cmd: cmd.into(), sha256: sha.into(), ..Default::default() })
 }
 
 /// Kunci platform gaya ACP Registry (`windows-x86_64`, `darwin-aarch64`, ...).
@@ -83,6 +94,7 @@ pub fn parse_registry(text: &str, registry_id: &str, platform: &str) -> Option<B
         cmd: s("cmd")?,
         args: b.get("args").and_then(|x| x.as_array()).map(|xs| xs.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default(),
         sha256: sha.to_ascii_lowercase(),
+        ..Default::default()
     })
 }
 
@@ -97,6 +109,11 @@ fn http(timeout: Duration) -> ureq::Agent {
 fn get_text(url: &str) -> Result<String, String> {
     let mut r = http(Duration::from_secs(30)).get(url).call().map_err(|e| format!("gagal membuka {url}: {e}"))?;
     r.body_mut().with_config().limit(8 << 20).read_to_string().map_err(|e| format!("gagal membaca {url}: {e}"))
+}
+
+/// Isi ACP Registry terbaru dari jaringan.
+pub fn fetch_registry() -> Result<String, String> {
+    get_text(REGISTRY_URL)
 }
 
 /// Distribusi biner agent: registry langsung → cadangan registry di `cache` → entri bawaan.
@@ -146,7 +163,8 @@ pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Unduh `url` ke `dest`, tolak bila sha256-nya bukan `sha256`. `label` untuk teks kemajuan agent `key`.
+/// Unduh `url` ke `dest`, tolak bila sha256-nya bukan `sha256` (kosong = registry tidak memberi hash; tidak dicek).
+/// `label` untuk teks kemajuan agent `key`.
 pub fn download_verified(url: &str, sha256: &str, dest: &Path, key: &str, label: &str) -> Result<(), String> {
     let part = dest.with_extension("part");
     let mut resp = http(Duration::from_secs(1800)).get(url).call().map_err(|e| format!("gagal mengunduh {label}: {e}"))?;
@@ -172,7 +190,7 @@ pub fn download_verified(url: &str, sha256: &str, dest: &Path, key: &str, label:
     }
     drop(out);
     let sum = hex(&h.finalize());
-    if !sum.eq_ignore_ascii_case(sha256) {
+    if !sha256.is_empty() && !sum.eq_ignore_ascii_case(sha256) {
         let _ = std::fs::remove_file(&part);
         return Err(format!("{label} terunduh tidak cocok dengan sha256 resmi; dibatalkan demi keamanan"));
     }
@@ -220,9 +238,31 @@ pub fn extract_zip(zip_path: &Path, dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Unduh, verifikasi, dan ekstrak arsip ke `final_dir` secara utuh (folder sementara lalu dipindah).
-fn install_archive(url: &str, sha256: &str, final_dir: &Path, key: &str, label: &str) -> Result<(), String> {
-    if !url.ends_with(".zip") {
+/// Bentuk unduhan menurut tautannya.
+#[derive(Debug, PartialEq)]
+pub enum ArchiveKind {
+    Zip,
+    /// Program tunggal (mis. `.exe`) tanpa arsip.
+    Raw,
+    Unsupported,
+}
+
+pub fn archive_kind(url: &str) -> ArchiveKind {
+    let path = url.split(['?', '#']).next().unwrap_or(url).to_ascii_lowercase();
+    if path.ends_with(".zip") {
+        ArchiveKind::Zip
+    } else if [".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".tar", ".7z", ".gz", ".dmg", ".pkg", ".msi"].iter().any(|e| path.ends_with(e)) {
+        ArchiveKind::Unsupported
+    } else {
+        ArchiveKind::Raw
+    }
+}
+
+/// Unduh, verifikasi, dan ekstrak arsip ke `final_dir` secara utuh (folder sementara lalu dipindah). Unduhan
+/// program tunggal disimpan sebagai `cmd` (jalur program dari registry).
+fn install_archive(url: &str, sha256: &str, final_dir: &Path, key: &str, label: &str, cmd: &str) -> Result<(), String> {
+    let kind = archive_kind(url);
+    if kind == ArchiveKind::Unsupported {
         return Err(format!("format arsip {label} belum didukung"));
     }
     let parent = final_dir.parent().ok_or("folder tujuan tidak sah")?;
@@ -233,7 +273,16 @@ fn install_archive(url: &str, sha256: &str, final_dir: &Path, key: &str, label: 
     let _ = std::fs::remove_dir_all(&tmp);
     download_verified(url, sha256, &zip_path, key, label)?;
     set_progress(key, Some(format!("Memasang {label}…")));
-    let r = extract_zip(&zip_path, &tmp).and_then(|_| {
+    let unpack = || match kind {
+        ArchiveKind::Raw => {
+            let rel = safe_rel(cmd).ok_or("perintah registry tidak sah")?;
+            let out = tmp.join(rel);
+            std::fs::create_dir_all(out.parent().unwrap_or(&tmp)).map_err(|e| e.to_string())?;
+            std::fs::copy(&zip_path, &out).map(|_| ()).map_err(|e| e.to_string())
+        }
+        _ => extract_zip(&zip_path, &tmp),
+    };
+    let r = unpack().and_then(|_| {
         let _ = std::fs::remove_dir_all(final_dir);
         std::fs::rename(&tmp, final_dir).map_err(|e| format!("gagal memindahkan hasil ekstrak: {e}"))
     });
@@ -247,30 +296,62 @@ fn install_archive(url: &str, sha256: &str, final_dir: &Path, key: &str, label: 
 // ---------------- biner agent ----------------
 
 /// Folder biner agent: `<tools>/<id>-bin@<versi>`.
-fn binary_dir(tools: &Path, id: &str, version: &str) -> PathBuf {
+pub(crate) fn binary_dir(tools: &Path, id: &str, version: &str) -> PathBuf {
     tools.join(format!("{id}-bin@{version}"))
 }
 
 /// Pasang biner agent `id` dari registry. Memblokir; panggil dari latar.
 pub fn install_binary(id: &str, registry_id: &str, tools: &Path) -> Result<PathBuf, String> {
     set_progress(id, Some("Membaca ACP Registry…".into()));
-    let r = (|| {
-        let d = registry_binary(registry_id, &tools.join("registry.json"))?;
-        let dir = binary_dir(tools, id, &d.version);
-        install_archive(&d.archive, &d.sha256, &dir, id, &format!("program agent {}", d.version))?;
-        let program = dir.join(safe_rel(&d.cmd).ok_or("perintah registry tidak sah")?);
-        if !program.is_file() {
-            return Err("arsip terpasang, tetapi program agent tidak ditemukan di dalamnya".into());
-        }
-        std::fs::write(dir.join(MARKER), serde_json::to_vec(&d).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-        // Versi lama tidak dipakai lagi.
-        for old in list_binary_dirs(tools, id).into_iter().filter(|p| *p != dir) {
-            let _ = std::fs::remove_dir_all(old);
-        }
-        Ok(program)
-    })();
+    let r = registry_binary(registry_id, &tools.join("registry.json")).and_then(|d| install_dist(id, &d, tools));
     set_progress(id, None);
     r
+}
+
+/// Pasang distribusi biner `d` sebagai agent `id` (arsip/program tunggal). Memblokir; panggil dari latar.
+pub fn install_dist(id: &str, d: &BinaryDist, tools: &Path) -> Result<PathBuf, String> {
+    let dir = binary_dir(tools, id, &d.version);
+    install_archive(&d.archive, &d.sha256, &dir, id, &format!("program agent {}", d.version), &d.cmd)?;
+    let program = dir.join(safe_rel(&d.cmd).ok_or("perintah registry tidak sah")?);
+    if !program.is_file() {
+        let _ = std::fs::remove_dir_all(&dir);
+        return Err("arsip terpasang, tetapi program agent tidak ditemukan di dalamnya".into());
+    }
+    finish_install(id, d, &dir, tools)?;
+    Ok(program)
+}
+
+/// Tulis penanda pemasangan di `dir` lalu buang versi lama agent `id`.
+pub(crate) fn finish_install(id: &str, d: &BinaryDist, dir: &Path, tools: &Path) -> Result<(), String> {
+    std::fs::write(dir.join(MARKER), serde_json::to_vec(d).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    for old in list_binary_dirs(tools, id).into_iter().filter(|p| p != dir) {
+        let _ = std::fs::remove_dir_all(old);
+    }
+    Ok(())
+}
+
+/// Hapus semua program agent `id` yang dipasang Zandor.
+pub fn uninstall(id: &str, tools: &Path) -> Result<(), String> {
+    for d in list_binary_dirs(tools, id) {
+        std::fs::remove_dir_all(&d).map_err(|e| format!("gagal menghapus {}: {e}", d.display()))?;
+    }
+    Ok(())
+}
+
+/// Penanda semua agent terpasang yang namanya berawalan `prefix` (agent katalog): (id, penanda).
+pub fn installed_markers(tools: &Path, prefix: &str) -> Vec<(String, BinaryDist)> {
+    let Ok(rd) = std::fs::read_dir(tools) else { return vec![] };
+    rd.flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_str()?.to_string();
+            let (id, _) = name.split_once("-bin@")?;
+            if !id.starts_with(prefix) || name.ends_with(".tmp") || name.ends_with(".zip") {
+                return None;
+            }
+            let d: BinaryDist = serde_json::from_str(&std::fs::read_to_string(e.path().join(MARKER)).ok()?).ok()?;
+            Some((id.to_string(), d))
+        })
+        .collect()
 }
 
 fn list_binary_dirs(tools: &Path, id: &str) -> Vec<PathBuf> {
@@ -287,10 +368,25 @@ fn list_binary_dirs(tools: &Path, id: &str) -> Vec<PathBuf> {
 
 /// Biner agent `id` yang sudah dipasang Zandor: (program, argumen). None = belum.
 pub fn installed_binary(id: &str, tools: &Path) -> Option<(PathBuf, Vec<String>)> {
+    installed_launch(id, tools).map(|(p, a, _)| (p, a))
+}
+
+/// Cara menjalankan agent `id` yang dipasang Zandor: (program, argumen, env). Paket npm dijalankan dengan `node`
+/// (milik pengguna atau milik Zandor); tanpa node = None.
+pub fn installed_launch(id: &str, tools: &Path) -> Option<(PathBuf, Vec<String>, Vec<(String, String)>)> {
     list_binary_dirs(tools, id).into_iter().find_map(|dir| {
         let d: BinaryDist = serde_json::from_str(&std::fs::read_to_string(dir.join(MARKER)).ok()?).ok()?;
         let program = dir.join(safe_rel(&d.cmd)?);
-        program.is_file().then_some((program, d.args))
+        if !program.is_file() {
+            return None;
+        }
+        if d.node {
+            let node = super::agents::which("node").or_else(|| zandor_node(tools))?;
+            let mut args = vec![program.display().to_string()];
+            args.extend(d.args);
+            return Some((node, args, d.env));
+        }
+        Some((program, d.args, d.env))
     })
 }
 
@@ -348,7 +444,7 @@ pub fn ensure_node(tools: &Path, key: &str) -> Result<PathBuf, String> {
     // Arsip berisi satu folder `node-v…-win-x64`; diekstrak ke folder sementara lalu folder dalamnya dipindah.
     let stage = tools.join(format!("{name}.stage"));
     let _ = std::fs::remove_dir_all(&stage);
-    install_archive(&format!("{base}/{name}.zip"), &sha, &stage, key, &format!("Node.js {NODE_VERSION}"))?;
+    install_archive(&format!("{base}/{name}.zip"), &sha, &stage, key, &format!("Node.js {NODE_VERSION}"), "")?;
     let dir = node_dir(tools).ok_or("platform tidak didukung")?;
     let _ = std::fs::remove_dir_all(&dir);
     let moved = std::fs::rename(stage.join(&name), &dir).map_err(|e| format!("gagal memasang Node.js: {e}"));
@@ -438,7 +534,7 @@ mod tests {
         extract_zip(&zp, &dir).unwrap();
         assert_eq!(std::fs::read(dir.join("sub/prog.exe")).unwrap(), b"hai");
         assert!(installed_binary("antigravity", &tools).is_none());
-        let d = BinaryDist { version: "1.5.2".into(), archive: "https://x/a.zip".into(), cmd: "./sub/prog.exe".into(), args: vec!["acp".into()], sha256: "0".repeat(64) };
+        let d = BinaryDist { version: "1.5.2".into(), archive: "https://x/a.zip".into(), cmd: "./sub/prog.exe".into(), args: vec!["acp".into()], sha256: "0".repeat(64), ..Default::default() };
         std::fs::write(dir.join(MARKER), serde_json::to_vec(&d).unwrap()).unwrap();
         assert_eq!(installed_binary("antigravity", &tools), Some((dir.join("sub/prog.exe"), vec!["acp".to_string()])));
         let _ = std::fs::remove_dir_all(root);
@@ -466,6 +562,14 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), format!("v{NODE_VERSION}"));
         assert!(zandor_npm_cli(&tools).is_some());
         let _ = std::fs::remove_dir_all(tools);
+    }
+
+    #[test]
+    fn jenis_unduhan_dari_tautan() {
+        assert_eq!(archive_kind("https://x/a-windows.zip"), ArchiveKind::Zip);
+        assert_eq!(archive_kind("https://x/duo-windows-x64.exe"), ArchiveKind::Raw);
+        assert_eq!(archive_kind("https://x/dl?file=muse-x86-windows.exe"), ArchiveKind::Raw);
+        assert_eq!(archive_kind("https://x/pool-windows-amd64.tar.gz"), ArchiveKind::Unsupported);
     }
 
     #[test]
