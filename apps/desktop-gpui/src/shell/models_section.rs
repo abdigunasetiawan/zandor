@@ -418,7 +418,10 @@ impl ModelsSection {
                 Some(Kind::Local) => "pv.kind.local",
                 _ => "pv.kind.builtin",
             };
-            let (st_key, st_tone) = if !ready {
+            // Model sudah dikenal (daftar terakhir engine) → tersambung, walau engine sedang tidur.
+            let (st_key, st_tone) = if connected && !r.models.is_empty() {
+                ("pv.status.connected", BadgeTone::Success)
+            } else if !ready {
                 ("pv.status.engineDown", BadgeTone::Warning)
             } else if connected {
                 ("pv.status.connected", BadgeTone::Success)

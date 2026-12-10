@@ -57,6 +57,8 @@ struct Form {
 pub struct ProvidersSection {
     views: Result<Vec<ProviderView>, String>,
     catalog: Vec<CatalogProvider>,
+    /// Provider yang punya model di engine (daftar terakhir engine, juga saat engine tidur).
+    engine_providers: BTreeSet<String>,
     /// Metode auth per provider (GET /provider/auth) untuk isSimpleKeyProvider.
     methods: Value,
     catalog_loading: bool,
@@ -110,12 +112,25 @@ impl ProvidersSection {
             cx.notify();
         })
         .detach();
-        let mut me = Self { views: store().views(), catalog: vec![], methods: Value::Null, catalog_loading: false, form: None, confirm_delete: None, form_only: false };
+        let mut me = Self { views: store().views(), catalog: vec![], engine_providers: BTreeSet::new(), methods: Value::Null, catalog_loading: false, form: None, confirm_delete: None, form_only: false };
         me.load_catalog(cx);
         me
     }
 
     fn load_catalog(&mut self, cx: &mut Context<Self>) {
+        // Provider kustom/lokal tidak punya "koneksi" integrasi di engine; tanda dikenali = modelnya ada di engine.
+        // Engine tidur (B3) → klien offline membaca daftar model terakhir.
+        let models_api = ProjectStore::global(cx).read(cx).api().unwrap_or_else(crate::core::engine::EngineApi::offline);
+        let known = cx.background_spawn(async move { models_api.list_models().unwrap_or_default().into_iter().map(|m| m.provider_id).collect::<BTreeSet<_>>() });
+        cx.spawn(async move |this, cx| {
+            let known = known.await;
+            this.update(cx, |s, cx| {
+                s.engine_providers = known;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
         let Some(api) = ProjectStore::global(cx).read(cx).api() else { return };
         self.catalog_loading = true;
         let task = cx.background_spawn(async move { (api.list_catalog().unwrap_or_default(), api.list_auth_methods().unwrap_or(Value::Null)) });
@@ -768,7 +783,7 @@ impl Render for ProvidersSection {
             Ok(v) if v.is_empty() => prow.push(div().px(t.space(4)).py(t.space(3)).text_color(t.colors.fg_muted).child(i.t("pv.empty")).into_any_element()),
             Ok(v) => {
                 for p in v.clone() {
-                    let connected = self.catalog.iter().any(|c| c.id == p.id && c.connected);
+                    let connected = self.catalog.iter().any(|c| c.id == p.id && c.connected) || self.engine_providers.contains(&p.id);
                     let (pe, id, name) = (p.clone(), p.id.clone(), p.name.clone());
                     let confirming = self.confirm_delete.as_ref().is_some_and(|(x, _)| *x == p.id);
                     prow.push(
