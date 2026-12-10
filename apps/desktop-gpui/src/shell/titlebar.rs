@@ -380,12 +380,14 @@ impl Render for TitleBar {
         for (n, p) in PANEL_IDS.iter().enumerate() {
             let p = *p;
             let app = app.clone();
-            // Bersih: tanpa border/latar aktif. Panel terbuka = ikon terang (`fg`), tertutup = redup; hover tetap berlatar.
+            // Bersih: semua ikon satu warna (redup) agar ketebalan garis tampak sama; panel terbuka ditandai latar
+            // `hover` lembut tanpa border, tertutup tanpa latar.
             let b = icon_button(("toggle", n), p.icon(), toggle_labels[n].clone())
-                .muted(collapsed[n])
+                .muted(true)
                 .size(ControlSize::Sm)
                 .on_click(move |_, _, cx| app.update(cx, |a, cx| a.toggle(p, cx)));
-            toggles = toggles.child(b);
+            let open = !collapsed[n];
+            toggles = toggles.child(div().rounded(t.rem(rem::RADIUS_MD)).when(open, |d| d.bg(t.colors.hover)).child(b));
         }
 
         let tools = div()
