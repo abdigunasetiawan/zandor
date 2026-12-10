@@ -1123,6 +1123,8 @@ impl ModelPicker {
                     .flex()
                     .items_center()
                     .justify_center()
+                    // Rail menggulir (tanpa scrollbar) bila ikonnya banyak: ikon tidak boleh menyusut.
+                    .flex_none()
                     .size(t.rem(rem::CONTROL_MD))
                     .rounded(t.rem(rem::RADIUS_MD))
                     .cursor_pointer()
@@ -1170,7 +1172,7 @@ impl ModelPicker {
                     icon("ping").size(IconSize::Md).into_any_element(),
                 ));
             if !rail_groups.is_empty() {
-                rail = rail.child(div().w_full().py(t.space(1)).child(crate::ui::divider(t)));
+                rail = rail.child(div().flex_none().w_full().py(t.space(1)).child(crate::ui::divider(t)));
                 for (id, name, _) in &rail_groups {
                     let v = format!("p:{id}");
                     rail = rail.child(rail_btn(
