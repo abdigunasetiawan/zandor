@@ -22,6 +22,10 @@ pub fn detect() -> Vec<(String, String)> {
 }
 
 /// Warna lembut per cincin: dalam (5 jam) biru, luar (mingguan) hijau; menipis/habis tetap kuning/merah (juga lembut).
+/// Ukuran logo di dalam cincin (rem): pada tombol 2rem, cincin dalam bertepi ±0,5rem dari pusat, jadi persegi 0,75rem
+/// (setengah diagonal ±0,53rem) hanya bersinggungan dengan garis cincin yang digambar di atasnya.
+const LOGO_IN_RING: f32 = 0.75;
+
 fn ring_color(t: &Theme, pct: Option<f64>, outer: bool) -> Hsla {
     match quota_level(pct) {
         "high" => t.colors.danger.opacity(0.7),
@@ -105,7 +109,9 @@ pub fn list(t: &Theme, app: &Entity<AppState>, subs: &[(String, String)], cx: &m
         let (inner, outer) = entry.snapshot.as_ref().map(|s| ring_windows(&s.windows)).unwrap_or((None, None));
         let (inner, outer) = (inner.and_then(|w| w.remaining_percent), outer.and_then(|w| w.remaining_percent));
         let name = provider_name(pid);
-        let logo = model_logo_sized(t, cx, Some(pid), None, &name, entry.in_flight, &format!("subr-{pid}"), rem::ICON_SM);
+        // Logo berbentuk ubin persegi (mis. Codex) tidak boleh menutupi cincin: ukuran dipilih agar diagonalnya muat di
+        // dalam cincin dalam, dan cincin digambar SETELAH logo sehingga selalu di atas.
+        let logo = model_logo_sized(t, cx, Some(pid), None, &name, entry.in_flight, &format!("subr-{pid}"), LOGO_IN_RING);
         let (pid_t, agent_t) = (pid.clone(), agent.clone());
         let app = app.clone();
         col = col.child(
@@ -120,8 +126,8 @@ pub fn list(t: &Theme, app: &Entity<AppState>, subs: &[(String, String)], cx: &m
                 .rounded(radius)
                 .cursor_pointer()
                 .hover(|s| s.bg(t.colors.hover))
-                .child(double_ring(t, inner, outer, size))
                 .child(logo)
+                .child(double_ring(t, inner, outer, size))
                 .tooltip(move |_, cx: &mut App| -> AnyView { cx.new(|_| QuotaTip { pid: pid_t.clone(), agent: agent_t.clone() }).into() })
                 .on_click(move |_, _, cx| open_limits(&app, cx)),
         );
