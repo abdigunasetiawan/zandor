@@ -135,7 +135,7 @@ impl ChatPanel {
             .gap(t.space(1))
             .child(
                 div().relative().child(
-                    icon_button("chat-customize", "customize", i.t("chatStyle.open")).size(ControlSize::Sm).on_click(cx.listener(|s, _, _, cx| {
+                    icon_button("chat-customize", "customize", i.t("chatStyle.open")).muted(true).size(ControlSize::Sm).on_click(cx.listener(|s, _, _, cx| {
                         s.tabs_ui.customize = match s.tabs_ui.customize.take() {
                             Some(_) => None,
                             None => Some(cx.new(super::super::chat_style_section::ChatStyleSection::new_compact)),
@@ -146,7 +146,7 @@ impl ChatPanel {
                 .children(pop),
             )
             .child(
-                icon_button("chat-close-panel", "close", i.t("panel.close.chat"))
+                icon_button("chat-close-panel", "close", i.t("panel.close.chat")).muted(true)
                     .size(ControlSize::Sm)
                     .on_click(move |_, _, cx| app.update(cx, |a, cx| a.toggle(super::super::state::PanelId::Chat, cx))),
             );

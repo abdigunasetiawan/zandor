@@ -81,6 +81,8 @@ pub struct Button {
     /// Tombol di atas permukaan berwarna sendiri (mis. latar blok kode dari tema editor): ikon/teks memakai warna ini,
     /// hover/tekan = warna yang sama dengan alpha, bukan token tema aplikasi (yang bisa tak terbaca di permukaan itu).
     on_surface: Option<gpui::Hsla>,
+    /// Ikon/teks redup (`fg_muted`) untuk chrome shell agar tampilan bersih; saat ditekan (aktif) kembali `fg`.
+    muted: bool,
     children: Vec<AnyElement>,
     on_click: Option<OnClick>,
 }
@@ -108,6 +110,7 @@ pub fn button(id: impl Into<ElementId>) -> Button {
         success_on: false,
         match_input: false,
         on_surface: None,
+        muted: false,
         children: Vec::new(),
         on_click: None,
     }
@@ -126,6 +129,11 @@ impl Button {
     /// Warna ikon di atas permukaan kustom (lihat `on_surface`); `None` = token tema biasa.
     pub fn on_surface(mut self, fg: Option<gpui::Hsla>) -> Self {
         self.on_surface = fg;
+        self
+    }
+    /// Ikon redup (`fg_muted`) untuk tombol chrome shell (titlebar, rel, kepala panel); aktif tetap `fg`.
+    pub fn muted(mut self, v: bool) -> Self {
+        self.muted = v;
         self
     }
     /// Bentuk bulat penuh (port `.composer__round`, pil).
@@ -253,6 +261,7 @@ impl RenderOnce for Button {
         };
         let hover_bg = if self.soft_border && !solid { c.hover } else { hover_bg };
         let (bg, fg, hover_bg) = if self.success_on { (c.success.opacity(0.18), c.success, c.success.opacity(0.28)) } else { (bg, fg, hover_bg) };
+        let fg = if self.muted && !self.pressed && self.variant == ButtonVariant::Ghost { c.fg_muted } else { fg };
         let (bg, fg, hover_bg, active_bg) = match self.on_surface {
             Some(s) => (if self.pressed { s.opacity(0.2) } else { gpui::transparent_black() }, s, s.opacity(0.14), s.opacity(0.22)),
             None => (bg, fg, hover_bg, active_bg),

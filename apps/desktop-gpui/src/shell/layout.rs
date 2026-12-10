@@ -524,7 +524,7 @@ impl Render for ShellLayout {
                                         ),
                                 )
                                 .right(
-                                    icon_button("ptb-close-tools", "close", close_tools.clone())
+                                    icon_button("ptb-close-tools", "close", close_tools.clone()).muted(true)
                                         .size(ControlSize::Sm)
                                         .on_click(move |_, _, cx| app.update(cx, |a, cx| a.toggle(PanelId::Tools, cx))),
                                 ),
@@ -661,7 +661,7 @@ impl Render for ShellLayout {
                     _ => 0,
                 };
                 let label = if count > 0 { format!("{} · {count}", rail_labels[n]) } else { rail_labels[n].clone() };
-                let b = icon_button(("rail", n), tool.icon(), label)
+                let b = icon_button(("rail", n), tool.icon(), label).muted(true)
                     .radius(btn_radius)
                     .pressed(pressed)
                     .on_click(cx.listener(move |s, _, _, cx| {

@@ -171,7 +171,7 @@ impl TitleBar {
         let i = &i;
         let menu_l = i.t("menu.app");
         let mut wrap = div().relative().flex_none().child(
-            icon_button("app-menu", "menu", menu_l)
+            icon_button("app-menu", "menu", menu_l).muted(true)
                 .pressed(self.root_open)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.root_open = !this.root_open;
@@ -308,11 +308,11 @@ impl Render for TitleBar {
             .flex_none()
             .items_center()
             .gap(t.space(1))
-            .child(icon_button("nav-back", "arrow_left", back_l).disabled(!can_back).on_click({
+            .child(icon_button("nav-back", "arrow_left", back_l).muted(true).disabled(!can_back).on_click({
                 let app = app.clone();
                 move |_, _, cx| app.update(cx, |a, cx| a.back(cx))
             }))
-            .child(icon_button("nav-fwd", "arrow_right", fwd_l).disabled(!can_forward).on_click({
+            .child(icon_button("nav-fwd", "arrow_right", fwd_l).muted(true).disabled(!can_forward).on_click({
                 let app = app.clone();
                 move |_, _, cx| app.update(cx, |a, cx| a.forward(cx))
             }));
@@ -368,7 +368,7 @@ impl Render for TitleBar {
 
         let sysmon = self.sysmon(&t, cx);
         let mut toggles = div().flex().flex_none().items_center().gap(t.space(1)).child(sysmon).child(
-            icon_button("smart", "smart_layout", smart_l).size(ControlSize::Sm).on_click({
+            icon_button("smart", "smart_layout", smart_l).muted(true).size(ControlSize::Sm).on_click({
                 let cb = self.on_command.clone();
                 move |_, w, cx| {
                     if let Some(f) = cb.clone() {
@@ -380,7 +380,7 @@ impl Render for TitleBar {
         for (n, p) in PANEL_IDS.iter().enumerate() {
             let p = *p;
             let app = app.clone();
-            let b = icon_button(("toggle", n), p.icon(), toggle_labels[n].clone())
+            let b = icon_button(("toggle", n), p.icon(), toggle_labels[n].clone()).muted(true)
                 .size(ControlSize::Sm)
                 .soft(true)
                 .pressed(!collapsed[n])
@@ -395,7 +395,7 @@ impl Render for TitleBar {
             .gap(t.space(1))
             .when(!full_page, |d| d.child(toggles).child(v_divider(&t)))
             .child(
-                icon_button("settings", "settings", settings_l)
+                icon_button("settings", "settings", settings_l).muted(true)
                     .size(ControlSize::Sm)
                     .pressed(on_settings)
                     .on_click(move |_, _, cx| {

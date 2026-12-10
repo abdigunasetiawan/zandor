@@ -1056,7 +1056,7 @@ impl DocsPanel {
 
 /// Tombol tutup Panel 3 (Dokumen) di ujung kanan bilah atas — sama dengan Chat dan Tools.
 fn close_panel_button(i: &I18n) -> gpui::AnyElement {
-    icon_button("docs-close-panel", "close", i.t("panel.close.docs"))
+    icon_button("docs-close-panel", "close", i.t("panel.close.docs")).muted(true)
         .size(ControlSize::Sm)
         .on_click(|_, _, cx| {
             super::state::AppState::global(cx).update(cx, |a, cx| a.toggle(super::state::PanelId::Docs, cx));
@@ -1161,7 +1161,7 @@ impl Render for DocsPanel {
             .border_b_1()
             .border_color(t.colors.border_soft)
             .child(div().flex_1().min_w_0().child(tabs.border_b_0()))
-            .child(div().flex_none().px(t.space(1)).relative().child(icon_button("doc-customize", "customize", i.t("docStyle.open")).size(ControlSize::Sm).pressed(self.customize).on_click(cx.listener(|s, _, _, cx| {
+            .child(div().flex_none().px(t.space(1)).relative().child(icon_button("doc-customize", "customize", i.t("docStyle.open")).muted(true).size(ControlSize::Sm).pressed(self.customize).on_click(cx.listener(|s, _, _, cx| {
                 s.customize = !s.customize;
                 cx.notify();
             }))).children(custom))
