@@ -709,7 +709,7 @@
         "misty_fjord_dawn",
         "starry_ocean"
       ],
-      "default": "auto",
+      "default": "off",
       "x-zandor": {
         "titleKey": "settings.chatBackdrop",
         "descriptionKey": "settings.chatBackdropBody",
@@ -1101,7 +1101,7 @@
         "onigiri",
         "cat_witch"
       ],
-      "default": "auto",
+      "default": "off",
       "x-zandor": {
         "titleKey": "settings.chatMascot",
         "descriptionKey": "settings.chatMascotBody",
@@ -1510,7 +1510,7 @@
         "10",
         "custom"
       ],
-      "default": "10",
+      "default": "instant",
       "x-zandor": {
         "titleKey": "settings.engineSleep",
         "descriptionKey": "settings.engineSleepBody",
