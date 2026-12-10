@@ -531,6 +531,11 @@ impl ProjectStore {
         if offline && self.projects.iter().any(|p| p.id == key && p.engine.is_some()) {
             return;
         }
+        // Cache belum pernah terisi (mis. pertama kali setelah pembaruan): tanpa ini sesi lama tampak hilang. Engine
+        // dinyalakan sekali di latar untuk mengisinya, lalu tidur lagi saat menganggur.
+        if offline && !session_cache_has(key) {
+            super::services::wake_engine(cx);
+        }
         let api = self.api.clone().unwrap_or_else(EngineApi::offline);
         let seq = self.request_seq.get(key).copied().unwrap_or(0) + 1;
         self.request_seq.insert(key.into(), seq);
@@ -1199,6 +1204,10 @@ fn session_cache_all() -> HashMap<String, Vec<SessionInfo>> {
 
 fn session_cache_read(key: &str) -> Vec<SessionInfo> {
     session_cache_all().remove(key).unwrap_or_default()
+}
+
+fn session_cache_has(key: &str) -> bool {
+    session_cache_all().contains_key(key)
 }
 
 fn session_cache_write(key: &str, list: &[SessionInfo]) {
