@@ -905,7 +905,10 @@ fn child_row(cx: &Ctx, key: &str, tk: &crate::core::orchestrator::DelegatedTask)
 }
 
 fn section_head(t: &Theme, (label, n): (String, usize), extra: Vec<AnyElement>) -> AnyElement {
+    // Aksi judul bagian (tambah, buka/tutup semua) hanya tampil saat judul di-hover.
+    let extra = extra.into_iter().map(|a| div().opacity(0.).group_hover("sb-section-head", |s| s.opacity(1.)).child(a).into_any_element()).collect();
     div()
+        .group("sb-section-head")
         .pr(t.space(2))
         .mt(t.space(2))
         .mb(t.space(1))
