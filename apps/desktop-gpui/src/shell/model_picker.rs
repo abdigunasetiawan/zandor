@@ -21,6 +21,19 @@ pub(super) fn model_key(m: &ModelOption) -> String {
     format!("{}/{}", m.provider_id, m.model_id)
 }
 
+/// Id grup rail untuk semua model engine OpenCode (bukan agent ACP). Sama dengan id provider Zen agar logonya OpenCode.
+const ENGINE_GROUP: &str = "opencode";
+
+/// Grup rail untuk satu provider: agent ACP berdiri sendiri, provider engine masuk grup OpenCode.
+fn rail_group(id: &str, name: &str, engine_name: &str) -> (String, String) {
+    // Awalan `acp-` juga dicek: agent katalog yang belum terdaftar ulang tetap dianggap agent.
+    if id.starts_with("acp-") || crate::core::acp::is_acp_provider(id) {
+        (id.to_string(), name.to_string())
+    } else {
+        (ENGINE_GROUP.to_string(), engine_name.to_string())
+    }
+}
+
 fn matches(m: &ModelOption, q: &str) -> bool {
     q.is_empty() || m.name.to_lowercase().contains(q) || m.provider_name.to_lowercase().contains(q) || m.model_id.to_lowercase().contains(q)
 }
@@ -683,7 +696,10 @@ impl ModelPicker {
 
     fn picker_provider_tab(&self, t: &Theme, i: &I18n, id: &str, name: &str, models: &[ModelOption], cx: &mut Context<Self>) -> AnyElement {
         let owned = crate::core::pings::owned_provider(id);
-        let kind = i.t(if crate::core::acp::is_acp_provider(id) {
+        let engine = id == ENGINE_GROUP;
+        let kind = i.t(if engine {
+            "mp.engine.kind"
+        } else if crate::core::acp::is_acp_provider(id) {
             "pv.kind.agent"
         } else if owned {
             "pv.kind.custom"
@@ -695,6 +711,8 @@ impl ModelPicker {
         // Virtual: provider bisa punya ratusan model (mis. 831); hanya baris yang terlihat yang dirender.
         let q = self.search.read(cx).text().trim().to_lowercase();
         let rows: std::rc::Rc<Vec<ModelOption>> = std::rc::Rc::new(models.iter().filter(|m| matches(m, &q)).cloned().collect());
+        // Grup engine berisi beberapa provider: nama provider tampil di bawah nama model.
+        let multi = models.iter().any(|m| m.provider_id != models[0].provider_id);
         let pinned: Vec<ModelOption> = {
             let keys = &ChatStore::global(cx).read(cx).pinned_models;
             keys.iter().filter_map(|k| rows.iter().find(|m| model_key(m) == *k).cloned()).collect()
@@ -716,7 +734,7 @@ impl ModelPicker {
                         .gap(t.space(1))
                         .max_h(t.rem(11.))
                         .overflow_y_scroll()
-                        .children(pinned.iter().map(|m| self.model_row(t, i, m, false, "prov-pin", cx))),
+                        .children(pinned.iter().map(|m| self.model_row(t, i, m, multi, "prov-pin", cx))),
                 );
             }
             box_el.child(div().pt(t.space(1)).child(crate::ui::divider(t)))
@@ -728,7 +746,7 @@ impl ModelPicker {
             cx.processor(move |this: &mut Self, range: std::ops::Range<usize>, _w, cx| {
                 let t = cx.global::<Theme>().clone();
                 let i = cx.global::<I18n>().clone();
-                range.map(|ix| div().w_full().pb(t.space(1)).child(this.model_row(&t, &i, &rows[ix], false, "prov", cx))).collect::<Vec<_>>()
+                range.map(|ix| div().w_full().pb(t.space(1)).child(this.model_row(&t, &i, &rows[ix], multi, "prov", cx))).collect::<Vec<_>>()
             }),
         )
         .flex_1()
@@ -947,10 +965,6 @@ impl ModelPicker {
         let loc = i.locale == crate::i18n::Locale::Id;
         let fmt = |n: f64| crate::core::usage::format_tokens(n, loc);
         let chosen = ChatStore::global(cx).read(cx).compact_tokens_for(&r);
-        let note = match limit {
-            Some(l) => i.tp("mp.autoCompact.limit", &[("tokens", &fmt(l as f64))]),
-            None => i.t("mp.autoCompact.noLimit"),
-        };
         // Bawaan: agent ACP meringkas sendiri; engine mengikuti persentase di Pengaturan.
         let def = if acp {
             i.t("mp.autoCompact.defaultAgent")
@@ -963,7 +977,8 @@ impl ModelPicker {
                 None => i.tp("mp.autoCompact.defaultPct", &[("pct", &pct)]),
             }
         };
-        let mut sec = Self::picker_section(t, i.t("mp.autoCompact"), Some(note));
+        // Tanpa kalimat penjelas: pilihan token sudah cukup jelas (permintaan pemilik).
+        let mut sec = Self::picker_section(t, i.t("mp.autoCompact"), None);
         let mut rows: Vec<(String, String, Option<u64>)> = vec![("mpc-def".into(), def, None), ("mpc-off".into(), i.t("mp.off"), Some(0))];
         // Nilai tetap yang sama untuk engine dan ACP; hanya yang muat di bawah batas konteks model.
         for n in COMPACT_TOKENS.iter().copied().filter(|n| limit.is_none_or(|l| *n < l)) {
@@ -1026,10 +1041,20 @@ impl ModelPicker {
                 }
             }
             groups.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+            // Rail per agent: semua model engine (Zen + provider konfigurasi pengguna) jadi satu grup OpenCode;
+            // agent ACP tetap satu ikon masing-masing.
+            let mut rail_groups: Vec<(String, String, Vec<ModelOption>)> = vec![];
+            for (id, name, ms) in &groups {
+                let (gid, gname) = rail_group(id, name, &i.t("mp.engine.name"));
+                match rail_groups.iter_mut().find(|g| g.0 == gid) {
+                    Some(g) => g.2.extend(ms.iter().cloned()),
+                    None => rail_groups.push((gid, gname, ms.clone())),
+                }
+            }
             let tab = if self.tab.is_empty() { "models".to_string() } else { self.tab.clone() };
             let panel = if tab == "ping" {
                 self.picker_ping_tab(t, i, &visible, cx)
-            } else if let Some((id, name, ms)) = tab.strip_prefix("p:").and_then(|p| groups.iter().find(|g| g.0 == p)) {
+            } else if let Some((id, name, ms)) = tab.strip_prefix("p:").and_then(|p| rail_groups.iter().find(|g| g.0 == p)) {
                 self.picker_provider_tab(t, i, id, name, ms, cx)
             } else {
                 self.picker_models_tab(t, i, &visible, &groups, cx)
@@ -1092,9 +1117,9 @@ impl ModelPicker {
                     tab == "ping",
                     icon("ping").size(IconSize::Md).into_any_element(),
                 ));
-            if !groups.is_empty() {
+            if !rail_groups.is_empty() {
                 rail = rail.child(div().w_full().py(t.space(1)).child(crate::ui::divider(t)));
-                for (id, name, _) in &groups {
+                for (id, name, _) in &rail_groups {
                     let v = format!("p:{id}");
                     rail = rail.child(rail_btn(
                         format!("mpt-p-{id}"),
@@ -1172,5 +1197,18 @@ mod picker_tests {
         let g = group_rows(rows, "status");
         assert_eq!(g.iter().map(|g| g.0.as_str()).collect::<Vec<_>>(), ["ok", "auth", "untested"]);
         assert!(matches(&m("x", "gpt-4o", "GPT"), "4o"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grup_rail_engine_dan_agent() {
+        assert_eq!(rail_group("opencode", "Opencode", "OpenCode"), ("opencode".into(), "OpenCode".into()));
+        assert_eq!(rail_group("openrouter", "OpenRouter", "OpenCode"), ("opencode".into(), "OpenCode".into()));
+        assert_eq!(rail_group("acp-claude", "Claude Code", "OpenCode"), ("acp-claude".into(), "Claude Code".into()));
+        assert_eq!(rail_group("acp-reg-kilo", "Kilo", "OpenCode"), ("acp-reg-kilo".into(), "Kilo".into()));
     }
 }
