@@ -279,7 +279,7 @@ pub struct BrowserPanel {
     ua_applied: Rc<RefCell<HashMap<String, String>>>,
     zoomed: Rc<RefCell<HashMap<String, f64>>>,
     /// Per tab: parameter region sudut bulat terakhir yang dipasang pada jendela webview.
-    rgn: Rc<RefCell<HashMap<String, (i32, i32, i32, u32)>>>,
+    rgn: Rc<RefCell<HashMap<String, (i32, i32, i32, u32, usize)>>>,
     /// Persegi layar simulasi relatif ke area host (x, y, lebar, tinggi), diisi canvas tiap frame.
     geo: Rc<std::cell::Cell<Option<(f32, f32, f32, f32)>>>,
     /// Antrean pembuatan webview. WebView2 dibuat DI LUAR proses gambar (lihat `spawn_creator`): pembuatannya memompa
@@ -948,18 +948,54 @@ fn round_view(v: &wry::WebView, w: f64, h: f64, radius: f32, sf: f32) {
         return;
     }
     let hwnd = parent.0 as *mut core::ffi::c_void;
-    unsafe {
+    let (wp, hp) = ((w * sf as f64).round() as i32, (h * sf as f64).round() as i32);
+    let d = (radius * sf * 2.).round() as i32;
+    let apply = |win: *mut core::ffi::c_void| unsafe {
         if radius <= 0. {
-            SetWindowRgn(hwnd, core::ptr::null_mut(), 1);
+            SetWindowRgn(win, core::ptr::null_mut(), 1);
         } else {
-            let d = (radius * sf * 2.).round() as i32;
-            let rgn = CreateRoundRectRgn(0, 0, (w * sf as f64).round() as i32 + 1, (h * sf as f64).round() as i32 + 1, d, d);
-            SetWindowRgn(hwnd, rgn, 1); // jendela mengambil alih region
+            let rgn = CreateRoundRectRgn(0, 0, wp + 1, hp + 1, d, d);
+            SetWindowRgn(win, rgn, 1); // jendela mengambil alih region (region baru per jendela)
         }
+    };
+    apply(hwnd);
+    // Isi WebView2 digambar di jendela anak (Chrome_WidgetWin_*) yang dibuat belakangan; region induk tidak selalu
+    // memotongnya, jadi setiap anak langsung ikut dibulatkan (anak menempel di (0,0) selebar induk).
+    for c in child_windows(hwnd) {
+        apply(c);
     }
 }
 #[cfg(not(windows))]
 fn round_view(_: &wry::WebView, _: f64, _: f64, _: f32, _: f32) {}
+
+/// Jendela anak langsung dari `hwnd`.
+#[cfg(windows)]
+fn child_windows(hwnd: *mut core::ffi::c_void) -> Vec<*mut core::ffi::c_void> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindow, GW_CHILD, GW_HWNDNEXT};
+    let mut out = vec![];
+    // SAFETY: hanya membaca hierarki jendela milik proses ini.
+    let mut c = unsafe { GetWindow(hwnd, GW_CHILD) };
+    while !c.is_null() && out.len() < 16 {
+        out.push(c);
+        c = unsafe { GetWindow(c, GW_HWNDNEXT) };
+    }
+    out
+}
+
+/// Jumlah jendela anak webview: berubah saat WebView2 selesai membuat jendela isinya → region perlu dipasang ulang.
+#[cfg(windows)]
+fn child_count(v: &wry::WebView) -> usize {
+    use wry::WebViewExtWindows;
+    let mut parent = windows62::Win32::Foundation::HWND::default();
+    if unsafe { v.controller().ParentWindow(&mut parent) }.is_err() {
+        return 0;
+    }
+    child_windows(parent.0 as *mut core::ffi::c_void).len()
+}
+#[cfg(not(windows))]
+fn child_count(_: &wry::WebView) -> usize {
+    0
+}
 
 /// HWND jendela GPUI yang disalin dari canvas supaya webview bisa dibuat di luar proses gambar.
 struct ParentWindow(raw_window_handle::RawWindowHandle);
@@ -1212,7 +1248,7 @@ impl Render for BrowserPanel {
     let active_agent = self.tabs.iter().find(|t| t.id == self.active).is_some_and(|t| t.agent);
         let pw2 = self.panel_w.clone();
         let (trash2, vis2, low2) = (self.trash.clone(), self.visible_now.clone(), self.low.clone());
-        let rgn2: Rc<RefCell<HashMap<String, (i32, i32, i32, u32)>>> = self.rgn.clone();
+        let rgn2: Rc<RefCell<HashMap<String, (i32, i32, i32, u32, usize)>>> = self.rgn.clone();
         let (zoomed2, zmode) = (self.zoomed.clone(), self.zoom.clone());
         let (creating2, create_tx2, parent2) = (self.creating.clone(), self.create_tx.clone(), self.parent.clone());
         let parked = self.parked;
@@ -1279,7 +1315,7 @@ impl Render for BrowserPanel {
                             size: wry::dpi::LogicalSize::new(bw, bh).into(),
                         };
                         let _ = v.set_bounds(rect);
-                        let key = (bw.round() as i32, bh.round() as i32, inner_r.round() as i32, window.scale_factor().to_bits());
+                        let key = (bw.round() as i32, bh.round() as i32, inner_r.round() as i32, window.scale_factor().to_bits(), child_count(v));
                         if rgn2.borrow().get(k) != Some(&key) {
                             round_view(v, bw, bh, inner_r, window.scale_factor());
                             rgn2.borrow_mut().insert(k.clone(), key);
