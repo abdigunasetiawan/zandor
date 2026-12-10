@@ -14,6 +14,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 #[derive(Clone, Copy, PartialEq)]
+#[derive(Debug)]
 enum Busy {
     Toggle,
     Install,
@@ -27,6 +28,9 @@ pub struct AcpSection {
     busy: HashMap<&'static str, Busy>,
     /// Tampilkan judul dan penjelasan bagian (Pengaturan). Onboarding memakai judulnya sendiri.
     pub heading: bool,
+    /// Mode terpandu (tur pengenalan, Labs): satu aksi utama per agent — Pasang → Masuk → Aktifkan — plus penanda
+    /// langkah. Pengaturan memakai mode rinci (akun, uji koneksi, perintah).
+    pub guided: bool,
     /// Login CLI yang sedang berjalan per agent (dibaca berkala selama ada yang aktif).
     logins: HashMap<&'static str, LoginView>,
     polling: bool,
@@ -49,7 +53,7 @@ impl AcpSection {
         let i = cx.global::<I18n>().clone();
         let label = cx.new(|cx| TextInput::new(cx, i.t("acc.labelHint")));
         let codes = acp::agents::AGENTS.iter().map(|d| (d.id, cx.new(|cx| TextInput::new(cx, i.t("acp.acc.codeHint"))))).collect();
-        let mut me = Self { statuses: None, busy: HashMap::new(), heading: true, logins: HashMap::new(), polling: false, opened: HashSet::new(), adding: None, renaming: None, confirm: None, label, codes, open: HashSet::new() };
+        let mut me = Self { statuses: None, busy: HashMap::new(), heading: true, guided: false, logins: HashMap::new(), polling: false, opened: HashSet::new(), adding: None, renaming: None, confirm: None, label, codes, open: HashSet::new() };
         me.reload(cx);
         me.poll(cx);
         me
@@ -552,6 +556,94 @@ impl AcpSection {
         col.into_any_element()
     }
 
+    /// Baris mode terpandu: logo · nama + langganan · status · satu aksi utama, lalu penanda langkah 1-2-3.
+    fn guided_row(&self, t: &Theme, i: &I18n, s: &AgentStatus, cx: &mut Context<Self>) -> AnyElement {
+        let id = s.id;
+        let busy = self.busy.get(id).copied();
+        let login = self.logins.get(id);
+        let phase = guided_phase(s, busy, login.is_some());
+        let def = acp::agents::by_id(id);
+        let (tone, label) = match phase {
+            Phase::Unavailable => (BadgeTone::Danger, i.t("acp.status.noCli")),
+            Phase::NeedInstall => (BadgeTone::Outline, i.t("acp.status.noAgent")),
+            Phase::Installing => (BadgeTone::Neutral, i.t("acp.installing")),
+            Phase::NeedLogin => (BadgeTone::Warning, i.t("acp.status.login")),
+            Phase::LoggingIn => (BadgeTone::Neutral, i.t("acp.acc.waiting")),
+            Phase::Checking => (BadgeTone::Neutral, i.t("acp.guided.checking")),
+            Phase::NeedEnable => (BadgeTone::Outline, i.t("acp.guided.ready")),
+            Phase::Ready if s.models > 0 => (BadgeTone::Success, i.tp("acp.status.ready", &[("n", &s.models.to_string())])),
+            Phase::Ready => (BadgeTone::Success, i.t("acp.guided.ready")),
+        };
+        let solid = |key: &str| button(SharedString::from(format!("acp-g-{id}"))).size(ControlSize::Sm).variant(ButtonVariant::Solid).label(i.t(key));
+        let action: Option<AnyElement> = match phase {
+            Phase::NeedInstall => Some(solid("acp.install").on_click(cx.listener(move |s, _, _, cx| s.install(id, cx))).into_any_element()),
+            Phase::NeedLogin => {
+                let acc = s.active_account.clone();
+                Some(solid("acp.acc.login").on_click(cx.listener(move |s, _, _, cx| s.start_login(id, acc.clone(), cx))).into_any_element())
+            }
+            Phase::NeedEnable => {
+                let needs_models = s.models == 0;
+                Some(solid("acp.guided.enable").tooltip_text(i.tp("acp.guided.enableTip", &[("name", s.name)])).on_click(cx.listener(move |s, _, _, cx| s.toggle(id, true, needs_models, cx))).into_any_element())
+            }
+            Phase::Installing | Phase::LoggingIn | Phase::Checking => Some(crate::ui::spinner(IconSize::Sm).into_any_element()),
+            Phase::Ready => Some(icon("check").size(IconSize::Sm).color(t.colors.success).into_any_element()),
+            Phase::Unavailable => None,
+        };
+        let installed = !matches!(phase, Phase::Unavailable | Phase::NeedInstall | Phase::Installing);
+        let signed = matches!(phase, Phase::NeedEnable | Phase::Ready);
+        let steps = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(t.space(3))
+            .child(guided_step(t, 1, i.t("acp.guided.step.install"), installed, !installed))
+            .child(guided_step(t, 2, i.t("acp.guided.step.login"), signed, installed && !signed))
+            .child(guided_step(t, 3, i.t("acp.guided.step.ready"), phase == Phase::Ready, signed && phase != Phase::Ready));
+        let mut head = div()
+            .flex()
+            .items_center()
+            .gap(t.space(2))
+            .child(super::widgets::model_logo(t, cx, def.map(|d| d.provider_id), None, s.name, busy.is_some() || login.is_some(), &format!("acp-g-logo-{id}")))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(div().truncate().child(s.name))
+                    .child(div().small(t).text_color(t.colors.fg_muted).truncate().child(s.identity.iter().find(|(a, _)| *a == s.active_account).map(|(_, e)| e.clone()).unwrap_or_else(|| i.t(&format!("acp.plan.{id}"))))),
+            )
+            .child(badge(label).tone(tone));
+        if let Some(a) = action {
+            head = head.child(a);
+        }
+        let mut col = div().flex().flex_col().gap(t.space(2)).px(t.space(4)).py(t.space(3)).child(head).child(steps);
+        match phase {
+            Phase::Installing => {
+                if let Some(p) = acp::install::progress(id) {
+                    col = col.child(div().small(t).text_color(t.colors.fg_muted).child(p));
+                }
+            }
+            Phase::Unavailable => {
+                let hint = match &s.launch {
+                    Err(Missing::Command(c)) => i.tp("acp.hint.noCommand", &[("cmd", c)]),
+                    Err(Missing::Node) | Err(Missing::Adapter { .. }) => i.t("acp.hint.noNode"),
+                    _ => i.tp("acp.hint.noCli", &[("name", s.name), ("cli", def.map(|d| d.cli).unwrap_or(id))]),
+                };
+                col = col.child(div().small(t).text_color(t.colors.fg_muted).child(hint));
+            }
+            _ => {}
+        }
+        // Error selain "perlu login" (sudah jadi langkah Masuk): satu baris, teks lengkap di tooltip.
+        if let Some(e) = s.error.as_ref().filter(|e| !e.contains(s.login) && phase != Phase::LoggingIn) {
+            col = col.child(div().id(SharedString::from(format!("acp-g-err-{id}"))).small(t).text_color(t.colors.danger).truncate().child(e.clone()).tooltip(crate::ui::tooltip::text_tooltip(e.clone().into())));
+        }
+        if let Some(v) = login {
+            col = col.child(self.login_panel(t, i, id, v, cx));
+        }
+        col.into_any_element()
+    }
+
     /// Panel login yang berjalan: tautan, petunjuk CLI terakhir, kolom kode, batal.
     fn login_panel(&self, t: &Theme, i: &I18n, id: &'static str, v: &LoginView, cx: &mut Context<Self>) -> AnyElement {
         let opens = acp::agents::by_id(id).is_some_and(|d| d.login_opens_browser);
@@ -623,11 +715,117 @@ impl Render for AcpSection {
         match self.statuses.clone() {
             None => col = col.child(div().flex().items_center().gap(t.space(2)).small(&t).text_color(t.colors.fg_muted).child(crate::ui::spinner(IconSize::Sm)).child(i.t("acp.checking"))),
             Some(list) => {
+                if self.guided {
+                    let rows = list.iter().map(|s| self.guided_row(&t, &i, s, cx)).collect();
+                    col = col
+                        .child(crate::ui::settings_group(&t, "", Some(i.t("acp.guided.groupDesc").into()), rows))
+                        .child(div().small(&t).text_color(t.colors.fg_muted).child(i.t("acp.guided.note")));
+                    return col;
+                }
                 // v2: semua agent di dalam satu kartu, dipisah hairline.
                 let rows = list.iter().map(|s| self.row(&t, &i, s, cx)).collect();
                 col = col.child(div().mt(t.space(2)).child(crate::ui::settings_group(&t, "", None, rows)));
             }
         }
         col
+    }
+}
+
+/// Tahap agent di mode terpandu.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Phase {
+    /// Tidak bisa dipasang otomatis (mis. platform tanpa program resmi, perintah kustom hilang).
+    Unavailable,
+    NeedInstall,
+    Installing,
+    NeedLogin,
+    LoggingIn,
+    /// Uji koneksi / mengaktifkan sedang berjalan.
+    Checking,
+    /// Sudah masuk, tetapi belum diaktifkan (model belum tampil di pemilih model).
+    NeedEnable,
+    Ready,
+}
+
+fn guided_phase(s: &AgentStatus, busy: Option<Busy>, logging_in: bool) -> Phase {
+    match busy {
+        Some(Busy::Install) => return Phase::Installing,
+        Some(Busy::Test | Busy::Toggle) => return Phase::Checking,
+        _ => {}
+    }
+    if logging_in {
+        return Phase::LoggingIn;
+    }
+    match &s.launch {
+        Err(Missing::Adapter { npm: true } | Missing::Agent) => return Phase::NeedInstall,
+        Err(Missing::Node) if acp::install::node_installable() => return Phase::NeedInstall,
+        Err(_) => return Phase::Unavailable,
+        Ok(_) => {}
+    }
+    let signed = s.signed_in.iter().find(|(a, _)| *a == s.active_account).and_then(|(_, v)| *v);
+    // Error login dari agent paling bisa dipercaya; berkas kredensial tidak selalu ada (mis. login lewat keyring OS),
+    // jadi "belum masuk" menurut berkas hanya dipakai bila agent belum pernah berhasil memberi model.
+    let login_err = s.error.as_ref().is_some_and(|e| e.contains(s.login));
+    if login_err || (signed == Some(false) && s.models == 0) {
+        return Phase::NeedLogin;
+    }
+    if s.enabled { Phase::Ready } else { Phase::NeedEnable }
+}
+
+/// Penanda satu langkah: centang bila selesai, nomor bila belum; langkah sekarang lebih tegas.
+fn guided_step(t: &Theme, n: usize, label: String, done: bool, now: bool) -> AnyElement {
+    let mark = if done {
+        icon("check").size(IconSize::Sm).color(t.colors.success).into_any_element()
+    } else {
+        div().child(format!("{n}.")).into_any_element()
+    };
+    div().flex().items_center().gap(t.space(1)).small(t).text_color(if now || done { t.colors.fg } else { t.colors.fg_muted }).child(mark).child(label).into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn st(launch: Result<String, Missing>) -> AgentStatus {
+        AgentStatus {
+            id: "codex",
+            name: "Codex",
+            login: "codex login",
+            needs_adapter: true,
+            enabled: false,
+            launch,
+            cli: None,
+            models: 0,
+            running: false,
+            error: None,
+            accounts: vec![],
+            active_account: None,
+            signed_in: vec![(None, Some(false))],
+            identity: vec![],
+        }
+    }
+
+    #[test]
+    fn tahap_terpandu_mengikuti_status() {
+        assert_eq!(guided_phase(&st(Err(Missing::Agent)), None, false), Phase::NeedInstall);
+        assert_eq!(guided_phase(&st(Err(Missing::Adapter { npm: true })), None, false), Phase::NeedInstall);
+        assert_eq!(guided_phase(&st(Err(Missing::Adapter { npm: false })), None, false), Phase::Unavailable);
+        assert_eq!(guided_phase(&st(Err(Missing::Command("x".into()))), None, false), Phase::Unavailable);
+        assert_eq!(guided_phase(&st(Err(Missing::Agent)), Some(Busy::Install), false), Phase::Installing);
+        let mut s = st(Ok("codex".into()));
+        assert_eq!(guided_phase(&s, None, false), Phase::NeedLogin);
+        assert_eq!(guided_phase(&s, None, true), Phase::LoggingIn);
+        // Berkas kredensial tidak ada, tetapi agent sudah memberi model: dianggap sudah masuk.
+        s.models = 3;
+        assert_eq!(guided_phase(&s, None, false), Phase::NeedEnable);
+        s.enabled = true;
+        assert_eq!(guided_phase(&s, None, false), Phase::Ready);
+        assert_eq!(guided_phase(&s, Some(Busy::Test), false), Phase::Checking);
+        s.error = Some("Codex belum login. jalankan `codex login`".into());
+        assert_eq!(guided_phase(&s, None, false), Phase::NeedLogin);
+        s.error = None;
+        s.signed_in = vec![(None, Some(true))];
+        s.models = 0;
+        assert_eq!(guided_phase(&s, None, false), Phase::Ready);
     }
 }

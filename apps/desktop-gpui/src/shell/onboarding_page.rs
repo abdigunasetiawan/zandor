@@ -147,6 +147,8 @@ impl OnboardingPage {
         let agents = cx.new(|cx| {
             let mut a = super::acp_section::AcpSection::new(cx);
             a.heading = false;
+            // Pengguna baru: satu aksi per agent (Pasang → Masuk → Aktifkan), rincian akun ada di Pengaturan.
+            a.guided = true;
             a
         });
         let existing = crate::memory::read_memory(&app_data_dir().join("memory"), mem::FILE_GLOBAL).unwrap_or_default();
