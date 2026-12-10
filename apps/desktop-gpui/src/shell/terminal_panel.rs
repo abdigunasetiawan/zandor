@@ -214,7 +214,20 @@ impl TerminalPanel {
         let name = sh.as_ref().map(|s| s.name.clone()).unwrap_or_else(|| "Shell".into());
         let n = self.tabs.iter().filter(|t| t.key == key && t.title.starts_with(&name)).count() + 1;
         let title = format!("{name} {n}");
-        let Some(api) = ProjectStore::global(cx).read(cx).api() else { return };
+        let api = {
+            let st = ProjectStore::global(cx).read(cx);
+            // Engine sedang mati/tidur: folder lokal langsung memakai PTY lokal, tanpa membangunkan engine.
+            match st.api().filter(|_| st.engine_ready) {
+                Some(a) => a,
+                None if !st.is_remote_dir(&cwd) => {
+                    let cmd = sh.as_ref().map(|s| s.path.clone()).unwrap_or_default();
+                    let term = cx.new(|cx| Terminal::with_shell(Some(cwd), sh.map(|s| (s.path, s.args)), cx));
+                    self.push(key, title, cmd, term, None, cx);
+                    return;
+                }
+                None => return,
+            }
+        };
         let (a2, dir, sh2, t2) = (api.clone(), cwd.clone(), sh.clone(), title.clone());
         let task = cx.background_spawn(async move {
             let (cmd, args) = sh2.map(|s| (s.path, s.args)).unwrap_or_else(|| (if cfg!(windows) { "powershell.exe".into() } else { "/bin/sh".into() }, vec![]));

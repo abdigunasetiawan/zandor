@@ -204,7 +204,11 @@ impl FilesTree {
 
     fn sync(&mut self, cx: &mut Context<Self>) {
         let dir = Self::dir(cx);
-        let ready = ProjectStore::global(cx).read(cx).engine_ready;
+        // Folder lokal dibaca langsung dari disk; hanya project remote yang menunggu engine.
+        let ready = {
+            let st = ProjectStore::global(cx).read(cx);
+            st.engine_ready || dir.as_deref().is_some_and(|d| !st.is_remote_dir(d))
+        };
         if dir == self.root && ready == self.engine_ready {
             return;
         }
@@ -226,7 +230,8 @@ impl FilesTree {
     }
 
     fn fetch(&mut self, rel: String, force: bool, cx: &mut Context<Self>) {
-        let (Some(root), Some(api)) = (self.root.clone(), ProjectStore::global(cx).read(cx).api()) else { return };
+        let Some(root) = self.root.clone() else { return };
+        let Some(list) = ProjectStore::global(cx).read(cx).dir_lister(&root) else { return };
         if !force && matches!(self.listings.get(&rel), Some(Listing::Ready(_))) {
             return;
         }
@@ -236,7 +241,7 @@ impl FilesTree {
         };
         self.listings.insert(rel.clone(), Listing::Loading(prev));
         let r2 = rel.clone();
-        let task = cx.background_spawn(async move { api.list_files(&root, &r2).map_err(|e| e.0) });
+        let task = cx.background_spawn(async move { list(&root, &r2) });
         cx.spawn(async move |this, cx| {
             let r = task.await;
             this.update(cx, |s, cx| {
@@ -259,7 +264,8 @@ impl FilesTree {
     /// "Buka semua" melewati folder dependensi/hasil build yang berat (node_modules, target, .git, dll.)
     /// dan folder yang berisi sangat banyak subfolder, agar kuota MAX_EXPAND dipakai untuk kode proyek.
     fn expand_all(&mut self, cx: &mut Context<Self>) {
-        let (Some(root), Some(api)) = (self.root.clone(), ProjectStore::global(cx).read(cx).api()) else { return };
+        let Some(root) = self.root.clone() else { return };
+        let Some(list) = ProjectStore::global(cx).read(cx).dir_lister(&root) else { return };
         let cached: HashMap<String, Vec<FileNode>> = self.listings.iter().filter_map(|(k, l)| if let Listing::Ready(v) = l { Some((k.clone(), v.clone())) } else { None }).collect();
         let task = cx.background_spawn(async move {
             let mut got: HashMap<String, Result<Vec<FileNode>, String>> = HashMap::new();
@@ -272,7 +278,7 @@ impl FilesTree {
                     let nodes = match cached.get(&p) {
                         Some(v) => v.clone(),
                         None => {
-                            let r = api.list_files(&root, &p).map_err(|e| e.0);
+                            let r = list(&root, &p);
                             let v = r.clone().unwrap_or_default();
                             got.insert(p.clone(), r);
                             v

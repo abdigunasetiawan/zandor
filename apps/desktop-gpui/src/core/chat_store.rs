@@ -991,8 +991,12 @@ impl ChatStore {
     }
 
     pub fn find_files(&self, dir: &str, query: &str, cx: &App) -> gpui::Task<Result<Vec<String>, String>> {
-        let api = super::services::ready_api(cx);
         let (d, q) = (dir.to_string(), query.to_string());
+        // Folder di komputer ini dicari langsung dari disk: `@`-mention tidak membangunkan engine.
+        if !super::projects::ProjectStore::try_global(cx).is_some_and(|p| p.read(cx).is_remote_dir(&d)) {
+            return cx.background_spawn(async move { Ok(super::local_fs::find_files(&d, &q, 30)) });
+        }
+        let api = super::services::ready_api(cx);
         cx.background_spawn(async move { api.await?.find_files(&d, &q, 30).map_err(|e| e.0) })
     }
 

@@ -385,6 +385,21 @@ impl ProjectStore {
         self.api.clone()
     }
 
+    /// Folder ini milik project di engine remote (berkasnya ada di mesin lain, hanya bisa dibaca lewat engine).
+    pub fn is_remote_dir(&self, dir: &str) -> bool {
+        let k = path_key(dir);
+        self.projects.iter().any(|p| p.engine.is_some() && (k == path_key(&p.path) || k.starts_with(&format!("{}/", path_key(&p.path).trim_end_matches('/')))))
+    }
+
+    /// Pembaca isi folder: langsung dari disk untuk folder di komputer ini (tanpa engine), lewat engine untuk remote.
+    pub fn dir_lister(&self, dir: &str) -> Option<std::sync::Arc<dyn Fn(&str, &str) -> Result<Vec<super::engine::FileNode>, String> + Send + Sync>> {
+        if !self.is_remote_dir(dir) {
+            return Some(std::sync::Arc::new(|root: &str, rel: &str| super::local_fs::list_dir(root, rel)));
+        }
+        let api = self.api.clone()?;
+        Some(std::sync::Arc::new(move |root: &str, rel: &str| api.list_files(root, rel).map_err(|e| e.0)))
+    }
+
     fn changed(&mut self, cx: &mut Context<Self>) {
         cx.emit(ProjectEvent::Changed);
         cx.notify();

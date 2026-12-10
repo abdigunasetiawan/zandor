@@ -21,6 +21,7 @@ pub mod gradient;
 pub mod dicebear;
 pub mod engine;
 pub mod local_sessions;
+pub mod local_fs;
 pub mod profile;
 pub mod projects;
 pub mod settings;
