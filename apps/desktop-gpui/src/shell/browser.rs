@@ -1344,7 +1344,7 @@ impl Render for BrowserPanel {
                 // Tepi dalam layar sengaja siku (keputusan pemilik 2026-12-10): isi WebView2 digambar Windows di atas UI
                 // dan tidak bisa dibulatkan dengan andal (region jendela/lapisan halaman gagal), jadi bingkai hanya
                 // membulat di sisi luar. Radius 0 juga menghapus region & lapisan sudut lama.
-                let inner_r = 0.;
+                let inner_r: f32 = 0.;
                 geo_set.set(emu_c.map(|_| (rel_x as f32, rel_y as f32, bw as f32, bh as f32)));
                 let map = views.borrow();
                 if big && !parked && !url.is_empty() && !map.contains_key(&active) && !creating2.borrow().contains(&active) {
