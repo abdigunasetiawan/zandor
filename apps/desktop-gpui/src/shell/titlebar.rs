@@ -305,15 +305,18 @@ impl Render for TitleBar {
             }));
 
         let (surface, hover, border, border_soft, muted) = (t.colors.surface, t.colors.hover, t.colors.border, t.colors.border_soft, t.colors.fg_muted);
+        // Area seret mengisi sisa ruang; kotak pencarian dipusatkan terhadap lebar jendela (lapisan absolut),
+        // bukan terhadap sisa ruang di antara kiri/kanan yang lebarnya berbeda.
+        let drag = div().flex_1().min_w_0().h_full().window_control_area(WindowControlArea::Drag);
         let mut center = div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left_0()
+            .right_0()
             .flex()
-            .flex_1()
             .justify_center()
-            .min_w_0()
-            .px(t.space(2))
-            .h_full()
-            .items_center()
-            .window_control_area(WindowControlArea::Drag);
+            .items_center();
         {
             let cb = self.on_command.clone();
             // Jendela sempit: kolom tengah lebih kecil dari ikon + chip pintasan, sehingga chip meluap ke toolbar.
@@ -325,7 +328,7 @@ impl Render for TitleBar {
                     .flex()
                     .items_center()
                     .gap(t.space(2))
-                    .w_full()
+                    .w(gpui::relative(0.34))
                     .max_w(t.rem(rem::SPACE[7] * 9.))
                     .overflow_hidden()
                     .h(t.rem(rem::CONTROL_MD))
@@ -387,7 +390,7 @@ impl Render for TitleBar {
                     }),
             );
 
-        bar.child(nav).child(menus).child(center).child(tools).child(controls).into_any_element()
+        bar.relative().child(nav).child(menus).child(drag).child(tools).child(controls).child(center).into_any_element()
     }
 }
 
