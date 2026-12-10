@@ -85,10 +85,11 @@ pub struct PanelHeader {
     right: Option<AnyElement>,
     border: bool,
     bg: Option<Hsla>,
+    keep_actions: bool,
 }
 
 pub fn panel_header() -> PanelHeader {
-    PanelHeader { left: None, right: None, border: true, bg: None }
+    PanelHeader { left: None, right: None, border: true, bg: None, keep_actions: false }
 }
 
 impl PanelHeader {
@@ -106,6 +107,11 @@ impl PanelHeader {
     }
     pub fn bg(mut self, c: Hsla) -> Self {
         self.bg = Some(c);
+        self
+    }
+    /// Aksi kanan tetap terlihat walau kepala tidak di-hover.
+    pub fn keep_actions(mut self, v: bool) -> Self {
+        self.keep_actions = v;
         self
     }
 }
@@ -137,8 +143,21 @@ impl RenderOnce for PanelHeader {
                 .gap(t.space(2))
                 .children(self.left),
         )
+        // Aksi kanan (kustomisasi, tutup) hanya tampil saat kepala panel di-hover, atau tetap tampil bila `keep_actions`
+        // (mis. popover kustomisasi sedang terbuka).
+        .group("panel-header")
         .when_some(self.right, |d, r| {
-            d.child(div().flex().flex_none().items_center().gap(t.space(1)).pr(t.space(2)).child(r))
+            let keep = self.keep_actions;
+            d.child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(t.space(1))
+                    .pr(t.space(2))
+                    .when(!keep, |d| d.opacity(0.).group_hover("panel-header", |s| s.opacity(1.)))
+                    .child(r),
+            )
         })
     }
 }

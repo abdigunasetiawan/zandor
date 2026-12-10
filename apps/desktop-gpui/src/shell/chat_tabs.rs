@@ -55,9 +55,9 @@ impl ChatPanel {
         let title = sid
             .as_deref()
             .map(|id| {
-                sessions.get(&key).and_then(|g| g.items.iter().find(|x| x.id == id)).and_then(|s| session_title(s).map(str::to_string)).unwrap_or_else(|| i.t("sb.untitled"))
+                sessions.get(&key).and_then(|g| g.items.iter().find(|x| x.id == id)).and_then(|s| session_title(s).map(str::to_string)).unwrap_or_default()
             })
-            .unwrap_or_else(|| i.t("sb.untitled"));
+            .unwrap_or_default(); // sesi baru belum berjudul: kepala panel dibiarkan kosong
         // Sesi anak orkestrator berisolasi worktree bekerja di folder (dan branch) worktree-nya, bukan folder project.
         let worktree_dir = sid.as_deref().and_then(|id| {
             crate::core::orchestrator::OrchestratorStore::try_global(cx)
@@ -151,6 +151,6 @@ impl ChatPanel {
                     .on_click(move |_, _, cx| app.update(cx, |a, cx| a.toggle(super::super::state::PanelId::Chat, cx))),
             );
 
-        panel_header().left(info).right(right).into_any_element()
+        panel_header().left(info).right(right).keep_actions(self.tabs_ui.customize.is_some()).into_any_element()
     }
 }
