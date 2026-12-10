@@ -3610,7 +3610,6 @@
   "settings.terminalAutoCloseBody": "Terminal yang tidak dipakai selama toleransi menganggur dan tidak sedang menjalankan perintah ditutup otomatis. Terminal dengan perintah berjalan (mis. server dev) tidak disentuh.",
   "rail.subs.account": "Akun: {name}",
   "rail.subs.inner": "Cincin dalam",
-  "rail.subs.outer": "Cincin luar",
   "rail.subs.reset": "reset {time}",
   "rail.subs.more": "+{n} batas lain di halaman Batas",
   "rail.subs.click": "Klik untuk membuka Pemakaian › Batas",

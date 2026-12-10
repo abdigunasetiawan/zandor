@@ -170,20 +170,22 @@ impl Render for QuotaTip {
         }
         if let Some(snap) = &entry.snapshot {
             let (w5, wk) = ring_windows(&snap.windows);
-            let rows: Vec<(&QuotaWindow, &str)> = [(w5, "rail.subs.inner"), (wk, "rail.subs.outer")].into_iter().filter_map(|(w, k)| w.map(|w| (w, k))).collect();
+            let rows: Vec<(&QuotaWindow, bool)> = [(w5, false), (wk, true)].into_iter().filter_map(|(w, outer)| w.map(|w| (w, outer))).collect();
             if rows.is_empty() {
                 body = body.child(small(i.t("usage.page.limits.noWindows"), c.fg_muted));
             }
-            for (w, ring_key) in rows {
+            for (w, outer) in rows {
                 let value = match w.remaining_percent {
                     Some(r) if r <= 0.5 => i.t("usage.quotaExhausted"),
                     Some(r) => i.tp("usage.quotaRemaining", &[("pct", &format!("{r:.0}"))]),
                     None => w.detail.clone().unwrap_or_else(|| "—".into()),
                 };
-                let mut meta = i.t(ring_key);
-                if let Some(rt) = w.resets_at_ms {
-                    meta = format!("{meta} · {}", i.tp("rail.subs.reset", &[("time", &format_reset(rt, now, id_loc))]));
-                }
+                let reset = w.resets_at_ms.map(|rt| i.tp("rail.subs.reset", &[("time", &format_reset(rt, now, id_loc))]));
+                let meta = match (outer, reset) {
+                    (true, reset) => reset,
+                    (false, Some(reset)) => Some(format!("{} · {reset}", i.t("rail.subs.inner"))),
+                    (false, None) => Some(i.t("rail.subs.inner")),
+                };
                 let mut item = div()
                     .flex()
                     .flex_col()
@@ -199,9 +201,9 @@ impl Render for QuotaTip {
                             .child(div().flex_none().text_color(level_color(&t, w.remaining_percent)).child(value)),
                     );
                 if let Some(r) = w.remaining_percent {
-                    item = item.child(crate::ui::progress_bar_colored(&t, (r / 100.) as f32, ring_color(&t, Some(r), ring_key == "rail.subs.outer")));
+                    item = item.child(crate::ui::progress_bar_colored(&t, (r / 100.) as f32, ring_color(&t, Some(r), outer)));
                 }
-                body = body.child(item.child(small(meta, c.fg_muted)));
+                body = body.child(item.children(meta.map(|m| small(m, c.fg_muted))));
             }
             let extra = snap.windows.len().saturating_sub(2);
             if extra > 0 {
