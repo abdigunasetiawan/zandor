@@ -516,9 +516,9 @@
     },
     "chatSuggestMarquee": {
       "type": "boolean",
-      "title": "Saran bergulir",
-      "description": "Tampilkan lebih banyak saran di bawah kotak chat sebagai baris yang bergulir pelan. Saat mati, hanya beberapa saran yang paling relevan tampil diam.",
-      "default": true,
+      "title": "Tampilkan saran",
+      "description": "Tampilkan saran prompt di bawah kotak chat sebagai baris yang bergulir pelan. Saat mati, saran disembunyikan.",
+      "default": false,
       "x-zandor": {
         "titleKey": "settings.chatSuggestMarquee",
         "descriptionKey": "settings.chatSuggestMarqueeBody",
