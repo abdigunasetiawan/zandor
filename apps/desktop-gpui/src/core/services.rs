@@ -186,6 +186,7 @@ pub fn init(cx: &mut App) {
 
     super::profile::Profile::init(cx);
     super::model_prefs::ModelPrefsStore::init(cx);
+    super::archive::ArchiveStore::init(cx);
     super::pings::PingStore::init(cx);
     super::quota::QuotaStore::init(cx);
     super::appearance::AppearanceStore::init(data.join("appearance.json"), cx);

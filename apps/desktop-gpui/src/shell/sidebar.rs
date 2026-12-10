@@ -84,6 +84,9 @@ impl Sidebar {
         }
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&search, |_, _, _: &crate::ui::InputChanged, cx| cx.notify()).detach();
+        if let Some(a) = crate::core::archive::ArchiveStore::global(cx) {
+            cx.observe(&a, |_, _, cx| cx.notify()).detach();
+        }
         let all_projects: HashSet<String> = store.read(cx).projects.iter().map(|p| p.id.clone()).collect();
         Self {
             app,
@@ -927,9 +930,17 @@ impl Render for Sidebar {
         let i = cx.global::<I18n>();
         let c = t.colors.clone();
         let me = Self::weak(cx);
+        // Sesi dan folder yang diarsipkan (Pengaturan → Sesi dan folder) tidak tampil di sidebar.
+        let archive = crate::core::archive::ArchiveStore::global(cx).map(|a| a.read(cx).data.clone()).unwrap_or_default();
         let store = self.store.read(cx);
-        let projects = store.projects.clone();
-        let sessions = store.sessions.clone();
+        let mut projects = store.projects.clone();
+        projects.retain(|p| !archive.projects.contains(&p.id));
+        let mut sessions = store.sessions.clone();
+        if !archive.sessions.is_empty() {
+            for g in sessions.values_mut() {
+                g.items.retain(|s| !archive.sessions.contains(&s.id));
+            }
+        }
         let engine_ready = store.engine_ready;
         let sel = (store.selection.key.clone(), store.selection.session_id.clone());
         let est = self.engine.read(cx).state.clone();

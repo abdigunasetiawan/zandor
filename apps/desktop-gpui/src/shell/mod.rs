@@ -48,6 +48,7 @@ pub mod model_picker;
 pub mod root;
 pub mod sidebar;
 pub mod settings_page;
+pub mod sessions_section;
 pub mod state;
 pub mod terminal;
 pub mod terminal_panel;

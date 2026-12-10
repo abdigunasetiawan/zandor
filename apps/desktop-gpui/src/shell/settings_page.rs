@@ -21,7 +21,7 @@ const NAV_GROUPS: [(&str, &str); 4] = [
     ("settings.nav.automation", "automation"),
 ];
 
-const SECTIONS: [(&str, &str, &str); 16] = [
+const SECTIONS: [(&str, &str, &str); 17] = [
     ("profile", "settings.profile", "user"),
     ("general", "settings.general", "settings"),
     ("appearance", "settings.appearance", "eye"),
@@ -38,6 +38,7 @@ const SECTIONS: [(&str, &str, &str); 16] = [
     ("memory", "settings.more.memory", "bookmark"),
     ("skills", "settings.skills", "hammer"),
     ("automation", "settings.more.automation", "clock"),
+    ("sessions", "settings.sessions", "archive"),
     ("data", "settings.data", "database"),
 ];
 
@@ -77,6 +78,7 @@ pub struct SettingsPage {
     browser_agent: Entity<super::browser_agent_ui::BrowserAgentSection>,
     memory: Entity<super::memory_page::MemoryPage>,
     skills: Entity<super::skills_section::SkillsSection>,
+    sessions: Entity<super::sessions_section::SessionsSection>,
     automation: Entity<super::automation_page::AutomationPage>,
     show_json: bool,
     /// Slider untuk properti skema angka ber-`x-zandor.control = "slider"` (mis. kekuatan transparansi).
@@ -203,6 +205,7 @@ impl SettingsPage {
             }
         });
         let skills = cx.new(super::skills_section::SkillsSection::new);
+        let sessions = cx.new(super::sessions_section::SessionsSection::new);
         let mut sliders = vec![];
         for k in crate::core::settings::keys().into_iter().filter(|k| properties()[*k]["x-zandor"]["control"] == "slider") {
             let p = &properties()[k];
@@ -249,7 +252,7 @@ impl SettingsPage {
             }
         })
         .detach();
-        let mut me = Self { adv_open: false, multi_menu: None, sliders, num_inputs, memory, skills, automation, app, settings, search, active: "general", ap_tab: "themes", models_tab: "agents", scroll: ScrollHandle::new(), scroll_drag: Default::default(), models: None, show_json: false, on_reset_layout: None, providers, agents, update, models_sec, notif, profile, voice, themes, typography, chat_style, keys, pstyles, editor, remote, mcp, docs_style, browser_agent };
+        let mut me = Self { adv_open: false, multi_menu: None, sliders, num_inputs, memory, skills, sessions, automation, app, settings, search, active: "general", ap_tab: "themes", models_tab: "agents", scroll: ScrollHandle::new(), scroll_drag: Default::default(), models: None, show_json: false, on_reset_layout: None, providers, agents, update, models_sec, notif, profile, voice, themes, typography, chat_style, keys, pstyles, editor, remote, mcp, docs_style, browser_agent };
         me.load_models(cx);
         me
     }
@@ -722,6 +725,10 @@ impl Render for SettingsPage {
 
         if show("skills") && matches_q(&q, &[&i.t("settings.skills"), &i.t("skills.keywords")]) {
             content = content.child(block(&t, (!q.is_empty()).then(|| i.t("settings.skills")), self.skills.clone().into_any_element()));
+        }
+
+        if show("sessions") && matches_q(&q, &[&i.t("settings.sessions"), &i.t("sess.keywords")]) {
+            content = content.child(block(&t, (!q.is_empty()).then(|| i.t("settings.sessions")), self.sessions.clone().into_any_element()));
         }
 
         if show("data") && matches_q(&q, &[&i.t("settings.data"), &i.t("settings.export"), &i.t("settings.import"), &i.t("settings.resetAll")]) {
