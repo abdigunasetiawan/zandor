@@ -268,6 +268,17 @@ pub(crate) fn pid_alive(_: u32) -> bool {
     true // TODO(port): kill(pid, 0)
 }
 
+/// Satu patch bersih untuk berkas yang diubah beberapa kali (`patches`, kronologis). Isi akhir rentang = isi berkas
+/// sekarang dibalik `later` (perubahan sesudah rentang); isi awal = isi akhir dibalik `patches`. None bila isi berkas
+/// tidak cocok lagi (diubah di luar agent); pemanggil lalu memakai patch gabungan apa adanya.
+fn compose_patches(current: Option<&str>, patches: &[String], later: &[String], file: &str) -> Option<(String, u32, u32)> {
+    use crate::core::patch::{parse_patch, reverse_apply};
+    let back = |text: String, ps: &[String]| ps.iter().rev().try_fold(text, |t, p| reverse_apply(&t, &parse_patch(p)));
+    let end = back(current.unwrap_or("").to_string(), later)?;
+    let start = back(end.clone(), patches)?;
+    Some(convert::unified_diff(file, &start, &end))
+}
+
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -974,26 +985,51 @@ impl AcpHost {
             Some(t) => (t.to_string(), msgs.iter().filter(|m| m.info.role == Role::User && crate::core::types::msg_cmp(&m.info.id, t).is_gt()).map(|m| m.info.id.clone()).min_by(|a, b| crate::core::types::msg_cmp(a, b))),
             None => (String::new(), None),
         };
-        let slice: Vec<ChatMessage> = msgs.into_iter().filter(|m| crate::core::types::msg_cmp(&m.info.id, &from).is_ge() && until.as_ref().is_none_or(|u| crate::core::types::msg_cmp(&m.info.id, u).is_lt())).collect();
+        let (slice, later): (Vec<ChatMessage>, Vec<ChatMessage>) = msgs
+            .into_iter()
+            .filter(|m| crate::core::types::msg_cmp(&m.info.id, &from).is_ge())
+            .partition(|m| until.as_ref().is_none_or(|u| crate::core::types::msg_cmp(&m.info.id, u).is_lt()));
         let base = dir.replace('\\', "/").trim_end_matches('/').to_lowercase();
-        let mut out: Vec<crate::core::engine::SessionFileDiff> = vec![];
-        for mut d in crate::core::rewind::changes_from_messages(&slice, &from) {
+        let rel = |mut d: crate::core::engine::SessionFileDiff| {
             let norm = d.file.replace('\\', "/");
             if !base.is_empty() && norm.to_lowercase().starts_with(&format!("{base}/")) {
                 d.file = norm[base.len() + 1..].to_string();
             }
-            match out.iter_mut().find(|o| o.file.eq_ignore_ascii_case(&d.file)) {
-                Some(o) => {
+            d
+        };
+        let mut out: Vec<(crate::core::engine::SessionFileDiff, Vec<String>)> = vec![];
+        for d in crate::core::rewind::changes_from_messages(&slice, &from).into_iter().map(rel) {
+            match out.iter_mut().find(|(o, _)| o.file.eq_ignore_ascii_case(&d.file)) {
+                Some((o, ps)) => {
                     o.additions += d.additions;
                     o.deletions += d.deletions;
                     if !d.patch.is_empty() {
-                        o.patch = if o.patch.is_empty() { d.patch } else { format!("{}\n{}", o.patch.trim_end(), d.patch) };
+                        o.patch = if o.patch.is_empty() { d.patch.clone() } else { format!("{}\n{}", o.patch.trim_end(), d.patch) };
+                        ps.push(d.patch);
                     }
                 }
-                None => out.push(d),
+                None => {
+                    let ps = if d.patch.is_empty() { vec![] } else { vec![d.patch.clone()] };
+                    out.push((d, ps));
+                }
             }
         }
-        out
+        let later: Vec<_> = if out.iter().any(|(_, ps)| ps.len() > 1) { crate::core::rewind::changes_from_messages(&later, &from).into_iter().map(rel).collect() } else { vec![] };
+        out.into_iter()
+            .map(|(mut o, ps)| {
+                // Berkas diubah beberapa kali (mis. ditulis lalu diedit): patch yang ditempel berurutan tidak bisa dibaca
+                // penampil diff. Susun satu patch bersih dari isi awal ke isi akhir rentang ini.
+                if ps.len() > 1 {
+                    let path = if Path::new(&o.file).is_absolute() { PathBuf::from(&o.file) } else { Path::new(dir).join(&o.file) };
+                    let cur = std::fs::read_to_string(&path).ok();
+                    let after: Vec<String> = later.iter().filter(|d| d.file.eq_ignore_ascii_case(&o.file) && !d.patch.is_empty()).map(|d| d.patch.clone()).collect();
+                    if let Some((p, a, d)) = compose_patches(cur.as_deref(), &ps, &after, &o.file) {
+                        (o.patch, o.additions, o.deletions) = (p, a, d);
+                    }
+                }
+                o
+            })
+            .collect()
     }
 
     /// Tampilkan kartu pertanyaan dari tool `zandor_question` (server MCP) di sesi ini, lewat jalur event yang sama
@@ -2299,6 +2335,21 @@ mod tests {
         assert_eq!(c.len(), 1);
         assert_eq!((c[0].name.as_str(), c[0].hints.clone()), ("review", vec!["berkas".to_string()]));
         assert!(h.commands("acp-codex").is_empty());
+    }
+
+    #[test]
+    fn patch_berulang_disusun_jadi_satu() {
+        let write = convert::unified_diff("a.txt", "", "halo\n").0;
+        let edit = convert::unified_diff("a.txt", "halo\n", "halo dunia\n").0;
+        let (p, a, d) = compose_patches(Some("halo dunia\n"), &[write.clone(), edit.clone()], &[], "a.txt").unwrap();
+        assert_eq!((a, d), (1, 0), "berkas baru: hanya isi akhir yang ditambah\n{p}");
+        assert!(p.contains("+halo dunia") && !p.contains("-halo"), "{p}");
+        // Rentang sebelum perubahan terakhir: isi akhir rentang = isi sekarang dibalik perubahan sesudahnya.
+        let later = convert::unified_diff("a.txt", "halo dunia\n", "halo semua\n").0;
+        let (p, ..) = compose_patches(Some("halo semua\n"), &[write.clone(), edit.clone()], &[later], "a.txt").unwrap();
+        assert!(p.contains("+halo dunia"), "{p}");
+        // Isi berkas sudah diubah di luar agent: tidak bisa disusun.
+        assert!(compose_patches(Some("lain sama sekali\n"), &[write, edit], &[], "a.txt").is_none());
     }
 
     #[test]

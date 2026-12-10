@@ -124,7 +124,8 @@ impl ToolsHost {
 
     fn refresh_changes(&mut self, cx: &mut Context<Self>) {
         let (Some(sid), Some(dir)) = (self.changes_for.clone(), self.dir(cx)) else { return };
-        let Some(api) = ProjectStore::global(cx).read(cx).api() else { return };
+        // Engine tidur: klien offline tetap memberi diff sesi agent ACP lokal (B4).
+        let api = ProjectStore::global(cx).read(cx).api().unwrap_or_else(crate::core::engine::EngineApi::offline);
         let task = cx.background_spawn(async move { api.session_diff(&dir, &sid).map_err(|e| e.0) });
         cx.spawn(async move |this, cx| {
             let r = task.await;

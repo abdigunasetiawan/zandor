@@ -263,7 +263,8 @@ impl SessionFiles {
         }
         self.trigger = Some(trig);
         cx.notify();
-        let Some(api) = ProjectStore::global(cx).read(cx).api() else { return };
+        // Engine tidur: klien offline tetap memberi diff sesi agent ACP lokal (B4).
+        let api = ProjectStore::global(cx).read(cx).api().unwrap_or_else(crate::core::engine::EngineApi::offline);
         if b {
             return;
         }

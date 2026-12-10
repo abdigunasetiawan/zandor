@@ -978,8 +978,9 @@ impl EngineApi {
             return Ok(acp.file_changes(id, dir, Some(m)));
         }
         let mut out = match Self::engine_sid(id) {
-            Some(e) => self.engine_diff(dir, &e, message_id)?,
-            None => Vec::new(),
+            // Engine tidur (klien offline): hanya perubahan agent ACP yang tercatat lokal.
+            Some(e) if !self.is_offline() => self.engine_diff(dir, &e, message_id)?,
+            _ => Vec::new(),
         };
         if message_id.is_none() {
             // Sesi campuran/murni ACP: tambahkan berkas yang diubah agent ACP dan tidak tercatat engine.
@@ -1433,6 +1434,7 @@ mod tests {
         assert!(api.is_offline());
         assert_eq!(api.health().unwrap_err().0, ENGINE_OFF);
         assert!(api.list_permissions("C:\\x").is_ok(), "izin tanpa engine = hanya izin agent ACP");
+        assert!(api.session_diff("C:\\x", "ses_engine").is_ok_and(|d| d.is_empty()), "diff tanpa engine = hanya perubahan agent ACP");
         assert!(!EngineApi::new(ConnectionInfo { url: "http://127.0.0.1:1".into(), username: "u".into(), password: "p".into() }).is_offline());
     }
     #[test]

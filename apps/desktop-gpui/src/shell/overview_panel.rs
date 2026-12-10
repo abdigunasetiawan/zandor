@@ -91,7 +91,9 @@ impl OverviewPanel {
             .ok();
         })
         .detach();
-        if let Some(api) = ProjectStore::global(cx).read(cx).api() {
+        {
+            // Engine tidur: klien offline tetap memberi diff sesi agent ACP lokal (B4).
+            let api = ProjectStore::global(cx).read(cx).api().unwrap_or_else(crate::core::engine::EngineApi::offline);
             let (dir, sid) = (e.dir.clone(), e.sid.clone());
             let task = cx.background_spawn(async move { api.session_diff(&dir, &sid).unwrap_or_default() });
             cx.spawn(async move |this, cx| {
