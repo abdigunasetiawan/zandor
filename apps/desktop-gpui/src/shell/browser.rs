@@ -1057,11 +1057,17 @@ fn corner_js(radius: f64, color: &str) -> String {
         r#"(() => {{
   const id = '__zandor_corner';
   let el = document.getElementById(id);
-  if ({radius} <= 0) {{ if (el) el.remove(); return; }}
-  if (!el) {{ el = document.createElement('div'); el.id = id; (document.body || document.documentElement).appendChild(el); }}
-  el.style.cssText = 'position:fixed;inset:0;margin:0;padding:0;border:0;width:auto;height:auto;max-width:none;max-height:none;background:transparent;pointer-events:none;z-index:2147483647;border-radius:{radius:.1}px;box-shadow:0 0 0 {spread:.1}px {color};';
-  // Top layer: selalu di atas elemen halaman mana pun (z-index setinggi apa pun).
-  try {{ if (el.showPopover) {{ el.popover = 'manual'; if (!el.matches(':popover-open')) el.showPopover(); }} }} catch (_) {{}}
+  if ({radius} <= 0) {{ window.__zandorCornerOn = false; if (el) el.remove(); return; }}
+  window.__zandorCornerOn = true;
+  if (!el) {{ el = document.createElement('div'); el.id = id; }}
+  el.style.cssText = 'all:initial;position:fixed;top:0;left:0;right:0;bottom:0;pointer-events:none;z-index:2147483647;border-radius:{radius:.1}px;box-shadow:0 0 0 {spread:.1}px {color};';
+  // Ditempel di <html> (bukan <body> yang bisa diganti halaman SPA) dan dipasang lagi bila dihapus / tergeser ke depan.
+  const put = () => {{ const r = document.documentElement; if (r && r.lastElementChild !== el) r.appendChild(el); }};
+  put();
+  if (!window.__zandorCornerObs) {{
+    window.__zandorCornerObs = new MutationObserver(() => {{ if (window.__zandorCornerOn && document.documentElement.lastElementChild !== el) put(); }});
+    window.__zandorCornerObs.observe(document.documentElement, {{ childList: true }});
+  }}
 }})();"#,
         spread = radius * 2. + 2.
     )
@@ -1341,10 +1347,7 @@ impl Render for BrowserPanel {
                 let rel_y = bz as f64;
                 let ox = f32::from(bounds.origin.x) as f64 + rel_x;
                 let oy = f32::from(bounds.origin.y) as f64 + rel_y;
-                // Tepi dalam layar sengaja siku (keputusan pemilik 2026-12-10): isi WebView2 digambar Windows di atas UI
-                // dan tidak bisa dibulatkan dengan andal (region jendela/lapisan halaman gagal), jadi bingkai hanya
-                // membulat di sisi luar. Radius 0 juga menghapus region & lapisan sudut lama.
-                let inner_r: f32 = 0.;
+                let inner_r = frame.map_or(0., |(b, r)| (r - b).max(0.));
                 geo_set.set(emu_c.map(|_| (rel_x as f32, rel_y as f32, bw as f32, bh as f32)));
                 let map = views.borrow();
                 if big && !parked && !url.is_empty() && !map.contains_key(&active) && !creating2.borrow().contains(&active) {
@@ -1367,7 +1370,8 @@ impl Render for BrowserPanel {
                         let _ = v.set_bounds(rect);
                         let key = (bw.round() as i32, bh.round() as i32, inner_r.round() as i32, window.scale_factor().to_bits(), child_count(v));
                         if rgn2.borrow().get(k) != Some(&key) {
-                            round_view(v, bw, bh, inner_r, window.scale_factor());
+                            // Region jendela tidak memotong isi WebView2 dan justru menyisakan kotak gelap: dimatikan.
+                            round_view(v, bw, bh, 0., window.scale_factor());
                             // Isi WebView2 (DirectComposition) tidak terpotong region jendela; sudut dibulatkan dengan
                             // lapisan tetap di dalam halaman yang mewarnai area luar sudut dengan warna bingkai.
                             let _ = v.evaluate_script(&corner_js(inner_r as f64 / s.max(0.1), &corner_css));
