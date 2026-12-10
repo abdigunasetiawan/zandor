@@ -307,6 +307,16 @@ pub fn acp_only(cx: &App) -> bool {
     super::chat_store::ChatStore::new_session_is_acp(cx)
 }
 
+/// Yang dipakai saat ini hanya agent ACP: model composer agent ACP dan sesi yang terbuka (bila ada) tidak butuh
+/// OpenCode. Dalam keadaan ini engine yang terlanjur menyala ditidurkan tanpa menunggu toleransi menganggur.
+fn acp_mode(cx: &App) -> bool {
+    if !acp_only(cx) {
+        return false;
+    }
+    let sel = super::projects::ProjectStore::global(cx).read(cx).selection.session_id.clone();
+    sel.is_none_or(|id| !super::chat_store::ChatStore::global(cx).read(cx).send_needs_engine(Some(&id), cx))
+}
+
 /// Klien engine untuk aksi pada sesi `id`. Sesi lokal tanpa pendamping engine tidak butuh OpenCode: dipakai klien
 /// nyata bila engine kebetulan menyala, selain itu klien offline (engine tidak dibangunkan). Sesi lain = [`ready_api`].
 pub fn session_api(id: &str, cx: &App) -> gpui::Task<Result<EngineApi, String>> {
@@ -362,8 +372,11 @@ fn on_tour(cx: &App) -> bool {
 
 /// Penidur engine: tiap 15 dtk, bila engine siap, tidak sibuk, dan pengguna menganggur ≥ toleransi → tidurkan
 /// (proses opencode dihentikan, ±250–300 MB RAM kembali). Dibangunkan oleh `touch`.
+/// Bila yang dipakai hanya agent ACP ([`acp_mode`]) selama ≥ 15 dtk, engine ditidurkan tanpa menunggu toleransi
+/// agar OpenCode dan agent ACP tidak berjalan berdua (kecuali `engineSleep` = "off").
 fn start_sleeper(cx: &mut App) {
     cx.set_global(LastActivity(std::time::Instant::now()));
+    let mut acp_since: Option<std::time::Instant> = None;
     cx.spawn(async move |cx| loop {
         cx.background_executor().timer(std::time::Duration::from_secs(15)).await;
         cx.update(|cx| {
@@ -373,11 +386,17 @@ fn start_sleeper(cx: &mut App) {
             }
             // Tur pengenalan (/welcome) butuh engine bangun (daftar model, provider, pemeriksaan) → jangan ditidurkan.
             if engine_busy(cx) || on_tour(cx) {
+                acp_since = None;
                 cx.set_global(LastActivity(std::time::Instant::now()));
                 return;
             }
             let Some(tol) = sleep_after(super::settings::SettingsStore::global(cx).read(cx)) else { return };
-            if cx.global::<LastActivity>().0.elapsed() >= tol {
+            acp_since = if acp_mode(cx) { acp_since.or(Some(std::time::Instant::now())) } else { None };
+            if acp_since.is_some_and(|t| t.elapsed() >= std::time::Duration::from_secs(15)) {
+                eprintln!("[zandor] engine ditidurkan (hanya agent ACP yang dipakai)");
+                acp_since = None;
+                h.read(cx).manager.sleep();
+            } else if cx.global::<LastActivity>().0.elapsed() >= tol {
                 eprintln!("[zandor] engine ditidurkan (menganggur ≥ {} dtk)", tol.as_secs());
                 h.read(cx).manager.sleep();
             }
