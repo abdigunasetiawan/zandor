@@ -101,6 +101,7 @@ use shell::state::AppState;
 use theme::{Theme, ThemeMode};
 
 mod single_instance;
+mod tray;
 
 fn main() {
     // Server MCP Zandor untuk agent ACP (Claude Code, Codex, Antigravity): proses stdio tanpa jendela, dijalankan
@@ -162,6 +163,7 @@ fn main() {
                 |window, cx| cx.new(|cx| Root::new(window, cx)),
             )
             .expect("buka jendela");
+            tray::init(cx);
             cx.activate(true);
         });
 }

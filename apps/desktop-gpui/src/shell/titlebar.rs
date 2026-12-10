@@ -102,7 +102,13 @@ impl TitleBar {
                 ctl("win-max", if maximized { "restore" } else { "maximize" }, i.t(if maximized { "window.restore" } else { "window.maximize" }), false)
                     .window_control_area(WindowControlArea::Max),
             )
-            .child(ctl("win-close", "close", i.t("window.close"), true).on_click(|_, window, _| window.remove_window()))
+            .child(ctl("win-close", "close", i.t("window.close"), true).on_click(|_, window, cx| {
+                // Bawaan: sembunyikan ke system tray (agent tetap jalan); keluar penuh lewat menu tray.
+                let to_tray = crate::core::settings::SettingsStore::try_global(cx).is_some_and(|s| s.read(cx).bool("closeToTray"));
+                if !(to_tray && crate::tray::hide_main()) {
+                    window.remove_window();
+                }
+            }))
             .into_any_element()
     }
 

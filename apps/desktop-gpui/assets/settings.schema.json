@@ -6,6 +6,17 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "closeToTray": {
+      "type": "boolean",
+      "title": "Tetap jalan di system tray saat ditutup",
+      "description": "Tombol tutup menyembunyikan jendela ke system tray; keluar sepenuhnya lewat menu ikon tray.",
+      "default": true,
+      "x-zandor": {
+        "titleKey": "settings.closeToTray",
+        "descriptionKey": "settings.closeToTrayBody",
+        "group": "general"
+      }
+    },
     "language": {
       "type": "string",
       "title": "Bahasa",
@@ -461,6 +472,27 @@
         "titleKey": "settings.chatBubbleAi",
         "descriptionKey": "settings.chatBubbleAiBody",
         "group": "chat"
+      }
+    },
+    "chatReplyFooter": {
+      "type": "string",
+      "title": "Info di bawah jawaban AI",
+      "description": "Baris model, durasi, token, waktu, dan tombol aksi di bawah jawaban AI.",
+      "enum": [
+        "always",
+        "hover",
+        "never"
+      ],
+      "default": "hover",
+      "x-zandor": {
+        "titleKey": "settings.chatReplyFooter",
+        "descriptionKey": "settings.chatReplyFooterBody",
+        "group": "chat",
+        "enumLabelKeys": {
+          "always": "settings.chatReplyFooter.always",
+          "hover": "settings.chatReplyFooter.hover",
+          "never": "settings.chatReplyFooter.never"
+        }
       }
     },
     "chatSuggestMarquee": {

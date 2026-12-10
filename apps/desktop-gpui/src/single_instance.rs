@@ -45,6 +45,8 @@ pub fn acquire_or_activate() -> bool {
     unsafe {
         let w = FindWindowW(std::ptr::null(), title.as_ptr());
         if !w.is_null() {
+            // Jendela bisa tersembunyi di system tray.
+            ShowWindow(w, windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOW);
             if IsIconic(w) != 0 {
                 ShowWindow(w, SW_RESTORE);
             }

@@ -51,6 +51,8 @@ whisper-rs = "0.16"
 raw-window-handle = "0.6"
 # CDP lewat WebView2 (ADR-079). webview2-com 0.39 memakai windows 0.62, sedangkan app memakai 0.61 → alias terpisah.
 webview2-com = "0.39"
+# Ikon system tray (tutup jendela = sembunyikan ke tray).
+tray-icon = { version = "0.25", default-features = false }
 windows62 = { package = "windows", version = "0.62", features = ["Win32_Foundation"] }
 tauri-winrt-notification = "0.8"
 windows-sys = { version = "0.61", features = ["Win32_System_Console", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_SystemInformation", "Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Win32_Security", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_Controls"] }
