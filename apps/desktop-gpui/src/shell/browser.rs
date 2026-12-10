@@ -1057,8 +1057,13 @@ fn corner_js(radius: f64, color: &str) -> String {
         r#"(() => {{
   const id = '__zandor_corner';
   let el = document.getElementById(id);
-  if ({radius} <= 0) {{ window.__zandorCornerOn = false; if (el) el.remove(); return; }}
+  const sid = '__zandor_corner_sb';
+  let sb = document.getElementById(sid);
+  if ({radius} <= 0) {{ window.__zandorCornerOn = false; if (el) el.remove(); if (sb) sb.remove(); return; }}
   window.__zandorCornerOn = true;
+  // Mode perangkat: scrollbar utama halaman disembunyikan (seperti HP/tablet sungguhan); halaman tetap bisa digulir.
+  // Tanpa ini trek scrollbar berada di luar lapisan sudut dan tampak sebagai strip di tepi kanan.
+  if (!sb) {{ sb = document.createElement('style'); sb.id = sid; sb.textContent = 'html{{scrollbar-width:none !important}}html::-webkit-scrollbar{{display:none !important}}'; (document.head || document.documentElement).appendChild(sb); }}
   if (!el) {{ el = document.createElement('div'); el.id = id; }}
   el.style.cssText = 'all:initial;position:fixed;top:0;left:0;right:0;bottom:0;pointer-events:none;z-index:2147483647;border-radius:{radius:.1}px;box-shadow:0 0 0 {spread:.1}px {color};';
   // Ditempel di <html> (bukan <body> yang bisa diganti halaman SPA) dan dipasang lagi bila dihapus / tergeser ke depan.
