@@ -378,7 +378,9 @@ fn acc_key(id: &str, cfg: &AgentsConfig) -> String {
 
 fn auth_hint(def: &AgentDef, e: &RpcError) -> String {
     if e.is_auth() {
-        format!("{} belum login. Jalankan `{}` di terminal, lalu coba lagi. ({})", def.name, def.login, e.describe())
+        // Rincian server (sering panjang dan teknis, mis. daftar metode auth + jalur berkas) cukup pesan utamanya.
+        let short: String = e.message.chars().take(120).collect();
+        format!("{} belum login. Pilih Masuk di Pengaturan > Model > Agent CLI (atau jalankan `{}` di terminal), lalu coba lagi. ({short})", def.name, def.login)
     } else {
         format!("{}: {}", def.name, e.describe())
     }
@@ -387,8 +389,9 @@ fn auth_hint(def: &AgentDef, e: &RpcError) -> String {
 fn missing_text(def: &AgentDef, m: &Missing) -> String {
     match m {
         Missing::Cli => format!("CLI `{}` tidak ditemukan. Pasang {} lalu login dengan `{}`.", def.cli, def.name, def.login),
-        Missing::Adapter { .. } => format!("Adaptor ACP {} belum dipasang. Buka Pengaturan > Model > Agent CLI lalu pilih Pasang adaptor.", def.name),
-        Missing::Node => "Node.js tidak ditemukan di PATH; adaptor ACP butuh Node.js.".into(),
+        Missing::Adapter { .. } => format!("Adaptor ACP {} belum dipasang. Buka Pengaturan > Model > Agent CLI lalu pilih Pasang.", def.name),
+        Missing::Agent => format!("Program {} belum dipasang. Buka Pengaturan > Model > Agent CLI lalu pilih Pasang.", def.name),
+        Missing::Node => format!("Node.js tidak ditemukan; adaptor ACP butuh Node.js. Buka Pengaturan > Model > Agent CLI lalu pilih Pasang untuk {}.", def.name),
         Missing::Command(c) => format!("Perintah agent `{c}` tidak ditemukan."),
     }
 }
@@ -557,8 +560,13 @@ impl AcpHost {
                 return Err("akun tidak ditemukan".into());
             }
         }
-        let launch = agents::login_launch(def, acc, &self.0.root)?;
-        login::start(def.id, acc.map(String::from), &launch, &self.scratch_dir())
+        let plan = agents::login_launch(def, acc, &self.0.root, &self.tools_dir())?;
+        // Login lewat biner ACP: setelah sukses, pengaturan server ditandai agar sesi berikutnya memakai login itu.
+        let on_ok: Option<Box<dyn FnOnce() -> Result<(), String> + Send>> = match (plan.acp_method, plan.home.clone()) {
+            (Some(m), Some(home)) => Some(Box::new(move || agents::mark_acp_login(&home, m).map_err(|e| format!("login berhasil, tetapi gagal menyimpan pengaturan: {e}")))),
+            _ => None,
+        };
+        login::start(def.id, acc.map(String::from), &plan.launch, &self.scratch_dir(), plan.acp_method, on_ok)
     }
 
     /// Login selesai dengan sukses: proses agent akun itu dimulai ulang agar memakai kredensial baru.
@@ -619,7 +627,7 @@ impl AcpHost {
                 needs_adapter: def.adapter.is_some(),
                 enabled: cfg.enabled,
                 launch: agents::resolve(def, &cfg, &self.tools_dir()).map(|l| l.display()),
-                cli: agents::find_cli(def),
+                cli: agents::login_program(def, &self.tools_dir()),
                 models: st.models.get(id).map(Vec::len).unwrap_or(0),
                 running: st.agents.values().any(|a| a.agent == def.id && a.conn.alive()),
                 error: st.errors.get(def.id).cloned(),
@@ -756,7 +764,7 @@ impl AcpHost {
 
     pub fn install(&self, id: &str) -> Result<(), String> {
         let def = agents::by_id(id).ok_or("agent tidak dikenal")?;
-        agents::install_adapter(def, &self.tools_dir())
+        agents::install(def, &self.tools_dir())
     }
 
     // ---------------- proses agent ----------------

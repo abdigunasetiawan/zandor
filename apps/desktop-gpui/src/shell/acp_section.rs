@@ -231,6 +231,20 @@ impl AcpSection {
     }
 
     fn install(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        // Unduhan bisa ratusan MB: teks kemajuan (dari `acp::install::progress`) digambar ulang selama memasang.
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+            let alive = this
+                .update(cx, |s, cx| {
+                    cx.notify();
+                    s.busy.get(id) == Some(&Busy::Install)
+                })
+                .unwrap_or(false);
+            if !alive {
+                break;
+            }
+        })
+        .detach();
         self.run(
             id,
             Busy::Install,
@@ -258,7 +272,8 @@ impl AcpSection {
         let (tone, label) = match (&s.launch, &s.error) {
             (Err(Missing::Cli), _) => (BadgeTone::Danger, i.t("acp.status.noCli")),
             (Err(Missing::Adapter { .. }), _) => (BadgeTone::Warning, i.t("acp.status.noAdapter")),
-            (Err(Missing::Node), _) => (BadgeTone::Danger, i.t("acp.status.noNode")),
+            (Err(Missing::Node), _) => (BadgeTone::Warning, i.t("acp.status.noNode")),
+            (Err(Missing::Agent), _) => (BadgeTone::Warning, i.t("acp.status.noAgent")),
             (Err(Missing::Command(_)), _) => (BadgeTone::Danger, i.t("acp.status.noCommand")),
             (Ok(_), Some(e)) if e.contains(s.login) => (BadgeTone::Warning, i.t("acp.status.login")),
             (Ok(_), Some(_)) => (BadgeTone::Danger, i.t("acp.status.error")),
@@ -311,6 +326,7 @@ impl AcpSection {
             Err(Missing::Cli) => Some(i.tp("acp.hint.noCli", &[("name", s.name), ("cli", def.map(|d| d.cli).unwrap_or(id))])),
             Err(Missing::Adapter { npm: true }) => Some(i.t("acp.hint.noAdapter")),
             Err(Missing::Adapter { npm: false }) | Err(Missing::Node) => Some(i.t("acp.hint.noNode")),
+            Err(Missing::Agent) => Some(i.t("acp.hint.noAgent")),
             Err(Missing::Command(c)) => Some(i.tp("acp.hint.noCommand", &[("cmd", c)])),
             Ok(_) => None,
         };
@@ -323,7 +339,18 @@ impl AcpSection {
 
         let login = s.login.to_string();
         let mut actions = div().flex().flex_wrap().items_center().gap(t.space(2));
-        if matches!(s.launch, Err(Missing::Adapter { npm: true })) {
+        let can_install = match &s.launch {
+            Err(Missing::Adapter { npm }) => *npm,
+            Err(Missing::Agent) => true,
+            Err(Missing::Node) => acp::install::node_installable(),
+            _ => false,
+        };
+        if busy == Some(Busy::Install) {
+            if let Some(p) = acp::install::progress(id) {
+                col = col.child(div().small(t).text_color(t.colors.fg_muted).child(p));
+            }
+        }
+        if can_install {
             let installing = busy == Some(Busy::Install);
             actions = actions.child(
                 button(SharedString::from(format!("acp-inst-{id}")))

@@ -1,6 +1,10 @@
 //! Login agent dari dalam Zandor: menjalankan perintah login CLI resmi (mis. `claude auth login`, `codex login`,
 //! `agy acp --login`) untuk satu akun, menangkap tautan login dari keluarannya, dan meneruskan kode yang ditempel
 //! pengguna ke stdin CLI. Kredensial ditulis oleh CLI itu sendiri ke folder home akunnya; Zandor tidak membacanya.
+//!
+//! Agent yang dipasang dari ACP Registry tanpa CLI (server ACP Antigravity) login lewat protokolnya sendiri: Zandor
+//! mengirim `initialize` lalu `authenticate`; server mencetak tautan login Google (balasan lewat loopback, tanpa kode)
+//! dan menjawab `authenticate` setelah pengguna selesai di browser.
 use super::rpc::{self, Launch};
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
@@ -31,6 +35,11 @@ struct Job {
     stdin: Mutex<Option<ChildStdin>>,
     child: Mutex<Child>,
     cancelled: AtomicBool,
+    /// Login lewat ACP `authenticate`: hasil jawaban server (None = belum dijawab).
+    acp: bool,
+    acp_result: Mutex<Option<Result<(), String>>>,
+    /// Dijalankan sekali setelah login sukses (mis. menandai login biner ACP).
+    on_ok: Mutex<Option<Box<dyn FnOnce() -> Result<(), String> + Send>>>,
 }
 
 fn jobs() -> &'static Mutex<HashMap<&'static str, Arc<Job>>> {
@@ -51,15 +60,65 @@ pub fn find_url(line: &str) -> Option<String> {
     (url.len() > "https://".len()).then(|| url.to_string())
 }
 
+/// Id permintaan `authenticate` pada login ACP.
+const AUTH_ID: u64 = 2;
+
+/// Baris JSON-RPC yang dikirim ke server ACP untuk login dengan metode `method`.
+pub fn acp_login_lines(method: &str) -> String {
+    let init = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": 1,
+        "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false },
+        "clientInfo": { "name": "zandor", "title": "Zandor", "version": env!("CARGO_PKG_VERSION") }
+    }});
+    let auth = serde_json::json!({ "jsonrpc": "2.0", "id": AUTH_ID, "method": "authenticate", "params": { "methodId": method } });
+    format!("{init}\n{auth}\n")
+}
+
+/// Hasil `authenticate` dari satu baris keluaran server (None = bukan jawabannya).
+pub fn acp_auth_result(line: &str) -> Option<Result<(), String>> {
+    let v: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
+    if v.get("id").and_then(|x| x.as_u64()) != Some(AUTH_ID) {
+        return None;
+    }
+    if v.get("result").is_some() {
+        return Some(Ok(()));
+    }
+    let e = v.get("error")?;
+    let msg = e.get("data").and_then(|d| d.get("message")).or_else(|| e.get("message")).and_then(|m| m.as_str()).unwrap_or("login ditolak");
+    Some(Err(msg.chars().take(300).collect()))
+}
+
+/// Baris log server (format glog `I1210 11:52:45.649 …`) yang tidak berguna bagi pengguna.
+fn is_server_log(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() > 6 && matches!(b[0], b'I' | b'W' | b'E') && b[1..5].iter().all(u8::is_ascii_digit) && b[5] == b' '
+}
+
 /// Mulai login untuk agent `agent`. Login lama yang masih berjalan untuk agent yang sama dibatalkan.
-pub fn start(agent: &'static str, account: Option<String>, launch: &Launch, cwd: &Path) -> Result<(), String> {
+/// `acp_method` = login lewat ACP `authenticate` (bukan CLI); `on_ok` dijalankan setelah login sukses.
+pub fn start(
+    agent: &'static str,
+    account: Option<String>,
+    launch: &Launch,
+    cwd: &Path,
+    acp_method: Option<&str>,
+    on_ok: Option<Box<dyn FnOnce() -> Result<(), String> + Send>>,
+) -> Result<(), String> {
     cancel(agent);
     let mut c = rpc::command(launch);
     c.current_dir(cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     // CLI berbasis Node/Python: warna dan animasi terminal tidak berguna di sini.
     c.env("NO_COLOR", "1").env("CI", "1");
     let mut child = c.spawn().map_err(|e| format!("gagal menjalankan {}: {e}", launch.display()))?;
-    let stdin = child.stdin.take();
+    let mut stdin = child.stdin.take();
+    if let (Some(m), Some(w)) = (acp_method, stdin.as_mut()) {
+        // Stdin tetap terbuka: server ACP berhenti bila stdin ditutup.
+        if let Err(e) = w.write_all(acp_login_lines(m).as_bytes()).and_then(|_| w.flush()) {
+            kill_tree(child.id());
+            let _ = child.kill();
+            return Err(format!("gagal memulai login: {e}"));
+        }
+    }
     let out = child.stdout.take();
     let err = child.stderr.take();
     let job = Arc::new(Job {
@@ -68,6 +127,9 @@ pub fn start(agent: &'static str, account: Option<String>, launch: &Launch, cwd:
         stdin: Mutex::new(stdin),
         child: Mutex::new(child),
         cancelled: AtomicBool::new(false),
+        acp: acp_method.is_some(),
+        acp_result: Mutex::new(None),
+        on_ok: Mutex::new(on_ok),
     });
     for r in [out.map(|o| Box::new(o) as Box<dyn Read + Send>), err.map(|e| Box::new(e) as Box<dyn Read + Send>)].into_iter().flatten() {
         let j = job.clone();
@@ -111,6 +173,20 @@ fn push_line(job: &Job, raw: &[u8]) {
     if s.is_empty() {
         return;
     }
+    if job.acp {
+        if let Some(r) = acp_auth_result(s) {
+            *lock(&job.acp_result) = Some(r);
+            // Login selesai: server tidak dibutuhkan lagi (stdin ditutup, proses dihentikan).
+            *lock(&job.stdin) = None;
+            let mut child = lock(&job.child);
+            kill_tree(child.id());
+            let _ = child.kill();
+            return;
+        }
+        if s.starts_with('{') || is_server_log(s) {
+            return;
+        }
+    }
     {
         let mut v = lock(&job.view);
         if v.url.is_none() {
@@ -136,13 +212,25 @@ fn wait(job: &Job) {
     // Beri waktu pembaca menghabiskan sisa keluaran.
     std::thread::sleep(Duration::from_millis(150));
     let tail: Vec<String> = lock(&job.tail).iter().cloned().collect();
+    let acp = lock(&job.acp_result).take();
     let r = if job.cancelled.load(Ordering::Relaxed) {
         Err("dibatalkan".to_string())
+    } else if let Some(r) = acp {
+        r
+    } else if job.acp {
+        Err(tail.last().cloned().unwrap_or_else(|| "server agent berhenti sebelum login selesai".into()))
     } else if status.is_some_and(|s| s.success()) {
         Ok(())
     } else {
         let last: Vec<&String> = tail.iter().rev().take(2).collect();
         Err(if last.is_empty() { "login gagal".to_string() } else { last.into_iter().rev().cloned().collect::<Vec<_>>().join(" | ") })
+    };
+    let r = match r {
+        Ok(()) => match lock(&job.on_ok).take() {
+            Some(f) => f(),
+            None => Ok(()),
+        },
+        e => e,
     };
     lock(&job.view).done = Some(r);
 }
@@ -213,6 +301,21 @@ mod tests {
         assert_eq!(find_url("(https://auth.openai.com/a)"), Some("https://auth.openai.com/a".into()));
         assert_eq!(find_url("tanpa tautan http://x"), None);
         assert_eq!(find_url("https://"), None);
+    }
+
+    #[test]
+    fn login_acp_dikenali() {
+        let lines = acp_login_lines("oauth-personal");
+        let v: Vec<serde_json::Value> = lines.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert_eq!(v[0]["method"], "initialize");
+        assert_eq!(v[1]["method"], "authenticate");
+        assert_eq!(v[1]["params"]["methodId"], "oauth-personal");
+        assert_eq!(acp_auth_result(r#"{"jsonrpc":"2.0","id":2,"result":{}}"#), Some(Ok(())));
+        assert_eq!(acp_auth_result(r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"x","data":{"message":"dibatalkan pengguna"}}}"#), Some(Err("dibatalkan pengguna".into())));
+        assert_eq!(acp_auth_result(r#"{"jsonrpc":"2.0","id":1,"result":{}}"#), None);
+        assert_eq!(acp_auth_result("Open the following link: https://accounts.google.com/x"), None);
+        assert!(is_server_log("I1210 11:52:45.649203 30268 main.py:124] Starting"));
+        assert!(!is_server_log("Open the following link to authenticate"));
     }
 
     #[test]

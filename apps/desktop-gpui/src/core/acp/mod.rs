@@ -4,6 +4,7 @@
 pub mod agents;
 pub mod convert;
 pub mod host;
+pub mod install;
 pub mod jobs_rt;
 pub mod login;
 pub mod mcp;

@@ -44,6 +44,12 @@ pub struct AgentDef {
     /// `home_env` menunjuk folder profil pengguna (USERPROFILE/HOME), bukan home CLI: CLI lalu memakai
     /// `<folder akun>/<home_dir>`. Untuk CLI yang tidak punya variabel home sendiri (agy 1.5 mengabaikan GEMINI_HOME).
     pub profile_home: bool,
+    /// Id agent di ACP Registry yang punya biner resmi per platform (dipasang Zandor bila CLI pengguna tidak ada).
+    pub registry_id: Option<&'static str>,
+    /// Metode `authenticate` ACP untuk login lewat biner registry (bukan lewat CLI).
+    pub acp_login: Option<&'static str>,
+    /// Awalan paket npm platform yang membawa CLI resmi di dalam adaptor (mis. `@openai/codex-`) dan nama programnya.
+    pub bundled_cli: Option<(&'static str, &'static str)>,
 }
 
 pub const AGENTS: [AgentDef; 3] = [
@@ -65,6 +71,9 @@ pub const AGENTS: [AgentDef; 3] = [
         signed_in_files: &[".credentials.json"],
         account_env: &[],
         profile_home: false,
+        registry_id: None,
+        acp_login: None,
+        bundled_cli: Some(("@anthropic-ai/claude-agent-sdk-", "claude")),
     },
     AgentDef {
         id: "codex",
@@ -84,6 +93,9 @@ pub const AGENTS: [AgentDef; 3] = [
         signed_in_files: &["auth.json"],
         account_env: &[],
         profile_home: false,
+        registry_id: None,
+        acp_login: None,
+        bundled_cli: Some(("@openai/codex-", "codex")),
     },
     AgentDef {
         id: "antigravity",
@@ -103,13 +115,22 @@ pub const AGENTS: [AgentDef; 3] = [
         login_args: &["acp", "--login"],
         login_opens_browser: false,
         shared: &["config/skills", "antigravity-cli/skills", "AGENTS.md", "GEMINI.md", "config/skills.json"],
-        signed_in_files: &["antigravity-cli/antigravity-oauth-token"],
+        // Kedua: penanda login biner ACP resmi (ditulis Zandor setelah `authenticate` berhasil, lihat `mark_acp_login`).
+        signed_in_files: &["antigravity-cli/antigravity-oauth-token", ACP_SETTINGS],
         // agy menyimpan login Google di SATU entri keyring OS untuk semua profil, kecuali ia mengira berjalan lewat
         // SSH; dengan ini login tiap akun disimpan sebagai berkas di GEMINI_HOME-nya (pola yang sama dengan T3 Code).
         account_env: &[("AGY_ACP_FORCE_FILE_STORAGE", "1"), ("SSH_CONNECTION", "127.0.0.1 0 127.0.0.1 0"), ("AGY_CLI_DISABLE_AUTO_UPDATE", "true")],
         profile_home: true,
+        // Server ACP resmi Google (`agy_acp_server`): tidak butuh CLI agy; login Google lewat `authenticate`.
+        registry_id: Some("antigravity-acp"),
+        acp_login: Some("oauth-personal"),
+        bundled_cli: None,
     },
 ];
+
+/// Pengaturan server ACP Antigravity (relatif ke home `.gemini`); `auth.type` di sini membuat server memakai login
+/// tersimpan tanpa panggilan `authenticate`.
+pub const ACP_SETTINGS: &str = "antigravity-acp/settings.json";
 
 pub fn by_id(id: &str) -> Option<&'static AgentDef> {
     AGENTS.iter().find(|a| a.id == id)
@@ -181,8 +202,10 @@ impl AgentsConfig {
 pub enum Missing {
     /// CLI resmi tidak ditemukan (pengguna perlu memasang dan login).
     Cli,
-    /// Adaptor npm belum dipasang (bisa dipasang dari Pengaturan bila npm ada).
+    /// Adaptor npm belum dipasang. `npm` = bisa dipasang (npm ada atau Zandor bisa memasang Node.js sendiri).
     Adapter { npm: bool },
+    /// Program agent resmi belum dipasang; Zandor bisa memasangnya dari ACP Registry.
+    Agent,
     /// Node.js tidak ditemukan (adaptor npm butuh node).
     Node,
     /// Perintah kustom tidak ada.
@@ -219,7 +242,7 @@ fn home() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from)
 }
 
-/// Biner CLI resmi agent (PATH lalu lokasi pemasangan bawaan).
+/// Biner CLI resmi agent milik pengguna (PATH lalu lokasi pemasangan bawaan).
 pub fn find_cli(def: &AgentDef) -> Option<PathBuf> {
     which(def.cli).or_else(|| {
         let h = home()?;
@@ -240,7 +263,65 @@ pub fn adapter_script(tools: &Path, def: &AgentDef) -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
-/// Tentukan cara menjalankan agent. `tools` = folder adaptor milik Zandor.
+/// Cari berkas `name` di bawah `dir` sampai kedalaman `depth`.
+fn find_file(dir: &Path, name: &str, depth: usize) -> Option<PathBuf> {
+    let p = dir.join(name);
+    if p.is_file() {
+        return Some(p);
+    }
+    if depth == 0 {
+        return None;
+    }
+    std::fs::read_dir(dir).ok()?.flatten().filter(|e| e.path().is_dir()).find_map(|e| find_file(&e.path(), name, depth - 1))
+}
+
+/// CLI resmi yang ikut terpasang di dalam adaptor (paket platform npm, mis. `@openai/codex-win32-x64/.../codex.exe`).
+pub fn bundled_cli(def: &AgentDef, tools: &Path) -> Option<PathBuf> {
+    let (prefix, bin) = def.bundled_cli?;
+    let (scope, stem) = prefix.split_once('/')?;
+    let base = adapter_dir(tools, def)?.join("node_modules").join(scope);
+    let name = if cfg!(windows) { format!("{bin}.exe") } else { bin.to_string() };
+    std::fs::read_dir(&base).ok()?.flatten().filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with(stem) && n.len() > stem.len())).find_map(|e| find_file(&e.path(), &name, 4))
+}
+
+/// `node` untuk adaptor: milik pengguna, lalu Node.js portabel milik Zandor.
+pub fn find_node(tools: &Path) -> Option<PathBuf> {
+    which("node").or_else(|| super::install::zandor_node(tools))
+}
+
+/// Cara login agent: CLI pengguna → CLI bawaan adaptor → biner registry (login lewat ACP `authenticate`).
+pub enum LoginVia {
+    Cli(PathBuf),
+    Acp { program: PathBuf, args: Vec<String>, method: &'static str },
+}
+
+pub fn login_via(def: &AgentDef, tools: &Path) -> Option<LoginVia> {
+    if let Some(p) = find_cli(def).or_else(|| bundled_cli(def, tools)) {
+        return Some(LoginVia::Cli(p));
+    }
+    let method = def.acp_login?;
+    let (program, args) = super::install::installed_binary(def.id, tools)?;
+    Some(LoginVia::Acp { program, args, method })
+}
+
+/// Program yang dipakai untuk login (untuk tampilan "bisa masuk"). None = belum ada yang terpasang.
+pub fn login_program(def: &AgentDef, tools: &Path) -> Option<PathBuf> {
+    match login_via(def, tools)? {
+        LoginVia::Cli(p) => Some(p),
+        LoginVia::Acp { program, .. } => Some(program),
+    }
+}
+
+/// Zandor bisa memasang program agent ini sendiri (biner registry atau adaptor + Node.js portabel).
+pub fn installable(def: &AgentDef) -> bool {
+    match def.adapter {
+        Some(_) => which("npm").is_some() || super::install::node_installable(),
+        None => def.registry_id.is_some() && super::install::platform().is_some(),
+    }
+}
+
+/// Tentukan cara menjalankan agent. `tools` = folder program milik Zandor.
+/// Urutan: perintah kustom → CLI/adaptor milik pengguna → program yang dipasang Zandor.
 pub fn resolve(def: &AgentDef, cfg: &AgentConfig, tools: &Path) -> Result<Launch, Missing> {
     let env_remove: Vec<String> = def.strip_env.iter().map(|s| s.to_string()).collect();
     if let Some(cmd) = cfg.command.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
@@ -249,40 +330,76 @@ pub fn resolve(def: &AgentDef, cfg: &AgentConfig, tools: &Path) -> Result<Launch
     }
     match def.adapter {
         None => {
-            let program = find_cli(def).ok_or(Missing::Cli)?;
-            Ok(Launch { program, args: def.native_args.iter().map(|s| s.to_string()).collect(), env_remove, env_set: vec![] })
+            if let Some(program) = find_cli(def) {
+                return Ok(Launch { program, args: def.native_args.iter().map(|s| s.to_string()).collect(), env_remove, env_set: vec![] });
+            }
+            if let Some((program, args)) = super::install::installed_binary(def.id, tools) {
+                return Ok(Launch { program, args, env_remove, env_set: vec![] });
+            }
+            Err(if installable(def) { Missing::Agent } else { Missing::Cli })
         }
         Some((pkg, ..)) => {
-            // Adaptor tetap butuh CLI yang sudah login (kredensial dan konfigurasi milik CLI itu).
-            if find_cli(def).is_none() {
-                return Err(Missing::Cli);
-            }
+            // Adaptor membawa CLI resminya sendiri (paket platform npm), jadi CLI pengguna tidak wajib; login
+            // tersimpan CLI pengguna (mis. `~/.claude`) tetap terbaca karena foldernya sama.
             let Some(script) = adapter_script(tools, def) else {
                 // Adaptor global yang dipasang pengguna sendiri (`npm i -g ...`).
                 let bin = pkg.rsplit('/').next().unwrap_or(pkg);
                 if let Some(program) = which(bin) {
                     return Ok(Launch { program, args: vec![], env_remove, env_set: vec![] });
                 }
-                return Err(Missing::Adapter { npm: which("npm").is_some() });
+                return Err(Missing::Adapter { npm: installable(def) });
             };
-            let node = which("node").ok_or(Missing::Node)?;
+            let node = find_node(tools).ok_or(Missing::Node)?;
             Ok(Launch { program: node, args: vec![script.display().to_string()], env_remove, env_set: vec![] })
         }
     }
+}
+
+/// Perintah npm: milik pengguna, atau npm di dalam Node.js portabel Zandor (dipasang bila perlu).
+fn npm_launch(tools: &Path, key: &str) -> Result<Launch, String> {
+    if let Some(npm) = which("npm") {
+        return Ok(Launch { program: npm, ..Default::default() });
+    }
+    let node = super::install::ensure_node(tools, key)?;
+    let cli = super::install::zandor_npm_cli(tools).ok_or("npm tidak ditemukan di Node.js milik Zandor")?;
+    // npm memanggil `node` lewat PATH untuk skrip pemasangan paket: folder Node.js Zandor didahulukan.
+    let dir = node.parent().map(|d| d.display().to_string()).unwrap_or_default();
+    let path = std::env::var("PATH").unwrap_or_default();
+    let sep = if cfg!(windows) { ";" } else { ":" };
+    Ok(Launch { program: node, args: vec![cli.display().to_string()], env_remove: vec![], env_set: vec![("PATH".into(), format!("{dir}{sep}{path}"))] })
+}
+
+/// Pasang program agent ke folder milik Zandor. Memblokir; panggil dari latar.
+/// - Agent biner registry (Antigravity): unduh arsip resmi + verifikasi sha256.
+/// - Agent adaptor npm (Claude, Codex): pasang adaptor (versi dikunci); Node.js portabel dipasang bila tidak ada.
+pub fn install(def: &AgentDef, tools: &Path) -> Result<(), String> {
+    let r = match (def.adapter, def.registry_id) {
+        (None, Some(reg)) => super::install::install_binary(def.id, reg, tools).map(|_| ()),
+        (Some(_), _) => install_adapter(def, tools),
+        (None, None) => Err("agent ini tidak bisa dipasang otomatis".into()),
+    };
+    super::install::done(def.id);
+    r
 }
 
 /// Pasang adaptor npm ke folder milik Zandor (versi dikunci). Memblokir; panggil dari latar.
 pub fn install_adapter(def: &AgentDef, tools: &Path) -> Result<(), String> {
     let (pkg, ver, _) = def.adapter.ok_or("agent ini tidak memakai adaptor")?;
     let dir = adapter_dir(tools, def).ok_or("folder adaptor tidak diketahui")?;
+    if adapter_script(tools, def).is_some() {
+        // Adaptor sudah ada; yang kurang hanya Node.js.
+        if find_node(tools).is_none() {
+            super::install::ensure_node(tools, def.id)?;
+        }
+        return Ok(());
+    }
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let npm = which("npm").ok_or("npm tidak ditemukan; pasang Node.js terlebih dahulu")?;
-    let launch = Launch {
-        program: npm,
-        args: vec!["install".into(), "--no-audit".into(), "--no-fund".into(), "--omit=dev".into(), "--prefix".into(), dir.display().to_string(), format!("{pkg}@{ver}")],
-        ..Default::default()
-    };
-    let out = super::rpc::command(&launch).current_dir(&dir).output().map_err(|e| format!("gagal menjalankan npm: {e}"))?;
+    let mut launch = npm_launch(tools, def.id)?;
+    launch.args.extend(["install".into(), "--no-audit".into(), "--no-fund".into(), "--omit=dev".into(), "--prefix".into(), dir.display().to_string(), format!("{pkg}@{ver}")]);
+    super::install::note(def.id, &format!("Memasang adaptor {} lewat npm…", def.name));
+    let mut cmd = super::rpc::command(&launch);
+    cmd.current_dir(&dir);
+    let out = cmd.output().map_err(|e| format!("gagal menjalankan npm: {e}"))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         let last: Vec<&str> = err.lines().filter(|l| !l.trim().is_empty()).rev().take(4).collect();
@@ -290,6 +407,10 @@ pub fn install_adapter(def: &AgentDef, tools: &Path) -> Result<(), String> {
     }
     if adapter_script(tools, def).is_none() {
         return Err("npm selesai, tetapi berkas adaptor tidak ditemukan".into());
+    }
+    // npm tanpa PATH Node.js: adaptor terpasang tetapi belum bisa jalan.
+    if find_node(tools).is_none() {
+        super::install::ensure_node(tools, def.id)?;
     }
     Ok(())
 }
@@ -465,18 +586,52 @@ pub fn active_env(def: &AgentDef, cfg: &AgentConfig, acp_root: &Path) -> Result<
     Ok(account_env(def, &dir))
 }
 
-/// Perintah login CLI untuk akun `account` (None = login sistem).
-pub fn login_launch(def: &AgentDef, account: Option<&str>, acp_root: &Path) -> Result<Launch, String> {
-    let program = find_cli(def).ok_or_else(|| format!("CLI `{}` tidak ditemukan", def.cli))?;
-    let env_set = match account {
-        None => vec![],
+/// Rencana login: perintah yang dijalankan, metode `authenticate` ACP (bila login lewat biner registry), dan folder
+/// home `.gemini`/CLI yang ditandai setelah login ACP berhasil.
+pub struct LoginPlan {
+    pub launch: Launch,
+    pub acp_method: Option<&'static str>,
+    pub home: Option<PathBuf>,
+}
+
+/// Perintah login untuk akun `account` (None = login sistem).
+pub fn login_launch(def: &AgentDef, account: Option<&str>, acp_root: &Path, tools: &Path) -> Result<LoginPlan, String> {
+    let via = login_via(def, tools).ok_or_else(|| format!("Program {} belum terpasang. Pasang dulu dari Pengaturan.", def.name))?;
+    let (env_set, dir) = match account {
+        None => (vec![], None),
         Some(id) => {
             let dir = account_dir(acp_root, def, id).ok_or("id akun tidak sah")?;
             prepare_account(def, &dir)?;
-            account_env(def, &dir)
+            (account_env(def, &dir), Some(dir))
         }
     };
-    Ok(Launch { program, args: def.login_args.iter().map(|s| s.to_string()).collect(), env_remove: def.strip_env.iter().map(|s| s.to_string()).collect(), env_set })
+    let env_remove = def.strip_env.iter().map(|s| s.to_string()).collect();
+    Ok(match via {
+        LoginVia::Cli(program) => LoginPlan { launch: Launch { program, args: def.login_args.iter().map(|s| s.to_string()).collect(), env_remove, env_set }, acp_method: None, home: None },
+        LoginVia::Acp { program, args, method } => {
+            let home = match &dir {
+                Some(d) => Some(cli_home(def, d)),
+                None => default_home(def),
+            };
+            LoginPlan { launch: Launch { program, args, env_remove, env_set }, acp_method: Some(method), home }
+        }
+    })
+}
+
+/// Tandai login biner ACP berhasil: `auth.type` di pengaturan server, agar proses berikutnya memakai login tersimpan.
+/// Pengaturan lain di berkas itu dipertahankan. Hanya ditulis SETELAH login sukses: dengan `auth.type` tetapi tanpa
+/// kredensial, server membuka alur login browser sendiri saat sesi dibuat.
+pub fn mark_acp_login(home: &Path, method: &str) -> Result<(), String> {
+    let p = home.join(ACP_SETTINGS);
+    let mut v: serde_json::Value = std::fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str(&t).ok()).filter(|v: &serde_json::Value| v.is_object()).unwrap_or_else(|| serde_json::json!({}));
+    if !v.get("auth").is_some_and(|a| a.is_object()) {
+        v["auth"] = serde_json::json!({});
+    }
+    v["auth"]["type"] = serde_json::json!(method);
+    if let Some(d) = p.parent() {
+        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&p, serde_json::to_string_pretty(&v).unwrap_or_default()).map_err(|e| e.to_string())
 }
 
 /// Galat agent yang berarti kuota/batas pemakaian langganan habis (bukan galat jaringan atau login).
@@ -568,6 +723,49 @@ mod tests {
     fn perintah_kustom_tidak_ada() {
         let cfg = AgentConfig { enabled: true, command: Some("zandor-tidak-ada-xyz".into()), ..Default::default() };
         assert_eq!(resolve(&AGENTS[0], &cfg, Path::new(".")), Err(Missing::Command("zandor-tidak-ada-xyz".into())));
+    }
+
+    #[test]
+    fn cli_bawaan_adaptor_ditemukan() {
+        let tools = std::env::temp_dir().join(format!("zandor-acp-bundled-{}", std::process::id()));
+        let def = by_id("codex").unwrap();
+        assert!(bundled_cli(def, &tools).is_none());
+        let exe = if cfg!(windows) { "codex.exe" } else { "codex" };
+        let nm = adapter_dir(&tools, def).unwrap().join("node_modules").join("@openai");
+        // Paket peluncur `codex` (tanpa akhiran platform) tidak dihitung.
+        std::fs::create_dir_all(nm.join("codex").join("bin")).unwrap();
+        std::fs::write(nm.join("codex").join("bin").join(exe), "").unwrap();
+        assert!(bundled_cli(def, &tools).is_none());
+        let p = nm.join("codex-win32-x64").join("vendor").join("x86_64-pc-windows-msvc").join("bin").join(exe);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, "").unwrap();
+        assert_eq!(bundled_cli(def, &tools), Some(p));
+        assert!(bundled_cli(by_id("antigravity").unwrap(), &tools).is_none());
+        let _ = std::fs::remove_dir_all(tools);
+    }
+
+    #[test]
+    fn tanda_login_acp_mempertahankan_pengaturan_lain() {
+        let home = std::env::temp_dir().join(format!("zandor-acp-mark-{}", std::process::id()));
+        let p = home.join(ACP_SETTINGS);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, r#"{"telemetry":{"enabled":false},"auth":{"type":"gemini-api-key","x":1}}"#).unwrap();
+        mark_acp_login(&home, "oauth-personal").unwrap();
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        assert_eq!(v["auth"]["type"], "oauth-personal");
+        assert_eq!(v["auth"]["x"], 1);
+        assert_eq!(v["telemetry"]["enabled"], false);
+        // Berkas rusak/tidak ada: dibuat baru.
+        std::fs::write(&p, "rusak").unwrap();
+        mark_acp_login(&home, "oauth-personal").unwrap();
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        assert_eq!(v["auth"]["type"], "oauth-personal");
+        // Folder akun Antigravity: home CLI = `<akun>/.gemini`; penanda ini membuat akun dianggap sudah masuk.
+        let acc = home.join("akun");
+        assert_eq!(signed_in(by_id("antigravity").unwrap(), Some(&acc)), Some(false));
+        mark_acp_login(&cli_home(by_id("antigravity").unwrap(), &acc), "oauth-personal").unwrap();
+        assert_eq!(signed_in(by_id("antigravity").unwrap(), Some(&acc)), Some(true));
+        let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]
