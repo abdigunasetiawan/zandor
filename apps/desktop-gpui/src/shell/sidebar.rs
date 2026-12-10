@@ -1375,7 +1375,8 @@ impl Render for Sidebar {
                                         .gap(t.space(1))
                                         .small(&t)
                                         .text_color(c.fg_subtle)
-                                        .child(status_dot(&t, est_kind, "sb-eng"))
+                                        // Engine tidur = keadaan normal hemat RAM: cukup teks, tanpa titik status.
+                                        .when(est.status != "sleeping", |d| d.child(status_dot(&t, est_kind, "sb-eng")))
                                         .child(i.t(&format!("engine.{}", est.status))),
                                 )
                             }),
