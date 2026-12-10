@@ -539,6 +539,11 @@ impl ChatStore {
         cx.global::<ChatHandle>().0.clone()
     }
 
+    /// Model global (pilihan composer) adalah agent ACP: sesi baru dibuat sebagai sesi lokal milik Zandor (B1).
+    pub fn new_session_is_acp(cx: &App) -> bool {
+        cx.try_global::<ChatHandle>().is_some_and(|h| h.0.read(cx).model.as_ref().is_some_and(|m| super::acp::is_acp_provider(&m.provider_id)))
+    }
+
     /// Klien engine saat ini (bila engine sudah siap).
     pub fn api(&self) -> Option<EngineApi> {
         self.api.clone()

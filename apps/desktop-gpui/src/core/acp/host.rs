@@ -440,7 +440,7 @@ impl AcpHost {
         subs.push(Sub { dir: key(dir), stop, f });
     }
 
-    fn emit(&self, dir: &str, ev: EngineEvent) {
+    pub(crate) fn emit(&self, dir: &str, ev: EngineEvent) {
         let k = key(dir);
         let subs: Vec<EventFn> = lock(&self.0.subs).iter().filter(|s| !s.stop.load(Ordering::Relaxed) && s.dir == k).map(|s| s.f.clone()).collect();
         for f in subs {

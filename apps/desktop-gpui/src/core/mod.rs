@@ -20,6 +20,7 @@ pub mod editor_theme;
 pub mod gradient;
 pub mod dicebear;
 pub mod engine;
+pub mod local_sessions;
 pub mod profile;
 pub mod projects;
 pub mod settings;

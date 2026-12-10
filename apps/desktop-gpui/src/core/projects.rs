@@ -985,7 +985,12 @@ impl ProjectStore {
             }
         }
         let key = key.to_string();
-        let work = cx.background_spawn(async move { api.await?.create_session(&dir, title.as_deref()).map_err(|e| e.0) });
+        // Sesi yang dimulai dengan agent ACP dicatat Zandor sendiri, tidak di engine (lihat `local_sessions`).
+        let local = super::chat_store::ChatStore::new_session_is_acp(cx);
+        let work = cx.background_spawn(async move {
+            let api = api.await?;
+            if local { api.create_local_session(&dir, title.as_deref(), None) } else { api.create_session(&dir, title.as_deref()) }.map_err(|e| e.0)
+        });
         cx.spawn(async move |this, cx| {
             let session = work.await?;
             this.update(cx, |s, cx| {

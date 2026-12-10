@@ -2,6 +2,7 @@
 //! `core::v2`. Blocking (ureq); panggil dari background executor.
 #![allow(dead_code)]
 use super::attachments::{attachment_parts, FileAttachment};
+use super::local_sessions as ls;
 use super::types::*;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader};
@@ -368,6 +369,9 @@ impl EngineApi {
     }
     /// Info satu sesi (mis. sesi anak orkestrator di folder worktree yang tidak ikut daftar sesi folder project).
     pub fn get_session(&self, dir: &str, id: &str) -> Result<SessionInfo> {
+        if ls::is_local(id) {
+            return ls::with(|x| x.get(id)).map(|s| with_local_activity(s.info())).ok_or_else(|| EngineError(format!("sesi {id} tidak ditemukan")));
+        }
         Ok(super::v2::session_info(&super::v2::data(self.get_at(&format!("/api/session/{id}"), Some(dir), &[])?)))
     }
     fn sessions(&self, dir: Option<&str>, filter_dir: bool) -> Result<Vec<Value>> {
@@ -394,11 +398,45 @@ impl EngineApi {
         Ok(out)
     }
     pub fn list_sessions(&self, dir: &str) -> Result<Vec<SessionInfo>> {
-        Ok(self.without_helpers(with_acp_activity(self.sessions(Some(dir), true)?)))
+        let mut out = self.without_helpers(with_acp_activity(self.sessions(Some(dir), true)?));
+        out.extend(local_list(Some(dir)));
+        Ok(out)
     }
     /// Semua sesi engine lokal dari semua folder dalam satu permintaan.
     pub fn list_all_sessions(&self) -> Result<Vec<SessionInfo>> {
-        Ok(self.without_helpers(with_acp_activity(self.sessions(None, false)?)))
+        let mut out = self.without_helpers(with_acp_activity(self.sessions(None, false)?));
+        out.extend(local_list(None));
+        Ok(out)
+    }
+
+    /// Id sesi di engine untuk `id`: id engine itu sendiri, atau pendamping sesi lokal (None = belum punya).
+    fn engine_sid(id: &str) -> Option<String> {
+        if !ls::is_local(id) {
+            return Some(id.to_string());
+        }
+        ls::with(|x| x.get(id)?.backing)
+    }
+
+    /// Seperti [`Self::engine_sid`], tetapi sesi lokal tanpa pendamping dibuatkan satu di engine. Hanya untuk aksi yang
+    /// memang memakai model engine (kirim prompt, perintah, ringkas); aksi baca tidak pernah membuatnya.
+    fn ensure_engine_sid(&self, dir: &str, id: &str) -> Result<String> {
+        if let Some(e) = Self::engine_sid(id) {
+            return Ok(e);
+        }
+        let local = ls::with(|x| x.get(id)).ok_or_else(|| EngineError(format!("sesi {id} tidak ditemukan")))?;
+        let e = self.create_session_with_parent(dir, Some(&local.title), None)?;
+        ls::with(|x| x.set_backing(id, &e.id));
+        Ok(e.id)
+    }
+
+    /// Buat sesi milik Zandor (tidak dicatat engine). Dipakai saat sesi dimulai dengan model agent ACP.
+    pub fn create_local_session(&self, dir: &str, title: Option<&str>, parent_id: Option<&str>) -> Result<SessionInfo> {
+        if self.is_remote_dir(dir) {
+            return self.create_session_with_parent(dir, title, parent_id);
+        }
+        let s = ls::with(|x| x.create(dir, title, parent_id));
+        super::v2::remember_session(&s.id, &s.directory);
+        Ok(s)
     }
     /// Sembunyikan sesi sementara `HELPER_SESSION_TITLE`; yang sudah basi (>10 menit, sisa aplikasi tertutup di
     /// tengah panggilan) dihapus di latar. Yang masih baru dibiarkan: mungkin sedang dipakai.
@@ -422,10 +460,50 @@ impl EngineApi {
     }
 }
 
+/// Sesi lokal (milik Zandor) dengan aktivitas ACP terakhirnya.
+fn local_list(dir: Option<&str>) -> Vec<SessionInfo> {
+    ls::with(|x| x.list(dir)).into_iter().map(with_local_activity).collect()
+}
+
+fn with_local_activity(mut s: SessionInfo) -> SessionInfo {
+    super::v2::remember_session(&s.id, &s.directory);
+    if let Some(t) = super::acp::host().last_activity(&s.id) {
+        s.updated = s.updated.max(t);
+    }
+    s
+}
+
+/// Data engine dengan id sesi pendamping diganti id sesi lokalnya.
+fn local_view(mut list: Vec<Value>) -> Vec<Value> {
+    let map = ls::with(|x| x.backing_map());
+    if !map.is_empty() {
+        list.iter_mut().for_each(|v| remap_ids(v, &map));
+    }
+    list
+}
+
+/// Ganti setiap nilai teks yang persis sama dengan id sesi pendamping menjadi id sesi lokalnya. Id sesi engine unik
+/// (`ses_…`), jadi pencocokan nilai utuh tidak salah kena teks lain.
+fn remap_ids(v: &mut Value, map: &std::collections::HashMap<String, String>) {
+    match v {
+        Value::String(s) => {
+            if let Some(l) = map.get(s.as_str()) {
+                *s = l.clone();
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(|x| remap_ids(x, map)),
+        Value::Object(o) => o.values_mut().for_each(|x| remap_ids(x, map)),
+        _ => {}
+    }
+}
+
 fn with_acp_activity(list: Vec<Value>) -> Vec<SessionInfo> {
     let acp = super::acp::host();
+    // Sesi pendamping sesi lokal tidak ditampilkan sendiri: sudah terwakili sesi lokalnya.
+    let backing = ls::with(|x| x.backing_ids());
     list.iter()
         .filter(|v| v.get("time").and_then(|t| t.get("archived")).is_none_or(Value::is_null))
+        .filter(|v| !backing.contains(&sv(v, "id")))
         .map(super::v2::session_info)
         .map(|mut s| {
             // Giliran agent ACP tidak menyentuh waktu sesi di engine: pakai aktivitas ACP terakhir bila lebih baru.
@@ -463,6 +541,15 @@ impl EngineApi {
         Ok(super::v2::session_info(&super::v2::data(self.post_at("/api/session", Some(dir), body)?)))
     }
     pub fn rename_session(&self, dir: &str, id: &str, title: &str) -> Result<SessionInfo> {
+        if ls::is_local(id) {
+            let s = ls::with(|x| x.rename(id, title)).ok_or_else(|| EngineError(format!("sesi {id} tidak ditemukan")))?;
+            if let Some(e) = Self::engine_sid(id) {
+                let _ = self.send_at("PATCH", &format!("/api/session/{e}"), Some(dir), Some(json!({ "title": title })));
+            }
+            // Engine tidak tahu sesi ini, jadi pembaruan judul diumumkan sendiri (padanan event `session.updated`).
+            super::acp::host().emit(&s.directory, EngineEvent::SessionUpdated { session_id: s.id.clone(), revert: None, title: Some(s.title.clone()), updated: Some(s.updated) });
+            return Ok(with_local_activity(s));
+        }
         Ok(super::v2::session_info(&super::v2::data(self.send_at("PATCH", &format!("/api/session/{id}"), Some(dir), Some(json!({ "title": title })))?)))
     }
     // ---- PTY engine (ADR-024): terminal hidup di engine, pulih setelah aplikasi dimuat ulang.
@@ -502,6 +589,13 @@ impl EngineApi {
         Ok(format!("{ws}/api/pty/{}/connect?ticket={}&cursor={cursor}&{LOC}={}", q(id), q(ticket), q(dir)))
     }
     pub fn delete_session(&self, dir: &str, id: &str) -> Result<()> {
+        if ls::is_local(id) {
+            if let Some(e) = ls::with(|x| x.remove(id)).and_then(|s| s.backing) {
+                let _ = self.send_at("DELETE", &format!("/api/session/{e}"), Some(dir), None);
+            }
+            super::acp::host().forget(id);
+            return Ok(());
+        }
         self.send_at("DELETE", &format!("/api/session/{id}"), Some(dir), None)?;
         super::acp::host().forget(id);
         Ok(())
@@ -608,7 +702,10 @@ impl EngineApi {
     }
     /// Pesan sesi: dari engine, digabung dengan giliran agent ACP (urut menurut id menaik).
     pub fn list_messages(&self, dir: &str, id: &str) -> Result<Vec<ChatMessage>> {
-        let mut msgs = super::v2::messages_v1(id, &self.engine_messages(dir, id)?);
+        let mut msgs = match Self::engine_sid(id) {
+            Some(e) => super::v2::messages_v1(id, &self.engine_messages(dir, &e)?),
+            None => Vec::new(),
+        };
         let acp = super::acp::host().messages(id);
         if !acp.is_empty() {
             msgs.extend(acp);
@@ -617,12 +714,12 @@ impl EngineApi {
         Ok(msgs)
     }
     pub fn list_permissions(&self, dir: &str) -> Result<Vec<PermissionRequest>> {
-        let mut v: Vec<PermissionRequest> = arr(self.get("/api/permission/request", Some(dir), &[])?).iter().filter_map(|p| to_permission(&super::v2::permission_v1(p))).collect();
+        let mut v: Vec<PermissionRequest> = local_view(arr(self.get("/api/permission/request", Some(dir), &[])?)).iter().filter_map(|p| to_permission(&super::v2::permission_v1(p))).collect();
         v.extend(super::acp::host().permissions(dir));
         Ok(v)
     }
     pub fn list_questions(&self, dir: &str) -> Result<Vec<QuestionRequest>> {
-        let mut v: Vec<QuestionRequest> = arr(self.get("/api/form", Some(dir), &[])?).iter().filter_map(|f| to_question(&super::v2::form_v1(f))).collect();
+        let mut v: Vec<QuestionRequest> = local_view(arr(self.get("/api/form", Some(dir), &[])?)).iter().filter_map(|f| to_question(&super::v2::form_v1(f))).collect();
         v.extend(super::acp::host().questions());
         Ok(v)
     }
@@ -631,8 +728,9 @@ impl EngineApi {
         if super::acp::host().busy(id) {
             return Ok(SessionRunStatus::Busy);
         }
+        let Some(e) = Self::engine_sid(id) else { return Ok(SessionRunStatus::Idle) };
         let v = super::v2::data(self.get_at("/api/session/active", Some(dir), &[])?);
-        Ok(v.get(id).and_then(Value::as_object).map(|o| {
+        Ok(v.get(&e).and_then(Value::as_object).map(|o| {
             let mut o = o.clone();
             // v2: `running` = sedang jalan.
             if o.get("type").and_then(Value::as_str).is_some_and(|t| t != "retry" && t != "idle") {
@@ -661,6 +759,7 @@ impl EngineApi {
             return crate::control::reply(&crate::shell::agent_control::control_dir(), ctl, &json!({ "ok": true, "result": answers })).map_err(EngineError);
         }
         let (sid, fields) = self.form_of(dir, req)?;
+        let sid = Self::engine_sid(&sid).unwrap_or(sid);
         let answer = super::v2::form_answer(&fields, &answers);
         self.post_at(&format!("/api/session/{sid}/form/{req}/reply"), Some(dir), json!({ "answer": answer })).map(|_| ())
     }
@@ -670,6 +769,7 @@ impl EngineApi {
             return crate::control::reply(&crate::shell::agent_control::control_dir(), ctl, &json!({ "ok": true, "result": "Pengguna melewati pertanyaan ini; lanjutkan dengan asumsi yang wajar atau tanyakan lewat teks." })).map_err(EngineError);
         }
         let (sid, _) = self.form_of(dir, req)?;
+        let sid = Self::engine_sid(&sid).unwrap_or(sid);
         let u = self.url_with(&format!("/api/session/{sid}/form/{req}"), Some(dir), false, &[("message", "Pengguna melewati pertanyaan ini; lanjutkan dengan asumsi yang wajar atau tanyakan lewat teks.".into())]);
         self.call("DELETE", &u, None).map(|_| ())
     }
@@ -695,7 +795,8 @@ impl EngineApi {
         if last.lock().map(|m| m.get(id).map(String::as_str) == Some(agent)).unwrap_or(false) {
             return;
         }
-        if self.post_at(&format!("/api/session/{id}/agent"), Some(dir), json!({ "agent": agent })).is_ok() {
+        let Ok(eid) = self.ensure_engine_sid(dir, id) else { return };
+        if self.post_at(&format!("/api/session/{eid}/agent"), Some(dir), json!({ "agent": agent })).is_ok() {
             if let Ok(mut m) = last.lock() {
                 m.insert(id.to_string(), agent.to_string());
             }
@@ -711,7 +812,7 @@ impl EngineApi {
 
     /// Konteks Zandor (host, memori, sematan, skill, kebijakan) sebagai instruksi tetap sesi di engine v2 — padanan
     /// hook `experimental.chat.system.transform` plugin v1. Dikirim ulang hanya bila isinya berubah.
-    fn sync_context(&self, dir: &str, id: &str, text: &str) {
+    fn sync_context(&self, dir: &str, id: &str, eid: &str, text: &str) {
         if self.is_remote_dir(dir) {
             return;
         }
@@ -726,7 +827,7 @@ impl EngineApi {
         // Engine OpenCode punya tool `question` sendiri (tampil sebagai kartu yang sama): tanpa petunjuk zandor_question.
         let block = zandor::context_block_for(&paths, dir, id, true, hint, 0, false);
         let Some(h) = zandor::changed(&block, super::v2::ctx_hash(id)) else { return };
-        let put = self.send_at("PUT", &format!("/api/experimental/session/{id}/instructions/entries/zandor"), Some(dir), Some(json!({ "value": block })));
+        let put = self.send_at("PUT", &format!("/api/experimental/session/{eid}/instructions/entries/zandor"), Some(dir), Some(json!({ "value": block })));
         if put.is_err() {
             return;
         }
@@ -821,16 +922,20 @@ impl EngineApi {
                 extra.push(note);
             }
         }
-        self.set_model(dir, id, model, variant)?;
-        self.sync_context(dir, id, text);
+        let eid = self.ensure_engine_sid(dir, id)?;
+        if ls::is_local(id) {
+            ls::with(|x| x.touch(id));
+        }
+        self.set_model(dir, &eid, model, variant)?;
+        self.sync_context(dir, id, &eid, text);
         for s in extra.iter().filter(|s| !s.trim().is_empty()) {
-            self.post_at(&format!("/api/session/{id}/synthetic"), Some(dir), json!({ "text": s, "resume": false }))?;
+            self.post_at(&format!("/api/session/{eid}/synthetic"), Some(dir), json!({ "text": s, "resume": false }))?;
         }
         let mut body = json!({ "text": text });
         if !file_list.is_empty() {
             body["files"] = json!(file_list);
         }
-        self.post_at(&format!("/api/session/{id}/prompt"), Some(dir), body).map(|_| ())
+        self.post_at(&format!("/api/session/{eid}/prompt"), Some(dir), body).map(|_| ())
     }
     pub fn session_diff(&self, dir: &str, id: &str) -> Result<Vec<SessionFileDiff>> {
         self.session_diff_for(dir, id, None)
@@ -843,7 +948,10 @@ impl EngineApi {
         if let Some(m) = message_id.filter(|m| acp.owns_message(id, m)) {
             return Ok(acp.file_changes(id, dir, Some(m)));
         }
-        let mut out = self.engine_diff(dir, id, message_id)?;
+        let mut out = match Self::engine_sid(id) {
+            Some(e) => self.engine_diff(dir, &e, message_id)?,
+            None => Vec::new(),
+        };
         if message_id.is_none() {
             // Sesi campuran/murni ACP: tambahkan berkas yang diubah agent ACP dan tidak tercatat engine.
             for d in acp.file_changes(id, dir, None) {
@@ -874,19 +982,23 @@ impl EngineApi {
             .collect())
     }
     pub fn get_revert(&self, dir: &str, id: &str) -> Result<Option<String>> {
-        let r = super::v2::data(self.get_at(&format!("/api/session/{id}"), Some(dir), &[])?);
+        let r = match Self::engine_sid(id) {
+            Some(e) => super::v2::data(self.get_at(&format!("/api/session/{e}"), Some(dir), &[])?),
+            None => Value::Null,
+        };
         let engine = r.get("revert").and_then(|x| x.get("messageID")).and_then(Value::as_str).map(String::from);
         // Revert yang hanya mengenai pesan agent ACP disimpan host ACP (bisa di-unrevert).
         Ok(engine.or_else(|| super::acp::host().reverted_from(id)))
     }
     /// Id pesan engine pertama yang dibuat sejak `t` (untuk memotong bagian engine di sesi campuran).
     fn engine_message_from(&self, dir: &str, id: &str, t: f64) -> Option<String> {
-        let list = self.engine_messages(dir, id).ok()?;
+        let list = self.engine_messages(dir, &Self::engine_sid(id)?).ok()?;
         super::v2::messages_v1(id, &list).into_iter().filter(|m| m.info.created >= t).min_by(|a, b| super::types::msg_cmp(&a.info.id, &b.info.id)).map(|m| m.info.id)
     }
     /// Revert v1 selalu memulihkan berkas dari snapshot; di v2 itu harus diminta (`files: true`), kalau tidak
     /// hanya batas percakapan yang dipindah dan isi berkas tetap versi sesudah giliran.
     fn stage_revert(&self, dir: &str, id: &str, message_id: &str) -> Result<()> {
+        let Some(id) = Self::engine_sid(id) else { return Ok(()) };
         self.post_at(&format!("/api/session/{id}/revert/stage"), Some(dir), json!({ "messageID": message_id, "files": true })).map(|_| ())
     }
     pub fn revert(&self, dir: &str, id: &str, message_id: &str) -> Result<()> {
@@ -921,12 +1033,14 @@ impl EngineApi {
             acp.truncate(id, Some(message_id), None);
             return Ok(());
         }
+        let Some(id) = Self::engine_sid(id) else { return Ok(()) };
         self.post_at(&format!("/api/session/{id}/revert/stage"), Some(dir), json!({ "messageID": message_id, "files": false }))?;
         self.post_at(&format!("/api/session/{id}/revert/commit"), Some(dir), json!({})).map(|_| ())
     }
     pub fn unrevert(&self, dir: &str, id: &str) -> Result<()> {
         let acp = super::acp::host().unrevert(id).map_err(EngineError)?;
-        match self.send_at("DELETE", &format!("/api/session/{id}/revert"), Some(dir), None) {
+        let Some(eid) = Self::engine_sid(id) else { return Ok(()) };
+        match self.send_at("DELETE", &format!("/api/session/{eid}/revert"), Some(dir), None) {
             Ok(_) => Ok(()),
             // sesi yang hanya berisi pesan agent ACP: engine tidak punya apa-apa untuk dikembalikan
             Err(_) if acp => Ok(()),
@@ -947,7 +1061,7 @@ impl EngineApi {
         // pengguna berikutnya; tanpa pesan pengguna sesudahnya = salin semua.
         let engine_mid = match engine_mid {
             Some(m) => {
-                let list = self.engine_messages(dir, id).unwrap_or_default();
+                let list = Self::engine_sid(id).and_then(|e| self.engine_messages(dir, &e).ok()).unwrap_or_default();
                 if list.iter().any(|x| sv(x, "id") == m && sv(x, "type") == "assistant") {
                     fork_boundary(&list, &m)
                 } else {
@@ -957,6 +1071,23 @@ impl EngineApi {
             None => None,
         };
         let body = engine_mid.map(|m| json!({ "before": m })).unwrap_or(json!({}));
+        if ls::is_local(id) {
+            // Sesi lokal: cabangnya juga sesi lokal; bagian engine (bila ada pendamping) dicabangkan sebagai pendampingnya.
+            let src = ls::with(|x| x.get(id)).ok_or_else(|| EngineError(format!("sesi {id} tidak ditemukan")))?;
+            let backing = match &src.backing {
+                Some(e) => Some(super::v2::session_info(&super::v2::data(self.post_at(&format!("/api/session/{e}/fork"), Some(dir), body)?)).id),
+                None => None,
+            };
+            let s = ls::with(|x| {
+                let s = x.create(dir, Some(&src.title), src.parent_id.as_deref());
+                if let Some(b) = &backing {
+                    x.set_backing(&s.id, b);
+                }
+                s
+            });
+            acp.copy_for_fork(id, &s.id, dir, cutoff);
+            return Ok(with_local_activity(s));
+        }
         let s = super::v2::session_info(&super::v2::data(self.post_at(&format!("/api/session/{id}/fork"), Some(dir), body)?));
         acp.copy_for_fork(id, &s.id, dir, cutoff);
         Ok(s)
@@ -996,13 +1127,14 @@ impl EngineApi {
         let mut args: Vec<String> = vec![arguments.to_string()];
         args.extend(notes);
         let args: Vec<String> = args.into_iter().filter(|s| !s.is_empty()).collect();
-        self.set_model(dir, id, model, variant)?;
-        self.sync_context(dir, id, arguments);
+        let eid = self.ensure_engine_sid(dir, id)?;
+        self.set_model(dir, &eid, model, variant)?;
+        self.sync_context(dir, id, &eid, arguments);
         let mut body = json!({ "name": command, "text": args.join("\n\n") });
         if !file_list.is_empty() {
             body["files"] = json!(file_list);
         }
-        self.post_at(&format!("/api/session/{id}/command"), Some(dir), body).map(|_| ())
+        self.post_at(&format!("/api/session/{eid}/command"), Some(dir), body).map(|_| ())
     }
     /// Satu panggilan model sinkron tanpa sesi (mis. membuat judul).
     pub fn complete_once(&self, dir: &str, prompt: &str, model: Option<&ModelRef>) -> Result<String> {
@@ -1053,14 +1185,16 @@ impl EngineApi {
             let history = self.list_messages(dir, id).unwrap_or_default();
             return acp.compact(dir, id, &model.provider_id, &model.model_id, history).map_err(EngineError);
         }
-        self.set_model(dir, id, Some(model), None)?;
-        self.post_at(&format!("/api/session/{id}/compact"), Some(dir), json!({})).map(|_| ())
+        let eid = self.ensure_engine_sid(dir, id)?;
+        self.set_model(dir, &eid, Some(model), None)?;
+        self.post_at(&format!("/api/session/{eid}/compact"), Some(dir), json!({})).map(|_| ())
     }
     pub fn abort(&self, dir: &str, id: &str) -> Result<()> {
         if super::acp::host().cancel(id) {
             return Ok(());
         }
-        self.post_at(&format!("/api/session/{id}/interrupt"), Some(dir), json!({})).map(|_| ())
+        let Some(eid) = Self::engine_sid(id) else { return Ok(()) };
+        self.post_at(&format!("/api/session/{eid}/interrupt"), Some(dir), json!({})).map(|_| ())
     }
     /// Lepas lokasi dari memori engine (padanan `instance/dispose` v1).
     pub fn dispose_instance(&self, dir: &str) -> Result<()> {
@@ -1077,6 +1211,7 @@ impl EngineApi {
                 super::v2::permission_session(req).ok_or_else(|| EngineError(format!("izin {req} tidak ditemukan")))?
             }
         };
+        let sid = Self::engine_sid(&sid).unwrap_or(sid);
         self.post_at(&format!("/api/session/{sid}/permission/{req}/reply"), Some(dir), json!({ "decision": reply.as_str() })).map(|_| ())
     }
     fn integrations(&self) -> Result<Vec<Value>> {
@@ -1211,7 +1346,12 @@ impl EngineApi {
                             let Ok(line) = line else { break };
                             if line.is_empty() {
                                 if !data.is_empty() {
-                                    if let Ok(v) = serde_json::from_str::<Value>(&data) {
+                                    if let Ok(mut v) = serde_json::from_str::<Value>(&data) {
+                                        // Event sesi pendamping dilaporkan atas nama sesi lokalnya.
+                                        let backing = ls::with(|x| x.backing_map());
+                                        if !backing.is_empty() {
+                                            remap_ids(&mut v, &backing);
+                                        }
                                         for raw in conv.push(&v) {
                                             if let Some(ev) = to_engine_event(&raw) {
                                                 on_event(ev);
@@ -1244,6 +1384,16 @@ impl EngineApi {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn id_pendamping_diganti_id_lokal() {
+        let map: std::collections::HashMap<String, String> = [("ses_eng".to_string(), "zses_lokal".to_string())].into();
+        let mut v = json!({ "type": "session.updated", "properties": { "sessionID": "ses_eng", "info": { "id": "ses_eng", "title": "ses_eng!" } }, "list": ["ses_eng", "ses_lain"] });
+        remap_ids(&mut v, &map);
+        assert_eq!(v["properties"]["sessionID"], "zses_lokal");
+        assert_eq!(v["properties"]["info"]["id"], "zses_lokal");
+        assert_eq!(v["properties"]["info"]["title"], "ses_eng!", "hanya nilai utuh yang diganti");
+        assert_eq!(v["list"], json!(["zses_lokal", "ses_lain"]));
+    }
     #[test]
     fn judul_bawaan() {
         assert!(is_default_session_title("New session - 2026-11-18T01:02:03.000Z"));
