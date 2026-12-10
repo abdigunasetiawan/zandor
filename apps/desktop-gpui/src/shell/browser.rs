@@ -1059,7 +1059,9 @@ fn corner_js(radius: f64, color: &str) -> String {
   let el = document.getElementById(id);
   if ({radius} <= 0) {{ if (el) el.remove(); return; }}
   if (!el) {{ el = document.createElement('div'); el.id = id; (document.body || document.documentElement).appendChild(el); }}
-  el.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;border-radius:{radius:.1}px;box-shadow:0 0 0 {spread:.1}px {color};';
+  el.style.cssText = 'position:fixed;inset:0;margin:0;padding:0;border:0;width:auto;height:auto;max-width:none;max-height:none;background:transparent;pointer-events:none;z-index:2147483647;border-radius:{radius:.1}px;box-shadow:0 0 0 {spread:.1}px {color};';
+  // Top layer: selalu di atas elemen halaman mana pun (z-index setinggi apa pun).
+  try {{ if (el.showPopover) {{ el.popover = 'manual'; if (!el.matches(':popover-open')) el.showPopover(); }} }} catch (_) {{}}
 }})();"#,
         spread = radius * 2. + 2.
     )
@@ -1390,7 +1392,8 @@ impl Render for BrowserPanel {
                     let (x, y) = (f32::from(bounds.origin.x) + x - bz, f32::from(bounds.origin.y) + y - bz);
                     let (w, h) = (w + 2. * bz, h + 2. * bz);
                     let b = Bounds::new(gpui::point(gpui::px(x), gpui::px(y)), gpui::size(gpui::px(w), gpui::px(h)));
-                    window.paint_quad(gpui::fill(b, gpui::transparent_black()).corner_radii(gpui::px(r)).border_widths(gpui::px(bz)).border_color(fr_color));
+                    // Diisi penuh (bukan cincin): sudut webview yang terpotong region menampakkan warna bingkai, bukan latar panel.
+                    window.paint_quad(gpui::fill(b, fr_color).corner_radii(gpui::px(r)));
                 }
             },
         )
