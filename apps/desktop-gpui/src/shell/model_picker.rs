@@ -24,26 +24,21 @@ pub(super) fn model_key(m: &ModelOption) -> String {
 /// Id grup rail untuk semua model engine OpenCode (bukan agent ACP). Sama dengan id provider Zen agar logonya OpenCode.
 const ENGINE_GROUP: &str = "opencode";
 
-/// Grup rail untuk satu provider: agent ACP berdiri sendiri, provider engine masuk grup OpenCode.
-fn rail_group(id: &str, name: &str, engine_name: &str) -> (String, String) {
+/// Grup rail untuk satu provider: agent ACP dan koneksi dari Kunci API (`own`) masing-masing punya tab sendiri;
+/// sisanya (model bawaan opencode + provider konfigurasi OpenCode pengguna) masuk grup OpenCode.
+fn rail_group(id: &str, name: &str, engine_name: &str, own: &HashSet<String>) -> (String, String) {
     // Awalan `acp-` juga dicek: agent katalog yang belum terdaftar ulang tetap dianggap agent.
-    if id.starts_with("acp-") || crate::core::acp::is_acp_provider(id) {
+    if id.starts_with("acp-") || crate::core::acp::is_acp_provider(id) || (id != ENGINE_GROUP && own.contains(id)) {
         (id.to_string(), name.to_string())
     } else {
         (ENGINE_GROUP.to_string(), engine_name.to_string())
     }
 }
 
-/// Urutan provider di grup engine: koneksi buatan pengguna di Kunci API dulu (paling sering sengaja dipakai), lalu
-/// model bawaan opencode, lalu provider dari konfigurasi OpenCode. Urutan dalam tiap tingkat tetap (stabil).
-fn engine_rank(id: &str, own: &HashSet<String>) -> u8 {
-    if own.contains(id) {
-        0
-    } else if id == "opencode" {
-        1
-    } else {
-        2
-    }
+/// Urutan provider di grup engine: model bawaan opencode dulu, lalu provider dari konfigurasi OpenCode
+/// (urutan di antaranya tetap).
+fn engine_rank(id: &str) -> u8 {
+    u8::from(id != ENGINE_GROUP)
 }
 
 /// Provider di grup engine beserta jumlah modelnya, mengikuti urutan kemunculan.
@@ -1094,24 +1089,19 @@ impl ModelPicker {
                 }
             }
             groups.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
-            // Rail per agent: semua model engine (Zen + provider konfigurasi pengguna) jadi satu grup OpenCode;
-            // agent ACP tetap satu ikon masing-masing.
+            // Rail: model bawaan opencode + provider konfigurasi OpenCode jadi satu grup OpenCode; agent ACP dan
+            // koneksi dari Kunci API masing-masing satu ikon.
+            let own: HashSet<String> = crate::core::pings::provider_store().load().0.into_iter().map(|p| p.id).collect();
             let mut rail_groups: Vec<(String, String, Vec<ModelOption>)> = vec![];
             for (id, name, ms) in &groups {
-                let (gid, gname) = rail_group(id, name, &i.t("mp.engine.name"));
+                let (gid, gname) = rail_group(id, name, &i.t("mp.engine.name"), &own);
                 match rail_groups.iter_mut().find(|g| g.0 == gid) {
                     Some(g) => g.2.extend(ms.iter().cloned()),
                     None => rail_groups.push((gid, gname, ms.clone())),
                 }
             }
             if let Some(g) = rail_groups.iter_mut().find(|g| g.0 == ENGINE_GROUP) {
-                let own: HashSet<String> = crate::core::pings::provider_store()
-                    .load()
-                    .0
-                    .into_iter()
-                    .map(|p| p.id)
-                    .collect();
-                g.2.sort_by_key(|m| engine_rank(&m.provider_id, &own));
+                g.2.sort_by_key(|m| engine_rank(&m.provider_id));
             }
             let tab = if self.tab.is_empty() { "models".to_string() } else { self.tab.clone() };
             let panel = if tab == "ping" {
@@ -1268,20 +1258,21 @@ mod tests {
 
     #[test]
     fn grup_rail_engine_dan_agent() {
-        assert_eq!(rail_group("opencode", "Opencode", "OpenCode"), ("opencode".into(), "OpenCode".into()));
-        assert_eq!(rail_group("openrouter", "OpenRouter", "OpenCode"), ("opencode".into(), "OpenCode".into()));
-        assert_eq!(rail_group("acp-claude", "Claude Code", "OpenCode"), ("acp-claude".into(), "Claude Code".into()));
-        assert_eq!(rail_group("acp-reg-kilo", "Kilo", "OpenCode"), ("acp-reg-kilo".into(), "Kilo".into()));
+        let own: HashSet<String> = ["yeta".to_string(), "opencode".to_string()].into();
+        assert_eq!(rail_group("opencode", "Opencode", "OpenCode", &own), ("opencode".into(), "OpenCode".into()));
+        assert_eq!(rail_group("openrouter", "OpenRouter", "OpenCode", &own), ("opencode".into(), "OpenCode".into()));
+        assert_eq!(rail_group("yeta", "Yeta", "OpenCode", &own), ("yeta".into(), "Yeta".into()), "koneksi Kunci API punya tab sendiri");
+        assert_eq!(rail_group("acp-claude", "Claude Code", "OpenCode", &own), ("acp-claude".into(), "Claude Code".into()));
+        assert_eq!(rail_group("acp-reg-kilo", "Kilo", "OpenCode", &own), ("acp-reg-kilo".into(), "Kilo".into()));
     }
 
     #[test]
-    fn provider_kunci_api_paling_atas_di_grup_engine() {
+    fn opencode_paling_atas_di_grup_engine() {
         let mo = |p: &str, id: &str| ModelOption { provider_id: p.into(), provider_name: p.into(), model_id: id.into(), name: id.into(), variants: vec![], default_variant: None, context_limit: None, output_limit: None, reasoning: None, tool_call: None, attachment: None, inputs: vec![], price: None, extras: vec![] };
-        let mut ms = vec![mo("omniroute", "a"), mo("opencode", "b"), mo("yeta", "c"), mo("omniroute", "d")];
-        let own: HashSet<String> = ["yeta".to_string()].into();
-        ms.sort_by_key(|m| engine_rank(&m.provider_id, &own));
-        assert_eq!(ms.iter().map(|m| m.model_id.as_str()).collect::<Vec<_>>(), ["c", "b", "a", "d"]);
+        let mut ms = vec![mo("omniroute", "a"), mo("opencode", "b"), mo("freellm", "c"), mo("omniroute", "d")];
+        ms.sort_by_key(|m| engine_rank(&m.provider_id));
+        assert_eq!(ms.iter().map(|m| m.model_id.as_str()).collect::<Vec<_>>(), ["b", "a", "c", "d"]);
         let ps = engine_providers(&ms);
-        assert_eq!(ps.iter().map(|p| (p.0.as_str(), p.2)).collect::<Vec<_>>(), [("yeta", 1), ("opencode", 1), ("omniroute", 2)]);
+        assert_eq!(ps.iter().map(|p| (p.0.as_str(), p.2)).collect::<Vec<_>>(), [("opencode", 1), ("omniroute", 2), ("freellm", 1)]);
     }
 }
