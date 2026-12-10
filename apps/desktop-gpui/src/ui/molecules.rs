@@ -43,6 +43,7 @@ pub struct MenuItem {
     highlighted: bool,
     shortcut: Option<SharedString>,
     tag: Option<SharedString>,
+    submenu: bool,
     on_click: Option<Handler>,
 }
 pub fn menu_item(id: impl Into<ElementId>, label: impl Into<SharedString>) -> MenuItem {
@@ -58,6 +59,7 @@ pub fn menu_item(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Me
         highlighted: false,
         shortcut: None,
         tag: None,
+        submenu: false,
         on_click: None,
     }
 }
@@ -98,6 +100,11 @@ impl MenuItem {
     }
     pub fn shortcut(mut self, s: impl Into<SharedString>) -> Self {
         self.shortcut = Some(s.into());
+        self
+    }
+    /// Item yang membuka submenu: chevron kanan di ujung baris.
+    pub fn submenu(mut self, v: bool) -> Self {
+        self.submenu = v;
         self
     }
     pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
@@ -147,6 +154,9 @@ impl RenderOnce for MenuItem {
         };
         if let Some(s) = self.shortcut {
             el = el.child(div().ml_auto().child(super::feedback::kbd(s)));
+        }
+        if self.submenu {
+            el = el.child(div().ml_auto().pl(t.space(4)).child(icon("chevron_right").size(IconSize::Sm).color(c.fg_muted)));
         }
         if self.checked {
             el = el.child(div().ml_auto().child(icon("check").size(IconSize::Sm).color(c.focus)));

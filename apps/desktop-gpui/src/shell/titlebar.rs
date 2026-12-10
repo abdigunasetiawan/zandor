@@ -2,7 +2,7 @@
 use super::state::{format_combo, AppState, PANEL_IDS, SMART_RESIZE_SHORTCUT};
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
-use crate::ui::{button, icon, icon_button, kbd, menu_item, popup, separator, v_divider, ButtonVariant, ControlSize, IconSize};
+use crate::ui::{icon, icon_button, kbd, menu_item, popup, separator, v_divider, ControlSize, IconSize};
 use gpui::{
     anchored, div, prelude::*, px, App, Context, Anchor, Entity, IntoElement, MouseButton,
     SharedString, Window, WindowControlArea,
@@ -25,6 +25,9 @@ const MENUS: &[(&str, &[&str])] = &[
 
 pub struct TitleBar {
     app: Entity<AppState>,
+    /// Daftar menu utama (dari tombol ikon) terbuka.
+    root_open: bool,
+    /// Submenu yang terbuka di dalam daftar menu utama.
     open_menu: Option<usize>,
     sysmon_open: bool,
     pub on_command: Option<std::rc::Rc<dyn Fn(&str, &mut Window, &mut App)>>,
@@ -46,6 +49,7 @@ fn window_control_metrics_rem() -> (f32, f32, f32) {
 
 impl TitleBar {
     pub(super) fn set_open_menu(&mut self, idx: Option<usize>, cx: &mut Context<Self>) {
+        self.root_open = idx.is_some();
         self.open_menu = idx;
         cx.notify();
     }
@@ -61,7 +65,7 @@ impl TitleBar {
             }
         })
         .detach();
-        Self { app, open_menu: None, sysmon_open: false, on_command: None }
+        Self { app, root_open: false, open_menu: None, sysmon_open: false, on_command: None }
     }
 
     fn window_controls(&self, window: &Window, t: &Theme, i: &I18n) -> gpui::AnyElement {
@@ -154,24 +158,52 @@ impl TitleBar {
         wrap.into_any_element()
     }
 
+    /// Satu tombol ikon menu; klik membuka daftar menu utama (Berkas, Tampilan, Bantuan, …), dan setiap menu
+    /// membuka submenu perintahnya di sebelah kanan (hover atau klik).
     fn menu_bar(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
         let i = cx.global::<I18n>().clone();
         let i = &i;
-        let mut bar = div().flex().flex_none().items_center().gap(t.space(1));
+        let menu_l = i.t("menu.app");
+        let mut wrap = div().relative().flex_none().child(
+            icon_button("app-menu", "menu", menu_l)
+                .pressed(self.root_open)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.root_open = !this.root_open;
+                    this.open_menu = None;
+                    cx.notify();
+                })),
+        );
+        if !self.root_open {
+            return wrap.into_any_element();
+        }
         // Menu Dev Tools hanya untuk build pengembangan; pengguna rilis tidak melihatnya.
-        for (idx, (label_key, ids)) in MENUS.iter().filter(|(k, _)| cfg!(debug_assertions) || *k != "menu.dev").enumerate() {
-            let open = self.open_menu == Some(idx);
-            let mut wrap = div().relative().child(
-                button(("menu", idx))
-                    .variant(ButtonVariant::Ghost)
-                    .size(ControlSize::Sm)
-                    .label(i.t(label_key))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_menu = if this.open_menu == Some(idx) { None } else { Some(idx) };
-                        cx.notify();
-                    })),
+        let menus: Vec<_> = MENUS.iter().filter(|(k, _)| cfg!(debug_assertions) || *k != "menu.dev").collect();
+        let mut root = popup(t).min_w(t.rem(rem::SPACE[7] * 3.));
+        for (idx, (label_key, _)) in menus.iter().enumerate() {
+            root = root.child(
+                div()
+                    .id(("menu-h", idx))
+                    .on_hover(cx.listener(move |this, on: &bool, _, cx| {
+                        if *on && this.open_menu != Some(idx) {
+                            this.open_menu = Some(idx);
+                            cx.notify();
+                        }
+                    }))
+                    .child(
+                        menu_item(("menu", idx), i.t(label_key))
+                            .submenu(true)
+                            .highlighted(self.open_menu == Some(idx))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.open_menu = Some(idx);
+                                cx.notify();
+                            })),
+                    ),
             );
-            if open {
+        }
+        let mut row = div().flex().items_start().gap(t.space(1)).child(root);
+        if let Some(idx) = self.open_menu.filter(|ix| *ix < menus.len()) {
+            let ids = menus[idx].1;
+            {
                 let mut list = popup(t).min_w(t.rem(rem::SPACE[7] * 4.));
                 for (n, id) in ids.iter().enumerate() {
                     if *id == "-" {
@@ -184,6 +216,7 @@ impl TitleBar {
                         .on_click(cx.listener(
                         move |this, _, w, cx| {
                             this.open_menu = None;
+                            this.root_open = false;
                             cx.notify();
                             if let Some(f) = this.on_command.clone() {
                                 f(&id_s, w, cx);
@@ -195,18 +228,23 @@ impl TitleBar {
                     }
                     list = list.child(item);
                 }
-                wrap = wrap.child(crate::ui::overlay_deferred(
-                    anchored().anchor(Anchor::TopLeft).snap_to_window_with_margin(px(8.)).child(
-                        div().mt(t.space(1)).child(list.on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                            this.open_menu = None;
-                            cx.notify();
-                        }))),
-                    ),
-                ).with_priority(65));
+                // Submenu sejajar dengan baris menu induknya (tinggi item seragam CONTROL_MD + padding popup).
+                row = row.child(div().mt(t.rem(rem::CONTROL_MD) * idx as f32).child(list));
             }
-            bar = bar.child(wrap);
         }
-        bar.into_any_element()
+        wrap = wrap.child(
+            crate::ui::overlay_deferred(
+                anchored().anchor(Anchor::TopLeft).snap_to_window_with_margin(px(8.)).child(
+                    div().mt(t.space(1)).child(row.on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                        this.open_menu = None;
+                        this.root_open = false;
+                        cx.notify();
+                    }))),
+                ),
+            )
+            .with_priority(65),
+        );
+        wrap.into_any_element()
     }
 }
 
