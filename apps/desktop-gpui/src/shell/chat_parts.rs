@@ -498,6 +498,28 @@ pub(super) struct TurnCtx {
     pub sid: String,
     /// Nama tampilan model dari daftar model (None = dari id model, huruf awal kata dibesarkan).
     pub model_name: Option<String>,
+    /// Kapan baris info + aksi di bawah jawaban tampil (`chatReplyFooter`).
+    pub footer: ReplyFooter,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub(super) enum ReplyFooter {
+    Always,
+    #[default]
+    Hover,
+    Never,
+}
+
+impl ReplyFooter {
+    /// `menu_open`: menu aksi pesan sedang terbuka, jadi baris tidak boleh hilang saat kursor pindah ke menu.
+    pub fn from_setting(v: &str, menu_open: bool) -> Self {
+        match v {
+            "never" => Self::Never,
+            "always" => Self::Always,
+            _ if menu_open => Self::Always,
+            _ => Self::Hover,
+        }
+    }
 }
 
 /// Toggle buka/tutup untuk kunci `expanded` (dipakai lipatan proses dan catatan lanjutan).
@@ -740,7 +762,7 @@ pub(super) fn assistant_msg(t: &Theme, i: &I18n, cx: &App, me: &WeakEntity<ChatP
     if let Some(e) = &info.error {
         col = col.child(div().small(t).text_color(t.colors.danger).child(if e.name == "MessageAbortedError" { i.t("chat.aborted") } else { e.message.clone() }));
     }
-    if let Some(model) = &info.model_id {
+    if let Some(model) = info.model_id.as_ref().filter(|_| ctx.footer != ReplyFooter::Never) {
         let sep_pair = |el: gpui::Div| {
             div().flex().flex_none().items_center().gap(t.space(1)).child("•").child(el)
         };
@@ -762,7 +784,11 @@ pub(super) fn assistant_msg(t: &Theme, i: &I18n, cx: &App, me: &WeakEntity<ChatP
                 meta = meta.child(sep_pair(div().child(when)));
             }
         }
-        col = col.child(div().flex().items_center().justify_between().gap(t.space(3)).when(has_answer, |d| d.mt(t.space(2))).child(meta).children(if done { toolbar } else { None }));
+        let row = div().flex().items_center().justify_between().gap(t.space(3)).when(has_answer, |d| d.mt(t.space(2))).child(meta).children(if done { toolbar } else { None });
+        // Mode hover: ruang baris tetap dipesan agar isi tidak melompat saat kursor masuk.
+        let hide = ctx.footer == ReplyFooter::Hover && done;
+        let group = SharedString::from(format!("reply-{turn_id}"));
+        col = col.group(group.clone()).child(row.when(hide, |d| d.opacity(0.).group_hover(group, |s| s.opacity(1.))));
     }
     col.into_any_element()
 }

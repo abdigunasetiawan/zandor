@@ -1068,7 +1068,9 @@ impl ChatPanel {
                 let interrupted = !streaming && c.loaded && crate::core::resume::is_interrupted(&m.info, c.busy);
                 let resume_note = k.checked_sub(1).and_then(|p| crate::core::resume::resume_note(&c.turns[p].message)).map(String::from);
                 let model_name = self.models.iter().find(|x| Some(&x.provider_id) == m.info.provider_id.as_ref() && Some(&x.model_id) == m.info.model_id.as_ref()).map(|x| x.name.clone());
-                let ctx = chat_parts::TurnCtx { interrupted, can_resume: interrupted && is_last, resume_note, sid: c.sid.clone(), model_name };
+                let menu_open = self.msg_menu.as_ref().is_some_and(|(id, _)| *id == m.info.id);
+                let footer = chat_parts::ReplyFooter::from_setting(&crate::core::settings::SettingsStore::global(cx).read(cx).str("chatReplyFooter"), menu_open);
+                let ctx = chat_parts::TurnCtx { interrupted, can_resume: interrupted && is_last, resume_note, sid: c.sid.clone(), model_name, footer };
                 // kartu kesimpulan menetap di bawah jawaban terakhir tiap pertukaran; tombol aktif hanya di jawaban terakhir
                 if c.loaded && c.turns.get(k + 1).is_none_or(|n| n.message.info.role == Role::User) {
                     let owner = c.turns[..k].iter().rev().find(|x| x.message.info.role == Role::User).map(|x| x.message.info.id.clone());
