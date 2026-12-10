@@ -1,4 +1,4 @@
-//! Dev Tools (Ctrl+Shift+D): jendela diagnostik yang bisa dibuka dari mana saja, termasuk onboarding — log aplikasi
+//! Dev Tools (Ctrl+Shift+I): jendela diagnostik yang bisa dibuka dari mana saja, termasuk onboarding — log aplikasi
 //! (galat dulu), log stdout/stderr engine, dan ringkasan diagnostik yang bisa disalin/dikirim saat menolong pengguna.
 //! Lahir dari kasus engine gagal start di laptop baru: galat hanya tampil sepotong dan tidak ada cara melihat log.
 

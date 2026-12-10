@@ -391,6 +391,30 @@ impl Root {
             "view.toggleDocs" => toggle(PanelId::Docs, cx),
             "view.toggleTools" => toggle(PanelId::Tools, cx),
             "view.toggleRail" => toggle(PanelId::Rail, cx),
+            "view.toggleTerminal" => {
+                use super::layout::ToolId;
+                let shown = !app.read(cx).is_collapsed(PanelId::Tools) && self.layout.read(cx).active_tool == ToolId::Terminal;
+                if shown {
+                    toggle(PanelId::Tools, cx);
+                } else {
+                    self.layout.update(cx, |l, cx| l.open_tool(ToolId::Terminal, cx));
+                }
+            }
+            "tab.close" | "tab.reopen" | "tab.next" | "tab.prev" | "tab.go1" | "tab.go2" | "tab.go3" | "tab.go4" | "tab.go5" | "tab.go6" | "tab.go7" | "tab.go8" | "tab.goLast" => {
+                let store = crate::core::projects::ProjectStore::global(cx);
+                store.update(cx, |s, cx| match id {
+                    "tab.close" => s.close_active_tab(cx),
+                    "tab.reopen" => s.reopen_closed_tab(cx),
+                    "tab.next" => s.go_tab(Some(1), None, cx),
+                    "tab.prev" => s.go_tab(Some(-1), None, cx),
+                    "tab.goLast" => s.go_tab(None, Some(usize::MAX), cx),
+                    _ => s.go_tab(None, id.strip_prefix("tab.go").and_then(|n| n.parse::<usize>().ok()).map(|n| n - 1), cx),
+                });
+                if id != "tab.close" {
+                    app.update(cx, |a, cx| a.push("/", cx));
+                }
+            }
+            "help.shortcuts" => app.update(cx, |a, cx| a.push("/shortcuts", cx)),
             "view.smartResize" => self.layout.update(cx, |l, cx| l.smart_resize(cx)),
             "view.resetLayout" => {
                 app.update(cx, |a, cx| a.reset_layout(cx));

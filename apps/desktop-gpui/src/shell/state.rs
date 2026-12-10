@@ -32,11 +32,11 @@ impl PanelId {
     /// Pintasan panel bernomor (ADR-066).
     pub fn shortcut(self) -> &'static str {
         match self {
-            PanelId::Sidebar => "Ctrl+1",
-            PanelId::Chat => "Ctrl+2",
-            PanelId::Docs => "Ctrl+3",
-            PanelId::Tools => "Ctrl+4",
-            PanelId::Rail => "Ctrl+5",
+            PanelId::Sidebar => "Ctrl+B",
+            PanelId::Chat => "Ctrl+Alt+2",
+            PanelId::Docs => "Ctrl+Alt+3",
+            PanelId::Tools => "Ctrl+Alt+B",
+            PanelId::Rail => "Ctrl+Alt+5",
         }
     }
     pub fn icon(self) -> &'static str {

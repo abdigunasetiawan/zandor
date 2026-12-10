@@ -256,7 +256,7 @@ impl TitleBar {
 
 /// Rute yang tampil sebagai modal Pengaturan di atas ruang kerja.
 pub(crate) fn is_settings_modal(route: &str) -> bool {
-    matches!(route, "/settings" | "/appearance" | "/memory" | "/automation") || route.starts_with("/settings/")
+    matches!(route, "/settings" | "/appearance" | "/shortcuts" | "/memory" | "/automation") || route.starts_with("/settings/")
 }
 
 impl Render for TitleBar {

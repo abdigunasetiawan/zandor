@@ -265,6 +265,8 @@ pub struct ProjectStore {
     pub sessions: HashMap<String, SessionsState>,
     pub selection: Selection,
     pub tabs: Vec<SessionTab>,
+    /// Tab yang baru ditutup (terbaru di akhir) untuk Ctrl+Shift+T; hanya di memori.
+    closed_tabs: Vec<SessionTab>,
     pub remotes: Vec<RemoteEngine>,
     pub remote_status: HashMap<String, RemoteStatus>,
     api: Option<EngineApi>,
@@ -360,6 +362,7 @@ impl ProjectStore {
             // Proyek juga tidak dipilih (fokus umum); tab sesi tetap ada.
             selection: { let _ = selection; Selection::default() },
             tabs,
+            closed_tabs: Vec::new(),
             remotes: parse_remotes(&remotes),
             remote_status: HashMap::new(),
             api: None,
@@ -874,7 +877,12 @@ impl ProjectStore {
     pub fn close_tab(&mut self, session_id: &str, cx: &mut Context<Self>) {
         let Some(i) = self.tabs.iter().position(|t| t.session_id == session_id) else { return };
         let closed_key = self.tabs[i].key.clone();
-        self.tabs.remove(i);
+        let closed = self.tabs.remove(i);
+        self.closed_tabs.retain(|t| t.session_id != closed.session_id);
+        self.closed_tabs.push(closed);
+        if self.closed_tabs.len() > 20 {
+            self.closed_tabs.remove(0);
+        }
         if self.selection.session_id.as_deref() == Some(session_id) {
             let next = self.tabs.get(i.min(self.tabs.len().saturating_sub(1))).cloned();
             self.selection = match next {
@@ -885,6 +893,49 @@ impl ProjectStore {
         self.persist();
         self.changed(cx);
         self.discard_if_empty(&closed_key, session_id, cx);
+    }
+
+    /// Tutup tab sesi yang sedang aktif (Ctrl+W).
+    pub fn close_active_tab(&mut self, cx: &mut Context<Self>) {
+        if let Some(sid) = self.selection.session_id.clone() {
+            self.close_tab(&sid, cx);
+        }
+    }
+
+    /// Buka lagi tab terakhir yang ditutup dan sesinya masih ada (Ctrl+Shift+T).
+    pub fn reopen_closed_tab(&mut self, cx: &mut Context<Self>) {
+        while let Some(t) = self.closed_tabs.pop() {
+            let exists = self.sessions.get(&t.key).is_none_or(|g| g.status != LoadStatus::Ready || g.items.iter().any(|x| x.id == t.session_id));
+            if exists && !self.tabs.iter().any(|x| x.session_id == t.session_id) {
+                self.select(Some(t.key), Some(t.session_id), cx);
+                return;
+            }
+        }
+    }
+
+    /// Indeks tab tujuan: `step` ±1 relatif ke tab aktif (memutar), atau `nth` (0-based; `usize::MAX` = terakhir).
+    pub fn tab_target(len: usize, active: Option<usize>, step: Option<i32>, nth: Option<usize>) -> Option<usize> {
+        if len == 0 {
+            return None;
+        }
+        match (step, nth) {
+            (Some(d), _) => Some(match active {
+                Some(a) => (a as i64 + d as i64).rem_euclid(len as i64) as usize,
+                None => if d >= 0 { 0 } else { len - 1 },
+            }),
+            (None, Some(usize::MAX)) => Some(len - 1),
+            (None, Some(n)) => (n < len).then_some(n),
+            _ => None,
+        }
+    }
+
+    /// Pindah tab (Ctrl+Tab / Ctrl+Shift+Tab / Ctrl+1…9).
+    pub fn go_tab(&mut self, step: Option<i32>, nth: Option<usize>, cx: &mut Context<Self>) {
+        let active = self.selection.session_id.as_ref().and_then(|s| self.tabs.iter().position(|t| &t.session_id == s));
+        if let Some(i) = Self::tab_target(self.tabs.len(), active, step, nth) {
+            let t = self.tabs[i].clone();
+            self.select(Some(t.key), Some(t.session_id), cx);
+        }
     }
 
     /// Tutup banyak tab: "others" | "right" | "left" | "all".

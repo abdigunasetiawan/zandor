@@ -39,7 +39,7 @@ pub const COMMANDS: &[CommandDef] = &[
     c("view.zoomIn", "cmd.zoomIn", Group::View, Some("Ctrl+=")),
     c("view.zoomOut", "cmd.zoomOut", Group::View, Some("Ctrl+-")),
     c("view.zoomReset", "cmd.zoomReset", Group::View, Some("Ctrl+0")),
-    c("view.toggleTheme", "cmd.toggleTheme", Group::View, Some("Ctrl+Alt+T")),
+    c("view.toggleTheme", "cmd.toggleTheme", Group::View, Some("Ctrl+Shift+L")),
     c("view.langId", "cmd.langId", Group::View, None),
     c("view.langEn", "cmd.langEn", Group::View, None),
     CommandDef { id: "greet.shuffle", title_key: "cmd.greetShuffle", group: Group::View, shortcut: None, keywords: &["sapaan", "greeting", "acak", "ganti", "shuffle", "random", "salam", "halo"] },
@@ -432,18 +432,33 @@ pub const COMMANDS: &[CommandDef] = &[
     CommandDef { id: "mascot.coffee_cup", title_key: "cmd.mascot.coffee_cup", group: Group::View, shortcut: None, keywords: &["maskot", "mascot", "cangkir kopi lucu", "cozy coffee buddy", "kopi", "coffee", "kafe"] },
     CommandDef { id: "mascot.onigiri", title_key: "cmd.mascot.onigiri", group: Group::View, shortcut: None, keywords: &["maskot", "mascot", "onigiri tersenyum", "happy onigiri", "onigiri", "jepang", "nasi"] },
     CommandDef { id: "mascot.cat_witch", title_key: "cmd.mascot.cat_witch", group: Group::View, shortcut: None, keywords: &["maskot", "mascot", "kucing penyihir", "witch cat", "kucing", "penyihir", "sihir"] },
-    c("view.toggleSidebar", "cmd.toggleSidebar", Group::View, Some("Ctrl+1")),
-    c("view.toggleChat", "cmd.toggleChat", Group::View, Some("Ctrl+2")),
-    c("view.toggleDocs", "cmd.toggleDocs", Group::View, Some("Ctrl+3")),
-    c("view.toggleTools", "cmd.toggleTools", Group::View, Some("Ctrl+4")),
-    c("view.toggleRail", "cmd.toggleRail", Group::View, Some("Ctrl+5")),
+    c("view.toggleSidebar", "cmd.toggleSidebar", Group::View, Some("Ctrl+B")),
+    c("view.toggleChat", "cmd.toggleChat", Group::View, Some("Ctrl+Alt+2")),
+    c("view.toggleDocs", "cmd.toggleDocs", Group::View, Some("Ctrl+Alt+3")),
+    c("view.toggleTools", "cmd.toggleTools", Group::View, Some("Ctrl+Alt+B")),
+    c("view.toggleRail", "cmd.toggleRail", Group::View, Some("Ctrl+Alt+5")),
+    CommandDef { id: "view.toggleTerminal", title_key: "cmd.toggleTerminal", group: Group::View, shortcut: Some("Ctrl+J"), keywords: &["terminal", "konsol", "console", "shell", "panel"] },
+    CommandDef { id: "tab.close", title_key: "cmd.tabClose", group: Group::View, shortcut: Some("Ctrl+W"), keywords: &["tutup", "tab", "close"] },
+    CommandDef { id: "tab.reopen", title_key: "cmd.tabReopen", group: Group::View, shortcut: Some("Ctrl+Shift+T"), keywords: &["buka lagi", "tab", "reopen", "tertutup", "undo"] },
+    CommandDef { id: "tab.next", title_key: "cmd.tabNext", group: Group::View, shortcut: Some("Ctrl+Tab"), keywords: &["tab", "berikutnya", "next", "pindah"] },
+    CommandDef { id: "tab.prev", title_key: "cmd.tabPrev", group: Group::View, shortcut: Some("Ctrl+Shift+Tab"), keywords: &["tab", "sebelumnya", "previous", "pindah"] },
+    c("tab.go1", "cmd.tabGo1", Group::View, Some("Ctrl+1")),
+    c("tab.go2", "cmd.tabGo2", Group::View, Some("Ctrl+2")),
+    c("tab.go3", "cmd.tabGo3", Group::View, Some("Ctrl+3")),
+    c("tab.go4", "cmd.tabGo4", Group::View, Some("Ctrl+4")),
+    c("tab.go5", "cmd.tabGo5", Group::View, Some("Ctrl+5")),
+    c("tab.go6", "cmd.tabGo6", Group::View, Some("Ctrl+6")),
+    c("tab.go7", "cmd.tabGo7", Group::View, Some("Ctrl+7")),
+    c("tab.go8", "cmd.tabGo8", Group::View, Some("Ctrl+8")),
+    c("tab.goLast", "cmd.tabGoLast", Group::View, Some("Ctrl+9")),
+    CommandDef { id: "help.shortcuts", title_key: "cmd.shortcuts", group: Group::Help, shortcut: Some("Ctrl+/"), keywords: &["pintasan", "shortcut", "keyboard", "tombol", "keybinding"] },
     c("view.smartResize", "cmd.smartResize", Group::View, Some("Ctrl+Alt+0")),
     c("view.resetLayout", "cmd.resetLayout", Group::View, None),
     CommandDef { id: "view.fullscreen", title_key: "cmd.fullscreen", group: Group::View, shortcut: Some("F11"), keywords: &["fullscreen", "layar penuh", "full", "taskbar"] },
     c("dev.designSystem", "cmd.designSystem", Group::Dev, None),
     c("dev.screens", "cmd.screens", Group::Dev, None),
     c("dev.labs", "cmd.labs", Group::Dev, None),
-    CommandDef { id: "dev.tools", title_key: "cmd.devTools", group: Group::Dev, shortcut: Some("Ctrl+Shift+D"), keywords: &["dev", "log", "logs", "galat", "error", "diagnostik", "debug"] },
+    CommandDef { id: "dev.tools", title_key: "cmd.devTools", group: Group::Dev, shortcut: Some("Ctrl+Shift+I"), keywords: &["dev", "log", "logs", "galat", "error", "diagnostik", "debug"] },
     c("dev.deleteChats", "cmd.deleteChats", Group::Dev, None),
     c("help.about", "cmd.about", Group::Help, None),
     c("help.tour", "cmd.tour", Group::Help, None),
@@ -549,9 +564,20 @@ pub fn shortcut_of(id: &str, cx: &gpui::App) -> Option<String> {
     ov.or_else(|| find(id).and_then(|c| c.shortcut).map(String::from))
 }
 
-/// Perintah yang memakai combo ini (memperhitungkan override).
+/// Pintasan tambahan (alias) di luar pintasan utama: padanan populer (VS Code) dan pintasan lama Zandor agar kebiasaan
+/// pengguna lama tidak rusak. Hanya berlaku bila combo itu tidak dipakai pintasan utama/override perintah lain.
+pub const ALIASES: &[(&str, &str)] = &[
+    ("Ctrl+Shift+P", "app.palette"),
+    ("Ctrl+`", "view.toggleTerminal"),
+    ("Ctrl+Alt+1", "view.toggleSidebar"),
+    ("Ctrl+Alt+4", "view.toggleTools"),
+    ("Ctrl+Alt+T", "view.toggleTheme"),
+    ("Ctrl+Shift+D", "dev.tools"),
+];
+
+/// Perintah yang memakai combo ini (memperhitungkan override, lalu alias).
 pub fn command_for_combo(combo: &str, cx: &gpui::App) -> Option<&'static CommandDef> {
-    COMMANDS.iter().find(|c| shortcut_of(c.id, cx).as_deref() == Some(combo))
+    COMMANDS.iter().find(|c| shortcut_of(c.id, cx).as_deref() == Some(combo)).or_else(|| ALIASES.iter().find(|(k, _)| *k == combo).and_then(|(_, id)| find(id)))
 }
 
 /// Ubah pintasan; galat bila bentrok dengan perintah lain.
@@ -565,4 +591,29 @@ pub fn set_shortcut(id: &str, combo: Option<&str>, cx: &mut gpui::App) -> Result
     let value = combo.filter(|c| Some(*c) != def);
     crate::core::appearance::AppearanceStore::global(cx).update(cx, |s, cx| s.set_shortcut(id, value, cx));
     Ok(())
+}
+
+#[cfg(test)]
+mod shortcut_tests {
+    use super::*;
+    #[test]
+    fn pintasan_unik_dan_alias_tidak_bentrok() {
+        let prim: Vec<&str> = COMMANDS.iter().filter_map(|c| c.shortcut).collect();
+        for (n, a) in prim.iter().enumerate() {
+            assert!(!prim[n + 1..].contains(a), "pintasan ganda: {a}");
+        }
+        for (k, id) in ALIASES {
+            assert!(!prim.contains(k), "alias {k} menimpa pintasan utama");
+            assert!(find(id).is_some(), "alias ke perintah tak dikenal: {id}");
+        }
+    }
+    #[test]
+    fn target_tab() {
+        use crate::core::projects::ProjectStore as P;
+        assert_eq!(P::tab_target(0, None, Some(1), None), None);
+        assert_eq!(P::tab_target(3, Some(2), Some(1), None), Some(0));
+        assert_eq!(P::tab_target(3, Some(0), Some(-1), None), Some(2));
+        assert_eq!(P::tab_target(3, None, None, Some(usize::MAX)), Some(2));
+        assert_eq!(P::tab_target(3, None, None, Some(5)), None);
+    }
 }

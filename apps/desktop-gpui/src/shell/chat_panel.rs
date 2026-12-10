@@ -1772,6 +1772,15 @@ impl Render for ChatPanel {
                     .absolute()
                     .size_full()
                 })
+                // Esc di composer saat agent bekerja = Stop (gaya Claude Code/Cursor). Saat popup saran terbuka, Esc
+                // sudah ditangkap input (`intercept`), jadi tidak sampai ke sini.
+                .on_action(cx.listener(|s, _: &crate::ui::InputEscape, _, cx| {
+                    let busy = s.current(cx).filter(|c| s.chat.read(cx).is_busy(&c.1)).map(|c| c.1.clone());
+                    match busy {
+                        Some(id) => s.chat.update(cx, |c, cx| c.abort(&id, cx)),
+                        None => cx.propagate(),
+                    }
+                }))
                 .child(self.input.clone())
                 .child(
                     div()

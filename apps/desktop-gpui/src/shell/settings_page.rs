@@ -156,6 +156,10 @@ impl SettingsPage {
             // /memory dan /automation adalah alias bagian Pengaturan (seperti Tauri)
             let sec = match route.as_str() {
                 "/appearance" => Some("appearance"),
+                "/shortcuts" => {
+                    s.ap_tab = "keys";
+                    Some("appearance")
+                }
                 "/memory" => Some("memory"),
                 "/automation" => Some("automation"),
                 "/skills" => Some("skills"),

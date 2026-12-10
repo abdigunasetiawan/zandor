@@ -412,6 +412,7 @@ pub fn combo(k: &gpui::Keystroke) -> String {
         "up" => "ArrowUp".to_string(),
         "down" => "ArrowDown".to_string(),
         "+" => "=".to_string(),
+        "tab" => "Tab".to_string(),
         other if other.len() == 1 => other.to_uppercase(),
         // tombol fungsi: "f11" → "F11"
         other if other.len() <= 3 && other.starts_with('f') && other[1..].chars().all(|c| c.is_ascii_digit()) => other.to_uppercase(),
