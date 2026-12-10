@@ -98,8 +98,33 @@ pub fn greet_groups(hour: u32, weekday: chrono::Weekday) -> Vec<&'static str> {
 /// Pilih satu variasi `greet.v.<grup>.<n>` ("judul|sub judul"). Grup bagian hari didaftar dua kali agar sapaan yang
 /// sesuai jam lebih sering muncul. `seed` tetap selama halaman sesi baru yang sama terbuka.
 pub fn pick_greeting(i: &I18n, hour: u32, weekday: chrono::Weekday, seed: u64) -> (String, String) {
+    pick_greeting_mood(i, hour, weekday, &[], seed)
+}
+
+/// Suasana dari data limit provider nyata (tanpa dugaan): limit habis, menipis, baru reset/penuh, atau paket langganan.
+/// Grup penting didaftar berulang agar lebih sering terpilih daripada sapaan jam/umum.
+pub fn quota_moods(windows: &[(Option<f64>, Option<i64>)], has_plan: bool, now_ms: i64) -> Vec<&'static str> {
+    let mut m = Vec::new();
+    let live = |r: &Option<i64>| r.is_none_or(|t| t > now_ms);
+    if windows.iter().any(|(rem, rs)| rem.is_some_and(|p| p <= 0.5) && live(rs)) {
+        m.extend(["quota_out"; 6]);
+    } else if windows.iter().any(|(rem, rs)| rem.is_some_and(|p| p < 20.) && live(rs)) {
+        m.extend(["quota_low"; 4]);
+    }
+    if !windows.is_empty() && windows.iter().all(|(rem, _)| rem.is_some_and(|p| p >= 99.)) {
+        m.extend(["quota_fresh"; 3]);
+    }
+    if has_plan {
+        m.push("paid");
+    }
+    m
+}
+
+fn pick_greeting_mood(i: &I18n, hour: u32, weekday: chrono::Weekday, moods: &[&'static str], seed: u64) -> (String, String) {
     let mut keys: Vec<String> = Vec::new();
-    for g in greet_groups(hour, weekday) {
+    let mut groups = greet_groups(hour, weekday);
+    groups.extend_from_slice(moods);
+    for g in groups {
         let mut n = 0;
         while !i.t_or(&format!("greet.v.{g}.{n}"), "").is_empty() {
             keys.push(format!("greet.v.{g}.{n}"));
@@ -113,14 +138,36 @@ pub fn pick_greeting(i: &I18n, hour: u32, weekday: chrono::Weekday, seed: u64) -
     }
 }
 
+/// Kumpulkan suasana dari `QuotaStore` (provider yang sudah dicek). Mengembalikan juga nama paket untuk `{plan}`.
+fn current_moods(cx: &App) -> (Vec<&'static str>, String) {
+    use crate::core::quota::{QuotaStatus, QuotaStore};
+    let Some(store) = QuotaStore::try_global(cx) else { return (Vec::new(), String::new()) };
+    let mut windows = Vec::new();
+    let mut plan = String::new();
+    for e in store.read(cx).entries().values() {
+        if e.status != QuotaStatus::Available {
+            continue;
+        }
+        if let Some(snap) = &e.snapshot {
+            windows.extend(snap.windows.iter().map(|w| (w.remaining_percent, w.resets_at_ms)));
+            if plan.is_empty() {
+                plan = snap.plan.clone().filter(|p| !p.trim().is_empty()).unwrap_or_default();
+            }
+        }
+    }
+    (quota_moods(&windows, !plan.is_empty(), crate::core::quota::now_ms()), plan)
+}
+
 /// Sapaan: variasi acak sesuai jam/hari + nama profil. Diberi jarak bawah agar tidak menutupi maskot di atas composer.
 pub(super) fn greeting(t: &Theme, i: &I18n, engine_ready: bool, seed: u64, cx: &App) -> AnyElement {
     use chrono::{Datelike, Timelike};
     let now = chrono::Local::now();
     let name = crate::core::profile::Profile::global(cx).read(cx).display_name();
     let name = if name.trim().is_empty() { String::new() } else { format!(", {name}") };
-    let (title, sub) = pick_greeting(i, now.hour(), now.weekday(), seed);
-    let title = title.replace("{name}", &name);
+    let (moods, plan) = current_moods(cx);
+    let (title, sub) = pick_greeting_mood(i, now.hour(), now.weekday(), &moods, seed);
+    let title = title.replace("{name}", &name).replace("{plan}", &plan);
+    let sub = sub.replace("{plan}", &plan);
     div()
         .flex()
         .flex_col()
@@ -141,6 +188,20 @@ mod greet_tests {
         assert_eq!(greet_groups(2, chrono::Weekday::Tue), vec!["latenight", "latenight", "any"]);
         assert_eq!(greet_groups(8, chrono::Weekday::Mon), vec!["morning", "morning", "mon", "any"]);
         assert_eq!(greet_groups(21, chrono::Weekday::Sat), vec!["night", "night", "weekend", "any"]);
+    }
+    #[test]
+    fn suasana_dari_limit() {
+        assert_eq!(quota_moods(&[(Some(0.), Some(i64::MAX))], false, 0)[0], "quota_out");
+        assert!(quota_moods(&[(Some(0.), Some(10))], false, 100).is_empty(), "sudah lewat reset");
+        assert_eq!(quota_moods(&[(Some(10.), None)], false, 0)[0], "quota_low");
+        assert_eq!(quota_moods(&[(Some(100.), None)], true, 0), vec!["quota_fresh", "quota_fresh", "quota_fresh", "paid"]);
+        assert!(quota_moods(&[], false, 0).is_empty());
+        for loc in [crate::i18n::Locale::Id, crate::i18n::Locale::En] {
+            let i = I18n::new(loc);
+            for g in ["quota_out", "quota_low", "quota_fresh", "paid"] {
+                assert!(i.t_or(&format!("greet.v.{g}.0"), "").contains('|'), "{g}");
+            }
+        }
     }
     #[test]
     fn variasi_lengkap_di_kedua_bahasa() {
