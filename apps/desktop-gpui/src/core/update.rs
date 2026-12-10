@@ -671,7 +671,9 @@ impl Updater {
 fn http() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_connect(Some(Duration::from_secs(20)))
-        .timeout_recv_body(Some(Duration::from_secs(60)))
+        // Catatan ureq 3: batas ini untuk SELURUH isi respons, bukan per bacaan. Unduhan besar karena itu diambil
+        // per potongan (`fetch_ranged`) agar koneksi lambat tidak gagal hanya karena total waktunya lama.
+        .timeout_recv_body(Some(Duration::from_secs(120)))
         .http_status_as_error(true)
         .user_agent(format!("Zandor/{}", release_version().unwrap_or("dev")))
         .tls_config(
@@ -732,7 +734,8 @@ fn fetch_delta(m: &Manifest, dir: &Path, progress: &dyn Fn(&str, u64, u64)) -> R
         return Err("tidak ada berkas yang berubah".into());
     }
     let stage = stage_dir(dir, &m.version);
-    let _ = std::fs::remove_dir_all(&stage);
+    // Potongan unduhan (`dl/*.gz.part`) dipertahankan agar "Coba lagi" melanjutkan, bukan mengulang dari nol.
+    let _ = std::fs::remove_dir_all(stage.join("files"));
     let total: u64 = plan.iter().map(|f| f.gz_size).sum();
     let agent = http();
     let mut base = 0u64;
@@ -741,9 +744,10 @@ fn fetch_delta(m: &Manifest, dir: &Path, progress: &dyn Fn(&str, u64, u64)) -> R
     for f in &plan {
         let dest = stage.join("files").join(&f.path);
         std::fs::create_dir_all(dest.parent().ok_or("jalur berkas tidak valid")?).map_err(|e| e.to_string())?;
-        let mut resp = agent.get(&f.url).call().map_err(|e| format!("gagal mengunduh {}: {e}", f.path))?;
-        let counted = Counted { inner: resp.body_mut().as_reader(), done: 0, limit: f.gz_size, on: &|d| progress(&m.version, base + d, total) };
-        let mut gz = flate2::read::GzDecoder::new(counted);
+        let part = stage.join("dl").join(format!("{}.gz.part", f.path));
+        std::fs::create_dir_all(part.parent().ok_or("jalur berkas tidak valid")?).map_err(|e| e.to_string())?;
+        fetch_ranged(&agent, &f.url, &part, f.gz_size, &|d| progress(&m.version, base + d, total)).map_err(|e| format!("{}: {e}", f.path))?;
+        let mut gz = flate2::read::GzDecoder::new(std::fs::File::open(&part).map_err(|e| e.to_string())?);
         let mut out = std::fs::File::create(&dest).map_err(|e| e.to_string())?;
         let mut h = Sha256::new();
         let mut buf = vec![0u8; 1 << 16];
@@ -761,6 +765,8 @@ fn fetch_delta(m: &Manifest, dir: &Path, progress: &dyn Fn(&str, u64, u64)) -> R
             out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
         }
         drop(out);
+        drop(gz);
+        let _ = std::fs::remove_file(&part);
         if size != f.size || !hex_encode(&h.finalize()).eq_ignore_ascii_case(&f.sha256) {
             let _ = std::fs::remove_dir_all(&stage);
             return Err(format!("{} tidak cocok dengan manifes (SHA-256)", f.path));
@@ -768,31 +774,9 @@ fn fetch_delta(m: &Manifest, dir: &Path, progress: &dyn Fn(&str, u64, u64)) -> R
         base += f.gz_size;
         files.push(StagedFile { path: f.path.clone(), sha256: f.sha256.to_ascii_lowercase(), staged: dest });
     }
+    let _ = std::fs::remove_dir_all(stage.join("dl"));
     progress(&m.version, total, total);
     Ok(Pending { version: m.version.clone(), sha256: String::new(), installer: PathBuf::new(), files })
-}
-
-/// Pembaca yang menghitung bita terunduh (untuk progres) dan menolak melebihi ukuran aset.
-struct Counted<'a, R: Read> {
-    inner: R,
-    done: u64,
-    limit: u64,
-    on: &'a dyn Fn(u64),
-}
-
-impl<R: Read> Read for Counted<'_, R> {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let n = self.inner.read(buf)?;
-        let before = self.done;
-        self.done += n as u64;
-        if self.done > self.limit {
-            return Err(std::io::Error::other("aset melebihi ukuran manifes"));
-        }
-        if self.done / (1 << 20) != before / (1 << 20) || n == 0 {
-            (self.on)(self.done);
-        }
-        Ok(n)
-    }
 }
 
 /// Unduh installer penuh (dilewati bila berkas yang cocok sudah ada), lalu catat sebagai pembaruan tertunda.
@@ -813,39 +797,82 @@ fn fetch_full(m: &Manifest, have: Option<&Pending>, progress: &dyn Fn(&str, u64,
 
 fn download(agent: &ureq::Agent, m: &Manifest, dest: &Path, progress: &dyn Fn(&str, u64, u64)) -> Result<(), String> {
     let part = dest.with_extension("exe.part");
-    let mut resp = agent.get(&m.url).call().map_err(|e| format!("gagal mengunduh: {e}"))?;
-    let mut reader = resp.body_mut().as_reader();
-    let mut out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
-    let mut h = Sha256::new();
-    let mut buf = vec![0u8; 1 << 16];
-    let mut done = 0u64;
-    let mut last = 0u64;
-    progress(&m.version, 0, m.size);
-    loop {
-        let n = reader.read(&mut buf).map_err(|e| format!("unduhan terputus: {e}"))?;
-        if n == 0 {
-            break;
-        }
-        done += n as u64;
-        if done > m.size {
-            let _ = std::fs::remove_file(&part);
-            return Err("ukuran unduhan melebihi manifes".into());
-        }
-        h.update(&buf[..n]);
-        out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
-        if done - last >= 1 << 20 {
-            last = done;
-            progress(&m.version, done, m.size);
-        }
-    }
-    drop(out);
-    let sum = hex_encode(&h.finalize());
-    if done != m.size || !sum.eq_ignore_ascii_case(&m.sha256) {
+    fetch_ranged(agent, &m.url, &part, m.size, &|d| progress(&m.version, d, m.size))?;
+    if !sha256_file(&part).map_err(|e| e.to_string())?.eq_ignore_ascii_case(&m.sha256) {
         let _ = std::fs::remove_file(&part);
         return Err("installer terunduh tidak cocok dengan manifes (SHA-256)".into());
     }
     let _ = std::fs::remove_file(dest);
     std::fs::rename(&part, dest).map_err(|e| e.to_string())
+}
+
+/// Besar satu potongan unduhan. Batas waktu isi respons (120 dtk) berlaku per potongan, jadi 4 MB tetap lolos di
+/// koneksi ±35 KB/dtk; potongan kecil juga membuat unduhan bisa dilanjutkan setelah terputus.
+const CHUNK: u64 = 4 << 20;
+const CHUNK_TRIES: u32 = 5;
+
+/// Unduh `url` (berukuran `total`) ke `part` per potongan (HTTP Range), lanjutkan dari isi `part` yang sudah ada,
+/// dan coba ulang potongan yang gagal. `on` menerima jumlah bita yang sudah ada di `part`.
+fn fetch_ranged(agent: &ureq::Agent, url: &str, part: &Path, total: u64, on: &dyn Fn(u64)) -> Result<(), String> {
+    let mut done = std::fs::metadata(part).map(|m| m.len()).unwrap_or(0);
+    if done > total {
+        let _ = std::fs::remove_file(part);
+        done = 0;
+    }
+    let mut out = std::fs::OpenOptions::new().create(true).append(true).open(part).map_err(|e| e.to_string())?;
+    let mut buf = vec![0u8; 1 << 16];
+    let mut fails = 0u32;
+    on(done);
+    while done < total {
+        let end = (done + CHUNK).min(total) - 1;
+        let (got, res) = read_range(agent, url, done, end, &mut out, &mut buf, on);
+        done += got;
+        match res {
+            Ok(()) => fails = 0,
+            Err(e) => {
+                fails += 1;
+                if fails >= CHUNK_TRIES {
+                    return Err(format!("unduhan terputus: {e}"));
+                }
+                std::thread::sleep(Duration::from_secs(2 * fails as u64));
+            }
+        }
+    }
+    out.flush().map_err(|e| e.to_string())
+}
+
+/// Ambil bita `start..=end` dan tambahkan ke `out`. Mengembalikan bita yang sempat ditulis walau gagal di tengah,
+/// karena isinya tetap berurutan dan sah untuk dilanjutkan.
+fn read_range(agent: &ureq::Agent, url: &str, start: u64, end: u64, out: &mut std::fs::File, buf: &mut [u8], on: &dyn Fn(u64)) -> (u64, Result<(), String>) {
+    let want = end - start + 1;
+    let mut got = 0u64;
+    let res = (|| {
+        let mut resp = agent.get(url).header("Range", format!("bytes={start}-{end}")).call().map_err(|e| e.to_string())?;
+        if resp.status().as_u16() != 206 {
+            return Err(format!("server tidak mendukung unduhan bertahap (HTTP {})", resp.status().as_u16()));
+        }
+        let mut rd = resp.body_mut().as_reader();
+        loop {
+            let n = rd.read(buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            if got + n as u64 > want {
+                return Err("server mengirim lebih dari yang diminta".to_string());
+            }
+            out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+            let before = start + got;
+            got += n as u64;
+            if (start + got) / (1 << 20) != before / (1 << 20) {
+                on(start + got);
+            }
+        }
+        if got != want {
+            return Err("potongan terputus sebelum lengkap".to_string());
+        }
+        Ok(())
+    })();
+    (got, res)
 }
 
 #[cfg(test)]
@@ -975,5 +1002,66 @@ mod tests {
         let plan: Vec<String> = delta_plan(&m, &dir).into_iter().map(|f| f.path).collect();
         assert_eq!(plan, ["Zandor.exe", "resources/a.js"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Server HTTP tiruan yang melayani Range; permintaan pertama sengaja diputus di tengah potongan.
+    fn range_server(data: Vec<u8>) -> String {
+        use std::io::{BufRead, BufReader};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for (i, conn) in l.incoming().enumerate() {
+                let Ok(mut c) = conn else { continue };
+                let mut r = BufReader::new(c.try_clone().unwrap());
+                let mut range = None;
+                loop {
+                    let mut line = String::new();
+                    if r.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("range: bytes=") {
+                        let (a, b) = v.trim().split_once('-').unwrap();
+                        range = Some((a.parse::<usize>().unwrap(), b.parse::<usize>().unwrap()));
+                    }
+                }
+                let (a, b) = range.unwrap();
+                let body = &data[a..=b];
+                let head = format!("HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {a}-{b}/{}\r\n\r\n", body.len(), data.len());
+                let _ = c.write_all(head.as_bytes());
+                let send = if i == 0 { &body[..body.len() / 2] } else { body };
+                let _ = c.write_all(send);
+            }
+        });
+        format!("http://{addr}/f")
+    }
+
+    #[test]
+    fn unduh_bertahap_tahan_putus_dan_lanjut() {
+        let data: Vec<u8> = (0..(CHUNK as usize * 2 + 12345)).map(|i| (i * 31 % 251) as u8).collect();
+        let url = range_server(data.clone());
+        let dir = std::env::temp_dir().join(format!("zandor-range-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let part = dir.join("x.part");
+        // Sebagian sudah ada dari percobaan sebelumnya: harus dilanjutkan, bukan diulang.
+        std::fs::write(&part, &data[..1000]).unwrap();
+        let agent = ureq::Agent::config_builder().timeout_recv_body(Some(Duration::from_secs(10))).http_status_as_error(true).build().into();
+        fetch_ranged(&agent, &url, &part, data.len() as u64, &|_| {}).unwrap();
+        assert_eq!(std::fs::read(&part).unwrap(), data);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Jaringan sungguhan (GitHub, redirect ke CDN): `cargo test --offline unduh_github -- --ignored`.
+    #[test]
+    #[ignore]
+    fn unduh_github_bertahap() {
+        let part = std::env::temp_dir().join(format!("zandor-gh-{}.part", std::process::id()));
+        let _ = std::fs::remove_file(&part);
+        let url = "https://github.com/abdigunasetiawan/zandor/releases/download/v0.2.4/Zandor-Setup-0.2.4.exe";
+        fetch_ranged(&http(), url, &part, CHUNK * 2, &|_| {}).unwrap();
+        let head = std::fs::read(&part).unwrap();
+        assert_eq!(head.len() as u64, CHUNK * 2);
+        assert_eq!(&head[..2], b"MZ");
+        let _ = std::fs::remove_file(&part);
     }
 }
