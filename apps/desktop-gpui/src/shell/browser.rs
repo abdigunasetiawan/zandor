@@ -974,10 +974,15 @@ fn child_windows(hwnd: *mut core::ffi::c_void) -> Vec<*mut core::ffi::c_void> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindow, GW_CHILD, GW_HWNDNEXT};
     let mut out = vec![];
     // SAFETY: hanya membaca hierarki jendela milik proses ini.
-    let mut c = unsafe { GetWindow(hwnd, GW_CHILD) };
-    while !c.is_null() && out.len() < 16 {
-        out.push(c);
-        c = unsafe { GetWindow(c, GW_HWNDNEXT) };
+    // Semua turunan (anak, cucu, …): isi WebView2 berada beberapa tingkat di bawah jendela pembungkus.
+    let mut stack = vec![hwnd];
+    while let Some(p) = stack.pop() {
+        let mut c = unsafe { GetWindow(p, GW_CHILD) };
+        while !c.is_null() && out.len() < 32 {
+            out.push(c);
+            stack.push(c);
+            c = unsafe { GetWindow(c, GW_HWNDNEXT) };
+        }
     }
     out
 }
@@ -1048,12 +1053,10 @@ fn create_view(window: &impl raw_window_handle::HasWindowHandle, id: &str, url: 
 /// Scrollbar halaman web yang tipis dan modern (tanpa tombol panah, trek transparan, thumb membulat yang menebal
 /// saat di-hover) menggantikan scrollbar klasik Windows. Gaya halaman sendiri tetap menang bila lebih spesifik.
 const SCROLLBAR_JS: &str = r#"(() => {
+  // Gaya Zandor: tipis, tanpa panah, trek transparan, thumb abu netral. `scrollbar-color` (standar) dipaksa karena
+  // Chromium mengabaikan ::-webkit-scrollbar begitu halaman memakai properti standar itu.
   const css = `
-    ::-webkit-scrollbar { width: 10px; height: 10px; background: transparent; }
-    ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
-    ::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
-    ::-webkit-scrollbar-thumb { background: rgba(128,128,128,.45); border-radius: 999px; border: 3px solid transparent; background-clip: content-box; min-height: 32px; }
-    ::-webkit-scrollbar-thumb:hover { background: rgba(128,128,128,.7); border-width: 2px; background-clip: content-box; }
+    html, body, * { scrollbar-width: thin !important; scrollbar-color: rgba(140,140,140,.45) transparent !important; }
   `;
   const add = () => {
     if (document.getElementById('__zandor_scrollbar')) return;
