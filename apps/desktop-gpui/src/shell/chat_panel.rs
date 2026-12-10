@@ -139,6 +139,8 @@ pub struct ChatPanel {
     mem_settings: crate::core::mem::MemorySettings,
     models: Vec<crate::core::engine::ModelOption>,
     models_loaded: bool,
+    /// Nomor muat daftar model; muat ulang susulan dibatalkan bila ada muat yang lebih baru.
+    models_gen: u64,
     assist: composer_assist::AssistState,
     attach_menu: bool,
     voice_menu: bool,
@@ -368,6 +370,7 @@ impl ChatPanel {
             mem_settings: crate::core::mem::parse_settings(&super::memory_page::read(crate::core::mem::FILE_SETTINGS)),
             models: vec![],
             models_loaded: false,
+            models_gen: 0,
             assist: Default::default(),
             attach_menu: false,
             voice_menu: false,
@@ -569,10 +572,43 @@ impl ChatPanel {
         let api = self.store.read(cx).api().unwrap_or_else(crate::core::engine::EngineApi::offline);
         let offline = api.is_offline();
         self.models_loaded = true;
+        self.models_gen += 1;
+        let load_no = self.models_gen;
+        let api2 = api.clone();
         let task = cx.background_spawn(async move { api.list_models().unwrap_or_default() });
         cx.spawn(async move |this, cx| {
-            let list = task.await;
+            let mut list = task.await;
+            // Provider hasil login (sign in) dan kustom dimuat engine bertahap, kadang beberapa detik setelah engine siap:
+            // muat ulang sekali lagi agar daftar (dan cache untuk saat engine tidur) tidak tertinggal.
+            if !offline && !list.is_empty() {
+                let follow = this.clone();
+                cx.spawn(async move |cx| {
+                    cx.background_executor().timer(std::time::Duration::from_secs(8)).await;
+                    if follow.update(cx, |s, _| s.models_gen != load_no).unwrap_or(true) {
+                        return;
+                    }
+                    let again = cx.background_spawn(async move { api2.list_models().unwrap_or_default() }).await;
+                    follow
+                        .update(cx, |s, cx| {
+                            if s.models_gen == load_no && !again.is_empty() {
+                                let limits = again.iter().filter_map(|m| Some((format!("{}/{}", m.provider_id, m.model_id), m.context_limit?))).collect();
+                                s.chat.update(cx, |c, _| c.set_context_limits(limits));
+                                s.models = again;
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                })
+                .detach();
+            }
             this.update(cx, |s, cx| {
+                // Engine baru saja tidur: model engine yang sudah dimuat di sesi ini lebih lengkap daripada cache —
+                // pertahankan, dan ambil hanya model agent ACP dari daftar offline.
+                if offline && s.models.iter().any(|m| !crate::core::acp::is_acp_provider(&m.provider_id)) {
+                    let mut kept: Vec<_> = s.models.iter().filter(|m| !crate::core::acp::is_acp_provider(&m.provider_id)).cloned().collect();
+                    kept.extend(list.into_iter().filter(|m| crate::core::acp::is_acp_provider(&m.provider_id)));
+                    list = kept;
+                }
                 if s.chat.read(cx).model.is_none() {
                     let saved = crate::core::chat_store::read_pref("zandor.model");
                     // tersimpan → model chat bawaan (Pengaturan) → pertama kali: DeepSeek dari opencode → model pertama
