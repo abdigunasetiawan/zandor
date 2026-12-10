@@ -1289,8 +1289,10 @@ impl Render for BrowserPanel {
         let (trash2, vis2, low2) = (self.trash.clone(), self.visible_now.clone(), self.low.clone());
         let rgn2: Rc<RefCell<HashMap<String, (i32, i32, i32, u32, usize)>>> = self.rgn.clone();
         let corner_css = {
-            let c = gpui::Rgba::from(fr_color);
-            format!("rgb({},{},{})", (c.r * 255.).round(), (c.g * 255.).round(), (c.b * 255.).round())
+            // Warna bingkai ber-alpha digambar di atas latar panel (`bg`): campur dulu agar sama persis dengan bingkai.
+            let (c, base) = (gpui::Rgba::from(fr_color), gpui::Rgba::from(t.colors.bg));
+            let mix = |f: f32, b: f32| ((f * c.a + b * (1. - c.a)) * 255.).round();
+            format!("rgb({},{},{})", mix(c.r, base.r), mix(c.g, base.g), mix(c.b, base.b))
         };
         let (zoomed2, zmode) = (self.zoomed.clone(), self.zoom.clone());
         let (creating2, create_tx2, parent2) = (self.creating.clone(), self.create_tx.clone(), self.parent.clone());
