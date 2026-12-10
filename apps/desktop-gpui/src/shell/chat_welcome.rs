@@ -305,7 +305,8 @@ impl ChatPanel {
             .small(t)
             .child(folder);
         match (&project, &wctx) {
-            (None, _) => pill = pill.child(meta(String::new()).pr(t.space(2)).child(i.t("scope.chatHint"))),
+            // Chat tanpa project: cukup chip "Chat biasa" (penjelasannya di tooltip), tanpa teks keterangan.
+            (None, _) => {}
             (Some(_), None) => pill = pill.child(meta(String::new()).pr(t.space(2)).child(icon("git").size(IconSize::Sm)).child(i.t("scope.gitLoading"))),
             (Some(_), Some(w)) => {
                 let text = if !w.is_repo && !w.sub_repos.is_empty() {
