@@ -183,7 +183,11 @@ impl TerminalPanel {
     /// Jumlah terminal terbuka → lencana rel.
     fn publish_count(&self, cx: &mut Context<Self>) {
         let n = self.tabs.len();
-        super::layout::set_rail_counts(cx, |c| c.terminal = n);
+        let e = self.tabs.iter().filter(|t| t.remote.is_some()).count();
+        super::layout::set_rail_counts(cx, |c| {
+            c.terminal = n;
+            c.engine_terminal = e;
+        });
     }
 
     /// Ambil alih PTY engine yang masih hidup untuk konteks ini.
@@ -296,10 +300,12 @@ impl Render for TerminalPanel {
     fn render(&mut self, _w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.global::<Theme>().clone();
         let i = cx.global::<I18n>().clone();
-        if !ProjectStore::global(cx).read(cx).engine_ready {
+        let (key, cwd, name) = context(cx, &i);
+        // Terminal folder lokal tidak butuh engine (PTY lokal); hanya project remote yang menunggu engine.
+        let st = ProjectStore::global(cx).read(cx);
+        if !st.engine_ready && cwd.as_deref().is_none_or(|d| st.is_remote_dir(d)) {
             return notice(&t, i.t("tm.noEngine"));
         }
-        let (key, cwd, name) = context(cx, &i);
         let Some(cwd) = cwd.filter(|d| Path::new(d).is_dir()) else { return notice(&t, i.t("tm.noContext")) };
         if self.adopted.insert(key.clone()) {
             self.adopt(key.clone(), cwd.clone(), cx);

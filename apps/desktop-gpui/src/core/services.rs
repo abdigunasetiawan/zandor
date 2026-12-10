@@ -200,6 +200,7 @@ pub fn init(cx: &mut App) {
     cx.set_global(EngineHandle(status.clone()));
     super::usage_ledger::UsageStore::init(data.join("usage"), cx);
 
+    let projects_boot = projects.clone();
     let (tx, mut rx) = futures::channel::mpsc::unbounded::<EngineSnapshot>();
     manager.on_change(move |s| {
         let _ = tx.unbounded_send(s);
@@ -233,7 +234,17 @@ pub fn init(cx: &mut App) {
     })
     .detach();
 
-    manager.start(EnginePaths::new(&data, sidecar_path(), plugin_path()));
+    // B3: bila model terpilih agent ACP, engine tidak dinyalakan saat aplikasi dibuka. Ia menyala sendiri saat
+    // dibutuhkan (model OpenCode dipilih, sesi engine dibuka, aksi yang butuh engine).
+    let paths = EnginePaths::new(&data, sidecar_path(), plugin_path());
+    if acp_only(cx) {
+        eprintln!("[zandor] model terpilih agent ACP: engine OpenCode ditunda sampai dibutuhkan");
+        manager.start_dormant(paths);
+        // Daftar sesi dari simpanan + sesi lokal, tanpa menunggu engine.
+        projects_boot.update(cx, |p, cx| p.refresh_all(cx));
+    } else {
+        manager.start(paths);
+    }
     start_sleeper(cx);
 }
 
@@ -272,13 +283,38 @@ pub fn touch(cx: &mut App) {
     crate::shell::browser::unpark(cx);
 }
 
-/// Bangunkan engine yang tertidur. Dipanggil hanya oleh hal yang benar-benar butuh engine: mengetik, membuka/memilih
-/// sesi, mengirim pesan, tugas otomasi.
+/// Pengguna kembali bekerja (mengetik, berpindah halaman, memilih sesi): catat aktivitas dan bangunkan engine —
+/// kecuali bila yang dipakai hanya agent ACP (model terpilih agent ACP), karena itu tidak butuh OpenCode (B3).
+/// Aksi yang benar-benar butuh engine memakai [`wake_engine`] atau [`ready_api`].
 pub fn wake(cx: &mut App) {
+    cx.set_global(LastActivity(std::time::Instant::now()));
+    if !acp_only(cx) {
+        wake_engine(cx);
+    }
+}
+
+/// Bangunkan/nyalakan engine tanpa syarat.
+pub fn wake_engine(cx: &mut App) {
     cx.set_global(LastActivity(std::time::Instant::now()));
     if let Some(h) = cx.try_global::<EngineHandle>() {
         h.0.read(cx).manager.wake();
     }
+}
+
+/// Model terpilih di composer adalah agent ACP: Zandor bisa berjalan tanpa engine OpenCode.
+pub fn acp_only(cx: &App) -> bool {
+    super::chat_store::ChatStore::new_session_is_acp(cx)
+}
+
+/// Klien engine untuk aksi pada sesi `id`. Sesi lokal tanpa pendamping engine tidak butuh OpenCode: dipakai klien
+/// nyata bila engine kebetulan menyala, selain itu klien offline (engine tidak dibangunkan). Sesi lain = [`ready_api`].
+pub fn session_api(id: &str, cx: &App) -> gpui::Task<Result<EngineApi, String>> {
+    let local_only = super::local_sessions::is_local(id) && super::local_sessions::with(|x| x.get(id).is_some_and(|s| s.backing.is_none()));
+    if !local_only {
+        return ready_api(cx);
+    }
+    let info = EngineStatus::try_global(cx).and_then(|h| h.read(cx).state.info.clone());
+    gpui::Task::ready(Ok(info.map(EngineApi::new).unwrap_or_else(EngineApi::offline)))
 }
 
 /// Pekerjaan yang sedang berjalan: menahan engine tetap bangun dan menahan pemasangan pembaruan.
@@ -287,6 +323,9 @@ pub struct BusyWork {
     /// Sesi chat yang berjalan, antre, atau menunggu jawaban izin/pertanyaan.
     pub sessions: bool,
     pub terminals: usize,
+    /// Bagian yang memakai engine OpenCode (sesi engine yang berjalan, terminal PTY engine).
+    pub engine_sessions: bool,
+    pub engine_terminals: usize,
     pub automations: usize,
     pub jobs: usize,
 }
@@ -301,14 +340,18 @@ pub fn busy_work(cx: &App) -> BusyWork {
     BusyWork {
         sessions: super::chat_store::ChatStore::global(cx).read(cx).any_hot(),
         terminals: cx.try_global::<crate::shell::layout::RailCounts>().map_or(0, |r| r.terminal),
+        engine_terminals: cx.try_global::<crate::shell::layout::RailCounts>().map_or(0, |r| r.engine_terminal),
+        engine_sessions: super::chat_store::ChatStore::global(cx).read(cx).any_hot_engine(),
         automations: super::automation::AutomationStore::global(cx).read(cx).running.len(),
         jobs: super::acp::host::live_job_dirs(&app_data_dir().join("jobs")).len(),
     }
 }
 
-/// Engine masih dibutuhkan: sesi berjalan/antre, job agent hidup, terminal terbuka, atau otomasi sedang berjalan.
+/// Engine masih dibutuhkan: sesi engine berjalan/antre, job agent hidup, terminal PTY engine terbuka, atau otomasi
+/// sedang berjalan. Giliran agent ACP dan terminal lokal tidak menahan engine.
 fn engine_busy(cx: &App) -> bool {
-    busy_work(cx).any()
+    let b = busy_work(cx);
+    b.engine_sessions || b.engine_terminals > 0 || b.automations > 0 || b.jobs > 0
 }
 
 /// Halaman tur pengenalan sedang terbuka.

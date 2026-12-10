@@ -429,8 +429,17 @@ impl EngineManager {
         }
     }
 
+    /// Siapkan supervisor tanpa menyalakan engine (status "sleeping"); [`Self::wake`] menyalakannya saat dibutuhkan.
+    pub fn start_dormant(self: &Arc<Self>, paths: EnginePaths) {
+        self.start_inner(paths, false);
+    }
+
     /// Mulai thread supervisor dan jalankan engine.
     pub fn start(self: &Arc<Self>, paths: EnginePaths) {
+        self.start_inner(paths, true);
+    }
+
+    fn start_inner(self: &Arc<Self>, paths: EnginePaths, launch_now: bool) {
         let manager = self.clone();
         let (tx, rx) = mpsc::channel::<Msg>();
         *manager.tx.lock().unwrap() = Some(tx.clone());
@@ -533,8 +542,10 @@ impl EngineManager {
             let mut s = EngineSnapshot::new("error");
             s.error = Some(format!("gagal membuat thread supervisor: {e}"));
             manager.set(s);
+        } else if launch_now {
+            self.send(Msg::Start);
         } else {
-            manager.send(Msg::Start);
+            self.set(EngineSnapshot::new("sleeping"));
         }
     }
 }

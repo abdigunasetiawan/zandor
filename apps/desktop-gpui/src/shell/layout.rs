@@ -31,6 +31,8 @@ pub fn set_panel_shown(v: PanelShown, cx: &mut gpui::App) {
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub struct RailCounts {
     pub terminal: usize,
+    /// Terminal yang PTY-nya hidup di engine (menahan engine tetap bangun).
+    pub engine_terminal: usize,
     pub browser: usize,
     pub changes: usize,
 }

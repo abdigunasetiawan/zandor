@@ -565,7 +565,9 @@ impl ChatPanel {
         if self.models_loaded {
             return;
         }
-        let Some(api) = self.store.read(cx).api() else { return };
+        // Engine belum menyala: daftar model tersimpan + model agent ACP (klien offline), engine tidak dibangunkan.
+        let api = self.store.read(cx).api().unwrap_or_else(crate::core::engine::EngineApi::offline);
+        let offline = api.is_offline();
         self.models_loaded = true;
         let task = cx.background_spawn(async move { api.list_models().unwrap_or_default() });
         cx.spawn(async move |this, cx| {
@@ -586,7 +588,8 @@ impl ChatPanel {
                         s.chat.update(cx, |c, _| c.model = Some(r));
                     }
                 }
-                s.models_loaded = !list.is_empty();
+                // daftar dari klien offline dimuat ulang begitu engine menyala (pengamat `engine`)
+                s.models_loaded = !list.is_empty() && !offline;
                 // Engine mati → daftar kosong; pertahankan daftar terakhir agar picker tidak hilang.
                 if list.is_empty() && !s.models.is_empty() {
                     cx.notify();
@@ -752,10 +755,12 @@ impl ChatPanel {
             return;
         }
         // Engine tidur (hemat RAM): bangunkan, tunggu siap (maks 60 dtk), lalu kirim. Teks tetap di composer selama menunggu.
-        if self.engine.read(cx).state.status == "sleeping" || self.waking_send {
+        let cur_id = self.current(cx).map(|c| c.1);
+        let needs_engine = self.chat.read(cx).send_needs_engine(cur_id.as_deref(), cx);
+        if needs_engine && (self.engine.read(cx).state.status == "sleeping" || self.waking_send) {
             if !self.waking_send {
                 self.waking_send = true;
-                crate::core::services::wake(cx);
+                crate::core::services::wake_engine(cx);
                 cx.spawn(async move |this, cx| {
                     for _ in 0..240 {
                         cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
@@ -1425,7 +1430,7 @@ impl Render for ChatPanel {
             icon_button("chat-voice", glyph, tip)
                 .size(ControlSize::Sm)
                 .variant(variant)
-                .disabled(!ok || !engine_ready || loading)
+                .disabled(!ok || !(engine_ready || engine_sleeping) || loading)
                 .on_click(cx.listener(|s, _, w, cx| s.toggle_voice(w, cx)))
         };
         // Titik level mikrofon (hanya saat merekam): memudar saat hening, menyala saat ada suara.

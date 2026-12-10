@@ -17,7 +17,8 @@ pub struct ConnectionInfo {
     pub password: String,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct SessionInfo {
     pub id: String,
     pub title: String,
@@ -62,7 +63,8 @@ pub struct ModelExtra {
     pub values: Vec<(String, String)>,
 }
 
-#[derive(Clone, Debug, PartialEq, Default)]
+#[derive(Clone, Debug, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct ModelOption {
     pub provider_id: String,
     pub provider_name: String,
@@ -252,8 +254,19 @@ pub struct EngineApi {
 }
 
 const LOC: &str = "location%5Bdirectory%5D";
+/// Alamat penanda klien tanpa engine (tidak pernah dihubungi).
+const OFFLINE_URL: &str = "http://engine-off.invalid";
+pub const ENGINE_OFF: &str = "engine OpenCode belum menyala";
 
 impl EngineApi {
+    /// Klien tanpa engine (B3): engine OpenCode belum menyala. Semua panggilan HTTP gagal cepat; yang tidak butuh
+    /// engine (sesi lokal, agent ACP, daftar model tersimpan) tetap berjalan.
+    pub fn offline() -> Self {
+        Self::new(ConnectionInfo { url: OFFLINE_URL.into(), username: String::new(), password: String::new() })
+    }
+    pub fn is_offline(&self) -> bool {
+        self.info.url == OFFLINE_URL
+    }
     pub fn new(info: ConnectionInfo) -> Self {
         Self { auth: basic_auth_header(&info), info, agent: tls_agent(Some(Duration::from_secs(120)), false), routes: Default::default() }
     }
@@ -322,6 +335,9 @@ impl EngineApi {
     }
 
     fn call(&self, method: &str, url: &str, body: Option<Value>) -> Result<Value> {
+        if self.is_offline() && url.starts_with(OFFLINE_URL) {
+            return Err(EngineError(ENGINE_OFF.into()));
+        }
         let e = |x: ureq::Error| EngineError(format!("{method} {url}: {x}"));
         let auth = self.auth_for(url);
         let mut resp = match (method, body) {
@@ -630,6 +646,14 @@ impl EngineApi {
         Ok(last)
     }
     pub fn list_models(&self) -> Result<Vec<ModelOption>> {
+        let cache = super::services::app_data_dir().join("engine-models.json");
+        if self.is_offline() {
+            // Engine belum menyala: model engine dari daftar terakhir yang tersimpan, agar pemilih model tetap lengkap.
+            let mut out: Vec<ModelOption> = std::fs::read_to_string(&cache).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+            out.retain(|m| !super::acp::is_acp_provider(&m.provider_id));
+            out.extend(super::acp::host().models());
+            return Ok(out);
+        }
         let providers: Vec<Value> = arr(self.get("/api/provider", None, &[]).unwrap_or(Value::Null));
         let pname = |id: &str| providers.iter().find(|p| sv(p, "id") == id).map(|p| sv(p, "name")).filter(|n| !n.is_empty()).unwrap_or_else(|| id.to_string());
         let mut out = Vec::new();
@@ -662,6 +686,9 @@ impl EngineApi {
         }
         // Build publik tidak menawarkan model gratis opencode (Syarat Layanan opencode, lihat core::channel).
         out.retain(super::channel::model_allowed);
+        if !out.is_empty() && !self.is_remote_dir("") {
+            let _ = std::fs::write(&cache, serde_json::to_string(&out).unwrap_or_default());
+        }
         // Model agent CLI (ACP) yang diaktifkan pengguna: memakai login langganan CLI masing-masing.
         out.extend(super::acp::host().models());
         Ok(out)
@@ -714,12 +741,14 @@ impl EngineApi {
         Ok(msgs)
     }
     pub fn list_permissions(&self, dir: &str) -> Result<Vec<PermissionRequest>> {
-        let mut v: Vec<PermissionRequest> = local_view(arr(self.get("/api/permission/request", Some(dir), &[])?)).iter().filter_map(|p| to_permission(&super::v2::permission_v1(p))).collect();
+        let engine = if self.is_offline() { Vec::new() } else { arr(self.get("/api/permission/request", Some(dir), &[])?) };
+        let mut v: Vec<PermissionRequest> = local_view(engine).iter().filter_map(|p| to_permission(&super::v2::permission_v1(p))).collect();
         v.extend(super::acp::host().permissions(dir));
         Ok(v)
     }
     pub fn list_questions(&self, dir: &str) -> Result<Vec<QuestionRequest>> {
-        let mut v: Vec<QuestionRequest> = local_view(arr(self.get("/api/form", Some(dir), &[])?)).iter().filter_map(|f| to_question(&super::v2::form_v1(f))).collect();
+        let engine = if self.is_offline() { Vec::new() } else { arr(self.get("/api/form", Some(dir), &[])?) };
+        let mut v: Vec<QuestionRequest> = local_view(engine).iter().filter_map(|f| to_question(&super::v2::form_v1(f))).collect();
         v.extend(super::acp::host().questions());
         Ok(v)
     }
@@ -1324,6 +1353,10 @@ impl EngineApi {
         // Event agent ACP untuk direktori ini lewat jalur yang sama.
         let on_event: Arc<dyn Fn(EngineEvent) + Send + Sync> = Arc::new(on_event);
         super::acp::host().subscribe(dir, stop.clone(), on_event.clone());
+        if self.is_offline() {
+            // Tanpa engine hanya event agent ACP; langganan dipasang ulang dengan klien nyata saat engine menyala.
+            return stop;
+        }
         let url = self.url_with("/api/event", Some(dir), false, &[]);
         let auth = self.target(Some(dir)).1;
         let dir = dir.to_string();
@@ -1393,6 +1426,14 @@ mod tests {
         assert_eq!(v["properties"]["info"]["id"], "zses_lokal");
         assert_eq!(v["properties"]["info"]["title"], "ses_eng!", "hanya nilai utuh yang diganti");
         assert_eq!(v["list"], json!(["zses_lokal", "ses_lain"]));
+    }
+    #[test]
+    fn klien_offline_gagal_cepat_tanpa_jaringan() {
+        let api = EngineApi::offline();
+        assert!(api.is_offline());
+        assert_eq!(api.health().unwrap_err().0, ENGINE_OFF);
+        assert!(api.list_permissions("C:\\x").is_ok(), "izin tanpa engine = hanya izin agent ACP");
+        assert!(!EngineApi::new(ConnectionInfo { url: "http://127.0.0.1:1".into(), username: "u".into(), password: "p".into() }).is_offline());
     }
     #[test]
     fn judul_bawaan() {

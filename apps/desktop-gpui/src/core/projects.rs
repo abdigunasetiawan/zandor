@@ -525,7 +525,13 @@ impl ProjectStore {
 
     /// Muat sesi satu kelompok; respons basi dibuang.
     pub fn refresh(&mut self, key: &str, cx: &mut Context<Self>) {
-        let (Some(dir), Some(api)) = (self.directory_of(key), self.api.clone()) else { return };
+        let Some(dir) = self.directory_of(key) else { return };
+        // Engine belum menyala (B3): daftar sesi engine terakhir yang tersimpan + sesi lokal; engine tidak dibangunkan.
+        let offline = self.api.is_none();
+        if offline && self.projects.iter().any(|p| p.id == key && p.engine.is_some()) {
+            return;
+        }
+        let api = self.api.clone().unwrap_or_else(EngineApi::offline);
         let seq = self.request_seq.get(key).copied().unwrap_or(0) + 1;
         self.request_seq.insert(key.into(), seq);
         let entry = self.sessions.entry(key.into()).or_default();
@@ -536,57 +542,26 @@ impl ProjectStore {
         let chats = self.host.chats.clone();
         let legacy_chats = self.host.legacy_chats.clone();
         let is_chat = key == CHAT_KEY;
+        let cache_key = key.clone();
         let task = cx.background_spawn(async move {
-            if !is_chat {
-                return api.list_sessions(&dir).map_err(|e| e.0);
-            }
-            // Chat: folder Chat itu sendiri + semua folder sesi di bawahnya; folder gagal diabaikan selama ada yang berhasil.
-            let mut dirs = vec![dir.clone()];
-            let mut push = |s: String| {
-                if !dirs.contains(&s) {
-                    dirs.push(s);
-                }
-            };
-            if let Some(l) = &legacy_chats {
-                push(normalize_path(&l.to_string_lossy()));
-            }
-            for p in crate::files::chat_folder_list(&chats) {
-                push(p.to_string_lossy().into_owned());
-                if let (Some(l), Some(name)) = (&legacy_chats, p.file_name()) {
-                    push(l.join(name).to_string_lossy().into_owned());
-                }
-            }
-            // Satu permintaan global lalu disaring ke folder Chat: memanggil `/session` per folder membuat engine
-            // menahan satu instance (±50 MB) untuk setiap folder chat. Cara lama tetap jadi cadangan.
-            if let Ok(all) = api.list_all_sessions() {
+            if offline {
+                let dirs = if is_chat { chat_session_dirs(&dir, &chats, &legacy_chats) } else { vec![dir.clone()] };
                 let keys: std::collections::HashSet<String> = dirs.iter().map(|d| path_key(d)).collect();
-                return Ok(all.into_iter().filter(|s| keys.contains(&path_key(&s.directory))).collect());
+                let mut out = session_cache_read(&cache_key);
+                out.retain(|s| !super::local_sessions::is_local(&s.id));
+                out.extend(super::local_sessions::with(|x| x.list(None)).into_iter().filter(|s| keys.contains(&path_key(&s.directory)) || !is_chat && path_key(&s.directory) == path_key(&dir)));
+                return Ok(out);
             }
-            let mut out: Vec<SessionInfo> = Vec::new();
-            let mut first_err = None;
-            let mut ok = 0;
-            for d in dirs {
-                match api.list_sessions(&d) {
-                    Ok(list) => {
-                        ok += 1;
-                        for s in list {
-                            if !out.iter().any(|x| x.id == s.id) {
-                                out.push(s);
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        first_err.get_or_insert(e.0);
-                    }
-                }
+            let res = if !is_chat { api.list_sessions(&dir).map_err(|e| e.0) } else { list_chat_sessions(&api, &dir, &chats, &legacy_chats) };
+            if let Ok(list) = &res {
+                session_cache_write(&cache_key, list);
             }
-            if ok == 0 {
-                if let Some(e) = first_err {
-                    return Err(e);
-                }
-            }
-            Ok(out)
+            res
         });
+        Self::finish_refresh(key, seq, task, cx);
+    }
+
+    fn finish_refresh(key: String, seq: u64, task: Task<Result<Vec<SessionInfo>, String>>, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let res = task.await;
             this.update(cx, |s, cx| {
@@ -601,7 +576,10 @@ impl ProjectStore {
                         entry.items = items;
                         entry.error = None;
                         s.drop_stale_selection();
-                        s.sweep_empty(&key, cx);
+                        // Tanpa engine, sesi engine kosong tidak bisa dipastikan: penyapuan menunggu engine menyala.
+                        if s.api.is_some() {
+                            s.sweep_empty(&key, cx);
+                        }
                     }
                     Err(e) => {
                         entry.status = LoadStatus::Error;
@@ -988,7 +966,6 @@ impl ProjectStore {
     /// Buat sesi baru (async). `select=false` tidak memindahkan fokus.
     pub fn create_session(&mut self, key: &str, title: Option<String>, select: bool, cx: &mut Context<Self>) -> Task<Result<SessionInfo, String>> {
         let hint = self.next_folder_title.take();
-        let api = super::services::ready_api(cx);
         let Some(mut dir) = self.directory_of(key) else {
             return Task::ready(Err(if key == CHAT_KEY { "direktori Chat belum tersedia" } else { "project tidak ditemukan" }.into()));
         };
@@ -1000,8 +977,10 @@ impl ProjectStore {
             }
         }
         let key = key.to_string();
-        // Sesi yang dimulai dengan agent ACP dicatat Zandor sendiri, tidak di engine (lihat `local_sessions`).
+        // Sesi yang dimulai dengan agent ACP dicatat Zandor sendiri, tidak di engine (lihat `local_sessions`), dan
+        // tidak membangunkan engine.
         let local = super::chat_store::ChatStore::new_session_is_acp(cx);
+        let api = if local && !self.is_remote_dir(&dir) { Task::ready(Ok(self.api.clone().unwrap_or_else(EngineApi::offline))) } else { super::services::ready_api(cx) };
         let work = cx.background_spawn(async move {
             let api = api.await?;
             if local { api.create_local_session(&dir, title.as_deref(), None) } else { api.create_session(&dir, title.as_deref()) }.map_err(|e| e.0)
@@ -1031,7 +1010,7 @@ impl ProjectStore {
             return;
         }
         let Some(dir) = self.dir_for_session(key, session_id) else { return };
-        let api = super::services::ready_api(cx);
+        let api = super::services::session_api(session_id, cx);
         // nama dari pengguna: penamaan otomatis berhenti untuk sesi ini (juga event `session.updated` susulannya)
         self.user_titled.insert(session_id.to_string());
         let (key, sid) = (key.to_string(), session_id.to_string());
@@ -1073,7 +1052,7 @@ impl ProjectStore {
 
     pub fn delete_session(&mut self, key: &str, session_id: &str, cx: &mut Context<Self>) {
         let Some(dir) = self.dir_for_session(key, session_id) else { return };
-        let api = super::services::ready_api(cx);
+        let api = super::services::session_api(session_id, cx);
         let (key, sid) = (key.to_string(), session_id.to_string());
         let chats = self.host.chats.clone();
         let chat_dir = self.chat_dir.clone();
@@ -1151,6 +1130,87 @@ impl ProjectStore {
         let project = self.projects.iter().find(|p| p.id == key).cloned();
         Some((key, session, project))
     }
+}
+
+/// Folder yang memuat sesi Chat: folder Chat itu sendiri, jalur legacy, dan semua subfolder sesi `chat-*`.
+fn chat_session_dirs(dir: &str, chats: &std::path::Path, legacy_chats: &Option<std::path::PathBuf>) -> Vec<String> {
+    let mut dirs = vec![dir.to_string()];
+    let mut push = |s: String| {
+        if !dirs.contains(&s) {
+            dirs.push(s);
+        }
+    };
+    if let Some(l) = legacy_chats {
+        push(normalize_path(&l.to_string_lossy()));
+    }
+    for p in crate::files::chat_folder_list(chats) {
+        push(p.to_string_lossy().into_owned());
+        if let (Some(l), Some(name)) = (legacy_chats, p.file_name()) {
+            push(l.join(name).to_string_lossy().into_owned());
+        }
+    }
+    dirs
+}
+
+/// Sesi Chat dari engine. Satu permintaan global lalu disaring ke folder Chat: memanggil `/session` per folder membuat
+/// engine menahan satu instance (±50 MB) untuk setiap folder chat. Cara lama (per folder) tetap jadi cadangan;
+/// folder gagal diabaikan selama ada yang berhasil.
+fn list_chat_sessions(api: &EngineApi, dir: &str, chats: &std::path::Path, legacy_chats: &Option<std::path::PathBuf>) -> Result<Vec<SessionInfo>, String> {
+    let dirs = chat_session_dirs(dir, chats, legacy_chats);
+    if let Ok(all) = api.list_all_sessions() {
+        let keys: std::collections::HashSet<String> = dirs.iter().map(|d| path_key(d)).collect();
+        return Ok(all.into_iter().filter(|s| keys.contains(&path_key(&s.directory))).collect());
+    }
+    let mut out: Vec<SessionInfo> = Vec::new();
+    let mut first_err = None;
+    let mut ok = 0;
+    for d in dirs {
+        match api.list_sessions(&d) {
+            Ok(list) => {
+                ok += 1;
+                for s in list {
+                    if !out.iter().any(|x| x.id == s.id) {
+                        out.push(s);
+                    }
+                }
+            }
+            Err(e) => {
+                first_err.get_or_insert(e.0);
+            }
+        }
+    }
+    if ok == 0 {
+        if let Some(e) = first_err {
+            return Err(e);
+        }
+    }
+    Ok(out)
+}
+
+/// Daftar sesi terakhir per kelompok (project/Chat) yang dibaca dari engine, untuk ditampilkan selagi engine belum
+/// menyala (B3). Berkas: `<data>/sessions/engine-cache.json`.
+fn session_cache_path() -> std::path::PathBuf {
+    super::services::app_data_dir().join("sessions").join("engine-cache.json")
+}
+
+fn session_cache_all() -> HashMap<String, Vec<SessionInfo>> {
+    std::fs::read_to_string(session_cache_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+fn session_cache_read(key: &str) -> Vec<SessionInfo> {
+    session_cache_all().remove(key).unwrap_or_default()
+}
+
+fn session_cache_write(key: &str, list: &[SessionInfo]) {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _g = LOCK.lock();
+    let mut all = session_cache_all();
+    all.insert(key.to_string(), list.to_vec());
+    let p = session_cache_path();
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let _ = std::fs::write(p, serde_json::to_string(&all).unwrap_or_default());
 }
 
 #[cfg(test)]

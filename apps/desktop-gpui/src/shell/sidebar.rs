@@ -827,7 +827,7 @@ fn note(t: &Theme, text: String) -> AnyElement {
 fn sessions_list(cx: &Ctx, key: &str, st: Option<&SessionsState>, engine_ready: bool) -> Vec<AnyElement> {
     let t = cx.t;
     // Engine tidur/memulai: daftar terakhir tetap ditampilkan (bukan "menunggu engine") bila sudah pernah dimuat.
-    if !engine_ready && st.is_none_or(|s| s.items.is_empty()) {
+    if !engine_ready && st.is_none_or(|s| s.items.is_empty() && s.status != LoadStatus::Ready) {
         return vec![note(t, cx.i.t("sb.engineWait"))];
     }
     let Some(st) = st else { return vec![note(t, cx.i.t("sb.loading"))] };

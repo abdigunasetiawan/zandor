@@ -349,6 +349,19 @@ impl ChatStore {
         self.sessions.keys().any(|s| self.session_hot(s)) || self.queues.values().any(|q| !q.is_empty())
     }
 
+    /// Seperti [`Self::any_hot`], hanya sesi yang sedang memakai engine OpenCode: giliran agent ACP berjalan langsung
+    /// ke agent, dan sesi lokal tanpa pendamping engine tidak pernah menyentuh engine.
+    pub fn any_hot_engine(&self) -> bool {
+        let acp = super::acp::host();
+        let engine_free = |sid: &str| acp.busy(sid) || super::local_sessions::is_local(sid) && super::local_sessions::with(|x| x.get(sid).is_some_and(|s| s.backing.is_none()));
+        self.sessions.keys().any(|s| self.session_hot(s) && !engine_free(s)) || self.queues.iter().any(|(s, q)| !q.is_empty() && !engine_free(s))
+    }
+
+    /// Klien engine, atau klien offline bila engine belum menyala (untuk sesi lokal dan agent ACP).
+    fn api_or_offline(&self) -> EngineApi {
+        self.api.clone().unwrap_or_else(EngineApi::offline)
+    }
+
     fn session_hot(&self, sid: &str) -> bool {
         self.sessions.get(sid).is_some_and(|s| s.busy() || !s.permissions.is_empty() || !s.questions.is_empty())
             || self.queues.get(sid).is_some_and(|q| !q.is_empty())
@@ -541,7 +554,26 @@ impl ChatStore {
 
     /// Model global (pilihan composer) adalah agent ACP: sesi baru dibuat sebagai sesi lokal milik Zandor (B1).
     pub fn new_session_is_acp(cx: &App) -> bool {
-        cx.try_global::<ChatHandle>().is_some_and(|h| h.0.read(cx).model.as_ref().is_some_and(|m| super::acp::is_acp_provider(&m.provider_id)))
+        let Some(h) = cx.try_global::<ChatHandle>() else { return false };
+        match h.0.read(cx).model.as_ref() {
+            Some(m) => super::acp::is_acp_provider(&m.provider_id),
+            // Daftar model belum dimuat (mis. saat aplikasi baru dibuka): pakai model tersimpan terakhir.
+            None => {
+                static SAVED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                *SAVED.get_or_init(|| read_pref("zandor.model").is_some_and(|k| k.split('/').next().is_some_and(super::acp::is_acp_provider)))
+            }
+        }
+    }
+
+    /// Mengirim ke sesi `id` (None = sesi baru) butuh engine OpenCode? Tidak, bila modelnya agent ACP dan sesinya
+    /// sesi lokal tanpa pendamping engine (atau sesi baru, yang akan dibuat lokal).
+    pub fn send_needs_engine(&self, id: Option<&str>, cx: &App) -> bool {
+        let acp_model = match id {
+            Some(id) => self.effective_model(id).0.is_some_and(|m| super::acp::is_acp_provider(&m.provider_id)),
+            None => Self::new_session_is_acp(cx),
+        };
+        let local = id.is_none_or(|id| super::local_sessions::is_local(id) && super::local_sessions::with(|x| x.get(id).is_some_and(|s| s.backing.is_none())));
+        !(acp_model && local)
     }
 
     /// Klien engine saat ini (bila engine sudah siap).
@@ -638,7 +670,8 @@ impl ChatStore {
         }
         self.released.clear();
         self.api = api;
-        if self.api.is_some() {
+        // Engine tidur/mati: langganan dipasang ulang dengan klien offline agar event agent ACP tetap masuk.
+        {
             let opened: Vec<(String, String)> = self.dirs.iter().map(|(a, b)| (a.clone(), b.clone())).collect();
             for (id, dir) in opened {
                 self.open(&dir, &id, cx);
@@ -648,7 +681,8 @@ impl ChatStore {
     }
 
     fn ensure_sub(&mut self, dir: &str) {
-        let Some(api) = &self.api else { return };
+        // Tanpa engine tetap berlangganan event agent ACP (klien offline); dipasang ulang saat engine menyala.
+        let api = &self.api_or_offline();
         self.seen.insert(dir.to_string(), Instant::now());
         if self.subs.contains_key(dir) {
             return;
@@ -672,8 +706,8 @@ impl ChatStore {
     pub fn open(&mut self, dir: &str, id: &str, cx: &mut Context<Self>) {
         // Sesi yang belum pernah dibuka butuh engine. Pembukaan ulang (mis. tiap ProjectStore berubah) tidak
         // membangunkan, agar engine yang baru tertidur tidak langsung terbangun lagi.
-        if !self.dirs.contains_key(id) {
-            super::services::wake(cx);
+        if !self.dirs.contains_key(id) && !super::local_sessions::is_local(id) {
+            super::services::wake_engine(cx);
         }
         self.dirs.insert(id.to_string(), dir.to_string());
         self.sessions.entry(id.to_string()).or_insert_with(|| ChatState::new(id));
@@ -693,7 +727,9 @@ impl ChatStore {
     }
 
     fn load(&mut self, id: &str, cx: &mut Context<Self>) {
-        let (Some(api), Some(dir)) = (self.api.clone(), self.dirs.get(id).cloned()) else { return };
+        // Sesi lokal dimuat tanpa engine; sesi engine menunggu engine menyala (`set_api` memuat ulang).
+        let api = if super::local_sessions::is_local(id) { Some(self.api_or_offline()) } else { self.api.clone() };
+        let (Some(api), Some(dir)) = (api, self.dirs.get(id).cloned()) else { return };
         let id = id.to_string();
         let task = cx.background_spawn({
             let id = id.clone();
@@ -729,17 +765,30 @@ impl ChatStore {
         .detach();
     }
 
-    fn bg(&mut self, id: &str, cx: &mut Context<Self>, f: impl FnOnce(&EngineApi, &str) -> Result<(), super::engine::EngineError> + Send + 'static) {
+    fn bg(&mut self, id: &str, cx: &mut Context<Self>, f: impl Fn(&EngineApi, &str) -> Result<(), super::engine::EngineError> + Send + Sync + 'static) {
         let Some(dir) = self.dirs.get(id).cloned() else { return };
         // Folder yang sempat dilepas karena menganggur: langganan dipasang lagi sebelum aksi dikirim. Saat engine tidur,
         // langganan dipasang ulang oleh `set_api` begitu engine bangun.
         self.ensure_sub(&dir);
-        // Engine tidur dibangunkan dulu; aksi baru dikirim setelah siap.
-        let api = super::services::ready_api(cx);
+        // Engine tidur dibangunkan dulu; aksi baru dikirim setelah siap. Sesi lokal milik agent ACP tidak butuh engine.
+        let api = super::services::session_api(id, cx);
         let id = id.to_string();
+        let f = std::sync::Arc::new(f);
         cx.spawn(async move |this, cx| {
             let res = match api.await {
-                Ok(api) => cx.background_spawn(async move { f(&api, &dir) }).await,
+                Ok(api) => {
+                    let offline = api.is_offline();
+                    let (f1, d1) = (f.clone(), dir.clone());
+                    let r = cx.background_spawn(async move { f1(&api, &d1) }).await;
+                    // Aksi ternyata butuh engine (mis. sesi lokal pindah ke model OpenCode): nyalakan lalu ulangi.
+                    match r {
+                        Err(e) if offline && e.0 == super::engine::ENGINE_OFF => match cx.update(|cx| super::services::ready_api(cx)).await {
+                            Ok(api) => cx.background_spawn(async move { f(&api, &dir) }).await,
+                            Err(e) => Err(super::engine::EngineError(e)),
+                        },
+                        r => r,
+                    }
+                }
                 Err(e) => Err(super::engine::EngineError(e)),
             };
             if let Err(e) = res {
@@ -973,7 +1022,7 @@ impl ChatStore {
         f: impl FnOnce(&EngineApi, &str) -> Result<T, super::engine::EngineError> + Send + 'static,
     ) -> gpui::Task<Result<T, String>> {
         let Some(dir) = self.dirs.get(id).cloned() else { return gpui::Task::ready(Err("sesi belum dimuat".into())) };
-        let api = super::services::ready_api(cx);
+        let api = super::services::session_api(id, cx);
         cx.background_spawn(async move {
             let api = api.await?;
             f(&api, &dir).map_err(|e| e.0)
@@ -1101,7 +1150,7 @@ impl ChatStore {
         }
         let sid = id.to_string();
         let (model, variant) = self.effective_model(id);
-        self.bg(id, cx, move |api, dir| api.send_prompt_with(dir, &sid, &visible, model.as_ref(), variant.as_deref(), &[], &[note]));
+        self.bg(id, cx, move |api, dir| api.send_prompt_with(dir, &sid, &visible, model.as_ref(), variant.as_deref(), &[], std::slice::from_ref(&note)));
         cx.notify();
         Ok(())
     }
@@ -1109,7 +1158,7 @@ impl ChatStore {
     /// Cabang baru dari pesan ini (port fork).
     pub fn fork(&self, id: &str, message_id: &str, cx: &mut Context<Self>) -> gpui::Task<Result<super::engine::SessionInfo, String>> {
         let Some(dir) = self.dirs.get(id).cloned() else { return gpui::Task::ready(Err("sesi belum dimuat".into())) };
-        let api = super::services::ready_api(cx);
+        let api = super::services::session_api(id, cx);
         let (sid, mid) = (id.to_string(), message_id.to_string());
         cx.background_spawn(async move { api.await?.fork(&dir, &sid, Some(&mid)).map_err(|e| e.0) })
     }
@@ -1156,7 +1205,7 @@ impl ChatStore {
     /// Daftar berkas yang akan terpengaruh bila sesi diputar balik ke `message_id` (diff tiap giliran sejak pesan itu).
     pub fn rewind_preview(&self, id: &str, message_id: &str, cx: &mut Context<Self>) -> gpui::Task<Result<Vec<super::rewind::FileChange>, String>> {
         let Some(dir) = self.dirs.get(id).cloned() else { return gpui::Task::ready(Err("sesi belum dimuat".into())) };
-        let api = super::services::ready_api(cx);
+        let api = super::services::session_api(id, cx);
         let turns: Vec<String> = self
             .sessions
             .get(id)
@@ -1182,7 +1231,7 @@ impl ChatStore {
     pub fn rewind(&mut self, id: &str, message_id: &str, mode: super::rewind::RewindMode, changes: Vec<super::rewind::FileChange>, cx: &mut Context<Self>) -> gpui::Task<Result<Option<String>, String>> {
         use super::rewind::RewindMode;
         let Some(dir) = self.dirs.get(id).cloned() else { return gpui::Task::ready(Err("sesi belum dimuat".into())) };
-        let api = super::services::ready_api(cx);
+        let api = super::services::session_api(id, cx);
         let Some(st) = self.sessions.get(id) else { return gpui::Task::ready(Err("sesi tidak ditemukan".into())) };
         if st.busy() {
             return gpui::Task::ready(Err("hentikan sesi sebelum rewind".into()));
@@ -1503,8 +1552,8 @@ impl ChatStore {
             st.questions.retain(|q| q.id != req);
         }
         let req = req.to_string();
-        self.bg(id, cx, move |api, dir| match answers {
-            Some(a) => api.reply_question(dir, &req, a),
+        self.bg(id, cx, move |api, dir| match &answers {
+            Some(a) => api.reply_question(dir, &req, a.clone()),
             None => api.reject_question(dir, &req),
         });
         cx.notify();
