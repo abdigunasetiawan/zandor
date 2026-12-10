@@ -1227,7 +1227,7 @@ impl Render for BrowserPanel {
                     LAST_OVERLAY_MS.store(now_ms + 1, std::sync::atomic::Ordering::Relaxed);
                 }
                 let last = LAST_OVERLAY_MS.load(std::sync::atomic::Ordering::Relaxed);
-                let modal = crate::ui::modal_open();
+                let modal = crate::ui::modal_open() || crate::ui::covered();
                 let overlay = modal || (last != 0 && now_ms < last - 1 + OVERLAY_HOLD_MS);
                 if overlay {
                     // periksa lagi tiap frame sampai overlay tertutup (view bisa di-cache)

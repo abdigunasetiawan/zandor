@@ -76,6 +76,18 @@ impl Drop for ModalGuard {
     }
 }
 
+static COVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Lapisan layar penuh non-dialog (modal Pengaturan) menutupi workspace: webview native disembunyikan selama aktif.
+/// Terpisah dari `ModalGuard` agar Esc tetap menutup Pengaturan.
+pub fn set_cover(on: bool) {
+    COVER.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn covered() -> bool {
+    COVER.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn modal_open() -> bool {
     MODALS.load(std::sync::atomic::Ordering::Relaxed) > 0
 }

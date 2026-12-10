@@ -761,6 +761,8 @@ impl Render for Root {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.global::<Theme>().clone();
         let route = self.app.read(cx).current().to_string();
+        // Modal Pengaturan menutupi workspace: webview Browser (native, di atas UI) harus disembunyikan.
+        crate::ui::set_cover(is_settings_modal(&route));
         if !(route == "/" || route.is_empty()) {
             super::layout::set_panel_shown(super::layout::PanelShown::default(), cx);
         }
