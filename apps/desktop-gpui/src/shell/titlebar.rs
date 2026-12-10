@@ -248,13 +248,19 @@ impl TitleBar {
     }
 }
 
+/// Rute yang tampil sebagai modal Pengaturan di atas ruang kerja.
+pub(crate) fn is_settings_modal(route: &str) -> bool {
+    matches!(route, "/settings" | "/appearance" | "/memory" | "/automation") || route.starts_with("/settings/")
+}
+
 impl Render for TitleBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.global::<Theme>().clone();
         let route = self.app.read(cx).current().to_string();
         let i18n = cx.global::<I18n>();
         let on_settings = route.starts_with("/settings");
-        let full_page = on_settings || matches!(route.as_str(), "/appearance" | "/memory" | "/automation" | "/design-system" | "/screens" | "/labs");
+        let modal = is_settings_modal(&route);
+        let full_page = modal || matches!(route.as_str(), "/design-system" | "/screens" | "/labs");
         let bar = div()
             .flex()
             .flex_none()
@@ -263,7 +269,8 @@ impl Render for TitleBar {
             .h(t.rem(rem::TITLEBAR_HEIGHT))
             .pl(t.space(2))
             .text_color(t.colors.fg)
-            .when(full_page, |d| d.bg(t.colors.bg).border_b_1().border_color(t.colors.border_soft));
+            // Saat modal Pengaturan terbuka, top bar menyatu dengan ruang kerja di belakang backdrop.
+            .when(full_page && !modal, |d| d.bg(t.colors.bg).border_b_1().border_color(t.colors.border_soft));
 
         // Onboarding: hanya area seret + kontrol jendela.
         if route.trim_end_matches('/') == "/welcome" {
@@ -390,7 +397,9 @@ impl Render for TitleBar {
                     }),
             );
 
-        bar.relative().child(nav).child(menus).child(drag).child(tools).child(controls).child(center).into_any_element()
+        // Peredup tanpa `occlude`, jadi tombol jendela dan area seret tetap berfungsi.
+        let dim = modal.then(|| div().absolute().inset_0().bg(t.colors.backdrop));
+        bar.relative().child(nav).child(menus).child(drag).child(tools).child(controls).child(center).children(dim).into_any_element()
     }
 }
 

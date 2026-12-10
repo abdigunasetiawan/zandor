@@ -1,7 +1,7 @@
 //! Akar aplikasi — port App.tsx: top bar + isi sesuai rute + toast.
 use super::layout::{PanelContent, ShellLayout};
 use super::state::{AppState, PanelId};
-use super::titlebar::TitleBar;
+use super::titlebar::{is_settings_modal, TitleBar};
 use crate::i18n::{I18n, Locale};
 use crate::theme::{rem, step_scale, Theme, ThemeMode};
 use crate::ui::Toasts;
@@ -766,7 +766,7 @@ impl Render for Root {
         }
         let content: gpui::AnyElement = if route == "/" || route.is_empty() {
             self.layout.clone().into_any_element()
-        } else if route == "/settings" || route == "/appearance" || route == "/memory" || route == "/automation" || route.starts_with("/settings/") {
+        } else if is_settings_modal(&route) {
             // v2: Pengaturan = modal melayang di atas ruang kerja (backdrop pudar, Esc/klik luar menutup).
             settings_modal(&t, self.layout.clone().into_any_element(), self.settings_page.clone().into_any_element(), self.app.clone())
         } else if route == "/design-system" {
@@ -807,7 +807,7 @@ impl Render for Root {
                 } else if e.keystroke.key == "escape" && r.palette.is_none() && r.gsearch.is_none() && !crate::ui::modal_open() {
                     // Esc menutup modal Pengaturan (v2) bila tidak ada overlay lain di atasnya.
                     let route = r.app.read(cx).current().to_string();
-                    if route == "/settings" || route == "/appearance" || route == "/memory" || route == "/automation" || route.starts_with("/settings/") {
+                    if is_settings_modal(&route) {
                         r.app.update(cx, |a, cx| a.push("/", cx));
                         cx.stop_propagation();
                     }
