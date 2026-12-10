@@ -16,7 +16,9 @@ menyerahkan pekerjaan. Kondisi terkini ada di [`docs/context/current.md`](docs/c
 
 - **Alur rilis (wajib diikuti saat merilis):**
   1. Working tree bersih, semua commit sudah di-push, dan `main` sudah memuat commit yang akan dirilis.
-  2. Jalankan `bun scripts/rilis.ts X.Y.Z --notes "..."` dari akar repo. Build profil `dist` (fat LTO, tanpa incremental) memang
+  2. Jalankan `bun scripts/rilis.ts X.Y.Z --notes "..."` dari akar repo. **Bawaan = build insider** (model gratis
+     opencode tetap ada) sebagai rilis utama/Latest (keputusan pemilik 2026-12-10); `--publik` untuk build publik,
+     `--insider` untuk prerelease insider saja. Build profil `dist` (fat LTO, tanpa incremental) memang
      lama (±10–30 menit), jadi jalankan di latar dan tunggu sampai selesai; jangan pakai `--fast` untuk rilis resmi.
   3. Skrip mengunggah installer `Zandor-Setup-X.Y.Z.exe`, salinan bernama tetap `Zandor-Setup.exe` (dipakai tombol unduh
      README lewat `releases/latest/download/Zandor-Setup.exe`), dan `latest.json`.

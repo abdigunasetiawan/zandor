@@ -3,7 +3,11 @@
 //   bun scripts/rilis.ts --keygen                  buat pasangan kunci penanda tangan (sekali saja)
 //   bun scripts/rilis.ts 0.1.0 --notes "Catatan"   build, buat installer, tanda tangani, unggah rilis v0.1.0
 //   bun scripts/rilis.ts 0.1.0 --dry-run           sama, tanpa mengunggah (hasil di dist/rilis/)
-//   tambahan --insider: saluran insider (model gratis opencode tetap ada, prerelease, manifes di tag `insider`).
+//   Bawaan (keputusan pemilik 2026-12-10): build INSIDER (fitur `insider`, model gratis opencode tetap ada) dirilis
+//   sebagai rilis utama/Latest — tombol unduh README dan updater publik menerimanya; manifes juga ditaruh di tag
+//   `insider` agar build insider lama tetap menerima pembaruan.
+//   tambahan --publik: build publik (model gratis opencode disembunyikan) sebagai rilis utama/Latest.
+//   tambahan --insider: hanya prerelease insider (bukan Latest; manifes di tag `insider`).
 //   tambahan --fast: profil release (lebih cepat dibangun) alih-alih dist (fat LTO); hanya untuk uji.
 //
 // Kunci privat disimpan di %USERPROFILE%\.zandor\update-signing-key.pem (TIDAK di repo). Cadangkan berkas itu:
@@ -67,8 +71,11 @@ function release(version: string) {
   if (!/^\d+\.\d+\.\d+$/.test(version)) die(`versi harus berbentuk X.Y.Z, bukan "${version}"`);
   const dry = flag("--dry-run");
   if (flag("--fast") && !dry) die("--fast hanya untuk --dry-run; rilis resmi memakai profil dist.");
-  // Saluran insider (testing pemilik): fitur Cargo `insider`, rilis prerelease, manifes di rilis bertag tetap `insider`.
+  // --insider: hanya prerelease insider (fitur Cargo `insider`, manifes di rilis bertag tetap `insider`).
+  // Tanpa flag: build insider sebagai rilis utama. --publik: build publik sebagai rilis utama.
+  if (flag("--publik") && flag("--insider")) die("pilih salah satu: --publik atau --insider");
   const insider = flag("--insider");
+  const withInsiderFeature = !flag("--publik");
   const tag = insider ? `v${version}-insider` : `v${version}`;
   if (!existsSync(KEY_FILE)) die(`kunci privat tidak ada (${KEY_FILE}). Jalankan --keygen dulu atau pulihkan cadangannya.`);
   const key = createPrivateKey(readFileSync(KEY_FILE));
@@ -91,9 +98,9 @@ function release(version: string) {
 
   // Profil `dist` (fat LTO, strip) untuk rilis; --fast memakai profil release (thin LTO) untuk uji installer.
   const profile = flag("--fast") ? "release" : "dist";
-  console.log(`• build ${version} (profil ${profile}, saluran ${insider ? "insider" : "publik"})`);
+  console.log(`• build ${version} (profil ${profile}, build ${withInsiderFeature ? "insider" : "publik"}${insider ? ", prerelease" : ", rilis utama"})`);
   const buildStart = Date.now();
-  run(["cargo", "build", "--profile", profile, "--offline", ...(insider ? ["--features", "insider"] : [])], { cwd: APP, env: { ZANDOR_RELEASE_VERSION: version, CARGO_INCREMENTAL: "0" } });
+  run(["cargo", "build", "--profile", profile, "--offline", ...(withInsiderFeature ? ["--features", "insider"] : [])], { cwd: APP, env: { ZANDOR_RELEASE_VERSION: version, CARGO_INCREMENTAL: "0" } });
   const buildMs = Date.now() - buildStart;
   console.log(`✓ build selesai dalam ${duration(buildMs)}`);
 
@@ -166,8 +173,16 @@ function release(version: string) {
     "gh", "release", "create", tag, installer, stable, manifestPath,
     "--repo", REPO, "--target", head, "--title", `Zandor ${version} (beta)`, "--notes", notes || `Zandor ${version} (beta).`,
   ]);
+  if (withInsiderFeature) {
+    // Build insider lama membaca manifes dari tag `insider`: perbarui juga agar mereka ikut naik versi.
+    if (!run(["gh", "release", "view", "insider", "--repo", REPO, "--json", "tagName"], { quiet: true, allowFail: true })) {
+      run(["gh", "release", "create", "insider", "--repo", REPO, "--target", head, "--prerelease",
+        "--title", "Zandor insider (manifes pembaruan)", "--notes", "Manifes pembaruan saluran insider. Jangan dihapus."]);
+    }
+    run(["gh", "release", "upload", "insider", manifestPath, "--repo", REPO, "--clobber"]);
+  }
   console.log(`✓ https://github.com/${REPO}/releases/tag/${tag}`);
-  logRelease({ version, profile, commit: head, buildMs, totalMs: Date.now() - startedAt, sizeMb: size / 1048576 });
+  logRelease({ version: withInsiderFeature ? `${version} (insider)` : version, profile, commit: head, buildMs, totalMs: Date.now() - startedAt, sizeMb: size / 1048576 });
 }
 
 const startedAt = Date.now();
