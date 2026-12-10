@@ -1,5 +1,5 @@
 //! Elemen kecil bersama: ModelLogo (packages/ui atoms/ModelLogo.tsx) dan FileCard (shell/FileCard.tsx).
-use crate::core::model_logo::{logo_image, model_logo_key};
+use crate::core::model_logo::auto_logo;
 use crate::core::model_prefs::ModelPrefsStore;
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
@@ -19,7 +19,7 @@ pub fn model_logo(t: &Theme, cx: &App, provider: Option<&str>, model: Option<&st
 pub fn model_logo_sized(t: &Theme, cx: &App, provider: Option<&str>, model: Option<&str>, name: &str, working: bool, id: &str, size_rem: f32) -> AnyElement {
     let size = t.rem(size_rem);
     let custom = ModelPrefsStore::global(cx).and_then(|p| p.read(cx).override_for(provider, model)).and_then(|u| crate::core::gradient::image_of(&u));
-    let img = custom.or_else(|| model_logo_key(provider, model, Some(name)).and_then(|k| logo_image(&k, t.colors.fg_subtle)));
+    let img = custom.or_else(|| auto_logo(provider, model, Some(name), t.colors.fg));
     let el = match img {
         Some(i) => div().flex_none().size(size).child(gpui::img(i).size_full()).into_any_element(),
         None if size_rem < rem::ICON_MD => {

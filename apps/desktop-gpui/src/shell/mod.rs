@@ -33,6 +33,7 @@ pub mod providers_section;
 pub mod acp_section;
 pub mod update_section;
 pub mod update_notice;
+pub mod logo_dialog;
 pub mod models_section;
 pub mod account_list;
 pub mod notification_driver;

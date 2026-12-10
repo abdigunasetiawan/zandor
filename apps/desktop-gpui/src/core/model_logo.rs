@@ -130,7 +130,38 @@ pub fn detect_logo_key(text: Option<&str>) -> Option<String> {
     if let Some(h) = hits.first() {
         return Some((*h).clone());
     }
+    // Kata dalam nama ("Kilo", "Kimi Code") yang menjadi awal kunci logo ("kilocode").
+    if let Some(k) = t.split(|c: char| !c.is_ascii_alphanumeric()).find_map(fuzzy_key) {
+        return Some(k);
+    }
     model_family(&t).map(str::to_string)
+}
+
+/// Akhiran umum nama produk yang dipakai kunci logo (kilo → kilocode, gemini → geminicli).
+const SUFFIXES: [&str; 5] = ["code", "cli", "ai", "agent", "dev"];
+
+/// Kunci logo untuk satu token (sudah dinormalisasi): persis, token + akhiran umum, atau kunci terpendek yang diawali
+/// token (minimal 5 huruf agar tidak asal cocok).
+fn fuzzy_key(token: &str) -> Option<String> {
+    let t = norm(token);
+    if t.len() < 3 {
+        return None;
+    }
+    if has(&t) {
+        return Some(t);
+    }
+    if let Some(k) = SUFFIXES.iter().map(|s| format!("{t}{s}")).find(|k| has(k)) {
+        return Some(k);
+    }
+    if t.len() < 5 {
+        return None;
+    }
+    data().0.keys().filter(|k| k.starts_with(t.as_str())).min_by(|a, b| a.len().cmp(&b.len()).then(a.cmp(b))).cloned()
+}
+
+/// Id provider tanpa awalan teknis Zandor: `acp-reg-kilo` → `kilo`, `acp-claude` → `claude`.
+pub fn bare_provider(provider: &str) -> &str {
+    provider.strip_prefix("acp-reg-").or_else(|| provider.strip_prefix("acp-")).unwrap_or(provider)
 }
 
 pub fn model_logo_key(provider: Option<&str>, model: Option<&str>, name: Option<&str>) -> Option<String> {
@@ -153,6 +184,9 @@ pub fn model_logo_key(provider: Option<&str>, model: Option<&str>, name: Option<
         let trimmed = crate::core::re::re(r"(ai|cn|api)$").replace(&p, "").to_string();
         if !trimmed.is_empty() && has(&trimmed) {
             return Some(trimmed);
+        }
+        if let Some(k) = fuzzy_key(bare_provider(provider.unwrap_or(""))) {
+            return Some(k);
         }
     }
     detect_logo_key(name)
@@ -185,6 +219,27 @@ pub fn logo_image(key: &str, color: gpui::Hsla) -> Option<Arc<gpui::Image>> {
     })
 }
 
+/// Gambar dari SVG mentah (ikon ACP Registry): `currentColor` diganti `color`.
+pub fn svg_logo(key: &str, svg: &str, color: gpui::Hsla) -> Option<Arc<gpui::Image>> {
+    let rgb = gpui::Rgba::from(color);
+    let hex = format!("#{:02x}{:02x}{:02x}", (rgb.r * 255.) as u8, (rgb.g * 255.) as u8, (rgb.b * 255.) as u8);
+    cached(format!("s:{key}:{hex}"), || Some(svg.replace("currentColor", &hex).into_bytes()))
+}
+
+/// Logo otomatis: keluarga model → ikon resmi agent dari ACP Registry → provider/nama (lobehub icons).
+pub fn auto_logo(provider: Option<&str>, model: Option<&str>, name: Option<&str>, color: gpui::Hsla) -> Option<Arc<gpui::Image>> {
+    let m = model.unwrap_or("").to_lowercase();
+    if let Some(k) = Some(m.as_str()).filter(|m| !m.is_empty()).and_then(model_family) {
+        return logo_image(k, color);
+    }
+    if let Some(p) = provider {
+        if let Some(svg) = crate::core::acp::catalog::provider_icon_svg(p) {
+            return svg_logo(p, &svg, color);
+        }
+    }
+    model_logo_key(provider, None, name).and_then(|k| logo_image(&k, color))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,5 +263,13 @@ mod tests {
         assert_eq!(model_logo_key(Some("anthropic"), None, None).as_deref(), Some("anthropic"));
         assert_eq!(model_logo_key(Some("zzz-tidak-ada"), Some("model-aneh"), None), None);
         assert!(logo_image("anthropic", gpui::black()).is_some());
+        // agent katalog ACP dan nama produk
+        assert_eq!(model_logo_key(Some("acp-reg-kilo"), None, Some("Kilo")).as_deref(), Some("kilocode"));
+        assert_eq!(model_logo_key(Some("acp-reg-cline"), None, Some("Cline")).as_deref(), Some("cline"));
+        assert_eq!(model_logo_key(Some("acp-reg-github-copilot-cli"), None, Some("GitHub Copilot")).as_deref(), Some("githubcopilot"));
+        assert_eq!(model_logo_key(Some("x"), None, Some("Kilo")).as_deref(), Some("kilocode"));
+        assert_eq!(model_logo_key(Some("opencode"), None, Some("OpenCode Zen")).as_deref(), Some("opencode"));
+        assert_eq!(model_logo_key(Some("acp-reg-harn"), None, Some("Harn")), None);
+        assert_eq!(bare_provider("acp-reg-kilo"), "kilo");
     }
 }

@@ -55,6 +55,8 @@ pub struct AcpSection {
     cat_installing: HashSet<String>,
     /// Konfirmasi hapus agent katalog.
     removing: Option<&'static str>,
+    /// Dialog logo kustom agent yang sedang dibuka.
+    logo: Option<Entity<super::logo_dialog::LogoDialog>>,
 }
 
 /// Error status berarti agent perlu login (tombol Masuk ditawarkan).
@@ -89,6 +91,7 @@ impl AcpSection {
             cat_query,
             cat_installing: HashSet::new(),
             removing: None,
+            logo: None,
         };
         me.reload(cx);
         me.poll(cx);
@@ -180,6 +183,19 @@ impl AcpSection {
                 Toasts::show(ToastInput { tone: ToastTone::Danger, ..ToastInput::new(i.tp("acp.toast.failed", &[("name", name), ("error", &e)])) }, cx);
             }
         }
+        cx.notify();
+    }
+
+    /// Buka dialog logo kustom untuk provider agent `pid`.
+    fn open_logo(&mut self, pid: &'static str, name: &'static str, cx: &mut Context<Self>) {
+        let title = cx.global::<I18n>().tp("acp.logoFor", &[("name", name)]);
+        let d = cx.new(|cx| super::logo_dialog::LogoDialog::new(pid, None, name, title, cx));
+        cx.subscribe(&d, |s, _, _: &gpui::DismissEvent, cx| {
+            s.logo = None;
+            cx.notify();
+        })
+        .detach();
+        self.logo = Some(d);
         cx.notify();
     }
 
@@ -322,15 +338,22 @@ impl AcpSection {
         let task = cx.background_spawn(async move { acp::host().catalog_refresh() });
         cx.spawn(async move |this, cx| {
             let r = task.await;
-            this.update(cx, |s, cx| {
-                s.catalog_loading = false;
-                match r {
-                    Ok(list) => s.catalog = Some(list),
-                    Err(e) => s.catalog_error = Some(e),
-                }
-                cx.notify();
-            })
-            .ok();
+            let list = this
+                .update(cx, |s, cx| {
+                    s.catalog_loading = false;
+                    match r {
+                        Ok(list) => s.catalog = Some(list),
+                        Err(e) => s.catalog_error = Some(e),
+                    }
+                    cx.notify();
+                    s.catalog.clone().unwrap_or_default()
+                })
+                .unwrap_or_default();
+            // Ikon resmi tiap agent diunduh sekali di latar, lalu daftar digambar ulang.
+            let fetched = cx.background_spawn(async move { acp::host().catalog_fetch_icons(&list) }).await;
+            if fetched > 0 {
+                this.update(cx, |_, cx| cx.notify()).ok();
+            }
         })
         .detach();
     }
@@ -455,7 +478,8 @@ impl AcpSection {
         if !e.description.is_empty() {
             name_col = name_col.child(div().small(t).text_color(t.colors.fg_muted).truncate().child(e.description.clone()));
         }
-        let mut row = div().flex().items_center().gap(t.space(2)).child(name_col);
+        let logo = super::widgets::model_logo(t, cx, Some(&format!("acp-{key}")), None, &e.name, false, &format!("acp-cat-logo-{key}"));
+        let mut row = div().flex().items_center().gap(t.space(2)).child(logo).child(name_col);
         if let Some(url) = e.website.clone() {
             row = row.child(icon_button(SharedString::from(format!("acp-cat-web-{key}")), "external_link", i.tp("acp.cat.website", &[("name", &e.name)])).size(ControlSize::Sm).variant(ButtonVariant::Ghost).on_click(move |_, _, cx| cx.open_url(&url)));
         }
@@ -590,6 +614,18 @@ impl AcpSection {
                     let title = cx.global::<I18n>().t("onb.sys.copied");
                     Toasts::show(ToastInput { timeout_ms: Some(2500), ..ToastInput::new(title) }, cx);
                 }),
+            );
+        }
+        if let Some(def) = acp::agents::by_id(id) {
+            let (pid, name) = (def.provider_id, def.name);
+            actions = actions.child(
+                button(SharedString::from(format!("acp-logo-btn-{id}")))
+                    .size(ControlSize::Sm)
+                    .variant(ButtonVariant::Ghost)
+                    .child(icon("image").size(IconSize::Sm))
+                    .label(i.t("acp.logo"))
+                    .tooltip_text(i.tp("acp.logoTip", &[("name", name)]))
+                    .on_click(cx.listener(move |s, _, _, cx| s.open_logo(pid, name, cx))),
             );
         }
         // Agent katalog: tanpa akun terpisah; login lewat agent itu sendiri, dan bisa dihapus dari Zandor.
@@ -975,6 +1011,9 @@ impl Render for AcpSection {
                 let rows = list.iter().map(|s| self.row(&t, &i, s, cx)).collect();
                 col = col.child(div().mt(t.space(2)).child(crate::ui::settings_group(&t, "", None, rows)));
                 col = col.child(self.catalog_view(&t, &i, cx));
+                if let Some(d) = self.logo.clone() {
+                    col = col.child(d);
+                }
             }
         }
         col

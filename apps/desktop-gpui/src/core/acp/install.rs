@@ -111,6 +111,12 @@ fn get_text(url: &str) -> Result<String, String> {
     r.body_mut().with_config().limit(8 << 20).read_to_string().map_err(|e| format!("gagal membaca {url}: {e}"))
 }
 
+/// Teks kecil dari `url` (mis. ikon SVG), maksimal `limit` byte. Memblokir.
+pub fn get_small_text(url: &str, limit: u64) -> Result<String, String> {
+    let mut r = http(Duration::from_secs(15)).get(url).call().map_err(|e| format!("gagal membuka {url}: {e}"))?;
+    r.body_mut().with_config().limit(limit).read_to_string().map_err(|e| format!("gagal membaca {url}: {e}"))
+}
+
 /// Isi ACP Registry terbaru dari jaringan.
 pub fn fetch_registry() -> Result<String, String> {
     get_text(REGISTRY_URL)

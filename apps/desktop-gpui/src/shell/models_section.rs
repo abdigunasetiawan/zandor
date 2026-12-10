@@ -9,6 +9,7 @@ use crate::core::projects::ProjectStore;
 use crate::core::services::{app_data_dir, EngineStatus};
 use crate::i18n::I18n;
 use crate::providers::{Kind, ProviderModel, ProviderStore, ProviderView};
+use crate::shell::logo_dialog::LogoDialog;
 use crate::shell::widgets::model_logo;
 use crate::theme::{rem, Theme};
 use crate::ui::{badge, button, icon, icon_button, select, switch, BadgeTone, ButtonVariant, ControlSize, IconSize, InputChanged, TextInput, TypeExt};
@@ -113,13 +114,6 @@ struct EditForm {
     attachment: bool,
 }
 
-struct LogoEdit {
-    model_id: Option<String>,
-    draft: Option<String>,
-    custom: Option<String>,
-    error: Option<String>,
-}
-
 pub struct ModelsSection {
     models: Vec<ModelOption>,
     catalog: Vec<CatalogProvider>,
@@ -133,7 +127,7 @@ pub struct ModelsSection {
     fetching: bool,
     note: Option<String>,
     editing: Option<EditForm>,
-    logo: Option<LogoEdit>,
+    logo: Option<Entity<LogoDialog>>,
 }
 
 impl ModelsSection {
@@ -302,30 +296,16 @@ impl ModelsSection {
         cx.notify();
     }
 
-    fn pick_logo(&mut self, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = rx.await {
-                if let Some(path) = paths.into_iter().next() {
-                    let r = file_to_logo(&path);
-                    this.update(cx, |s, cx| {
-                        let i = cx.global::<I18n>().clone();
-                        if let Some(l) = s.logo.as_mut() {
-                            match r {
-                                Ok(u) => {
-                                    l.draft = Some(u);
-                                    l.error = None;
-                                }
-                                Err(k) => l.error = Some(i.t(&format!("logo.err.{k}"))),
-                            }
-                        }
-                        cx.notify();
-                    })
-                    .ok();
-                }
-            }
+    /// Buka dialog logo provider (`model` None) atau logo satu model.
+    fn open_logo(&mut self, provider: String, model: Option<String>, name: String, title: String, cx: &mut Context<Self>) {
+        let d = cx.new(|cx| LogoDialog::new(&provider, model.as_deref(), &name, title, cx));
+        cx.subscribe(&d, |s, _, _: &gpui::DismissEvent, cx| {
+            s.logo = None;
+            cx.notify();
         })
         .detach();
+        self.logo = Some(d);
+        cx.notify();
     }
 }
 
@@ -520,10 +500,9 @@ impl ModelsSection {
             acts = acts.child(button("ms-fetch").loading(self.fetching).label(i.t("pv.fetchModels")).on_click(cx.listener(move |s, _, _, cx| s.fetch_models(sp.clone(), cx))));
         }
         let rid = row.id.clone();
+        let (rname, ptitle) = (row.name.clone(), i.t("ms.providerLogo"));
         acts = acts.child(button("ms-plogo").child(icon("image").size(IconSize::Sm)).label(i.t("ms.providerLogo")).on_click(cx.listener(move |s, _, _, cx| {
-            let custom = ModelPrefsStore::global(cx).and_then(|p| p.read(cx).prefs.provider_logos.get(&rid).cloned());
-            s.logo = Some(LogoEdit { model_id: None, draft: custom.clone(), custom, error: None });
-            cx.notify();
+            s.open_logo(rid.clone(), None, rname.clone(), ptitle.clone(), cx);
         })));
         head = head.child(acts);
 
@@ -624,12 +603,9 @@ impl ModelsSection {
                             .cursor_pointer()
                             .tooltip(crate::ui::tooltip::text_tooltip(i.t("ms.modelLogo").into()))
                             .on_click(cx.listener({
-                                let (pid, mid) = (m.provider_id.clone(), mid.clone());
-                                move |s, _, _, cx| {
-                                    let custom = ModelPrefsStore::global(cx).and_then(|p| p.read(cx).prefs.model_logos.get(&format!("{pid}/{mid}")).cloned());
-                                    s.logo = Some(LogoEdit { model_id: Some(mid.clone()), draft: custom.clone(), custom, error: None });
-                                    cx.notify();
-                                }
+                                let (pid, mid, mname) = (m.provider_id.clone(), mid.clone(), m.name.clone());
+                                let title = i.tp("ms.modelLogoFor", &[("name", &m.name)]);
+                                move |s, _, _, cx| s.open_logo(pid.clone(), Some(mid.clone()), mname.clone(), title.clone(), cx)
                             }))
                             .child(model_logo(t, cx, Some(&m.provider_id), Some(&m.model_id), &m.name, false, &format!("msl-i-{mk}"))),
                     )
@@ -697,73 +673,7 @@ impl ModelsSection {
                 .footer(button("mse-save").variant(ButtonVariant::Solid).label(i.t("pv.save")).on_click(cx.listener(move |s, _, _, cx| s.save_edit(&sp, cx))));
             body = body.child(d);
         }
-        // LogoDialog
-        if let Some(l) = self.logo.as_ref() {
-            let lm = l.model_id.as_ref().and_then(|mid| models.iter().find(|m| m.model_id == *mid));
-            let name = lm.map(|m| m.name.clone()).unwrap_or_else(|| row.name.clone());
-            let title = match &l.model_id {
-                Some(mid) => i.tp("ms.modelLogoFor", &[("name", lm.map(|m| m.name.as_str()).unwrap_or(mid))]),
-                None => i.t("ms.providerLogo"),
-            };
-            let tile = |el: AnyElement, cap: String| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(t.space(1))
-                    .child(div().flex().items_center().justify_center().size(t.rem(rem::SPACE[7] * 2.)).border_1().border_color(t.colors.border).rounded(t.rem(rem::RADIUS_LG)).child(el))
-                    .child(div().small(t).text_color(t.colors.fg_muted).child(cap))
-            };
-            let auto_logo = crate::core::model_logo::model_logo_key(Some(&row.id), l.model_id.as_deref(), Some(&name))
-                .and_then(|k| crate::core::model_logo::logo_image(&k, t.colors.fg_subtle))
-                .map(|img| gpui::img(img).size(t.rem(rem::SPACE[6])).into_any_element())
-                .unwrap_or_else(|| div().into_any_element());
-            let draft_el = l.draft.as_deref().and_then(crate::core::gradient::image_of).map(|img| gpui::img(img).size(t.rem(rem::SPACE[6])).into_any_element()).unwrap_or_else(|| div().into_any_element());
-            let changed = l.draft != l.custom;
-            let (rid, mid) = (row.id.clone(), l.model_id.clone());
-            let d = crate::ui::dialog(title)
-                .on_dismiss(cx.listener(|s, _, _, cx| {
-                    s.logo = None;
-                    cx.notify();
-                }))
-                .child(div().flex().gap(t.space(5)).justify_center().child(tile(auto_logo, i.t("logo.auto"))).child(tile(draft_el, i.t(if l.draft.is_some() { "logo.custom" } else { "logo.noCustom" }))))
-                .child(div().small(t).text_color(t.colors.fg_muted).child(i.t("logo.help")))
-                .child(
-                    div()
-                        .flex()
-                        .gap(t.space(2))
-                        .child(button("logo-up").child(icon("upload").size(IconSize::Sm)).label(i.t("logo.upload")).on_click(cx.listener(|s, _, _, cx| s.pick_logo(cx))))
-                        .child(button("logo-auto").variant(ButtonVariant::Ghost).disabled(l.draft.is_none()).child(icon("undo").size(IconSize::Sm)).label(i.t("logo.useAuto")).on_click(cx.listener(|s, _, _, cx| {
-                            if let Some(l) = s.logo.as_mut() {
-                                l.draft = None;
-                            }
-                            cx.notify();
-                        }))),
-                )
-                .child(div().children(l.error.clone().map(|e| div().small(t).text_color(t.colors.danger).child(e))))
-                .footer(button("logo-cancel").label(i.t("ui.cancel")).on_click(cx.listener(|s, _, _, cx| {
-                    s.logo = None;
-                    cx.notify();
-                })))
-                .footer(button("logo-apply").variant(ButtonVariant::Solid).disabled(!changed).label(i.t("logo.apply")).on_click(cx.listener(move |s, _, _, cx| {
-                    let Some(draft) = s.logo.as_ref().map(|l| l.draft.clone()) else { return };
-                    let ok = ModelPrefsStore::global(cx)
-                        .map(|p| {
-                            p.update(cx, |p, cx| match &mid {
-                                Some(m) => p.set_model_logo(&Ref { provider_id: rid.clone(), model_id: m.clone() }, draft.clone(), cx),
-                                None => p.set_provider_logo(&rid, draft.clone(), cx),
-                            })
-                        })
-                        .unwrap_or(false);
-                    let i = cx.global::<I18n>().clone();
-                    if ok {
-                        s.logo = None;
-                        toast(cx, i.t("logo.saved"), crate::ui::ToastTone::Success, Some(2000));
-                    } else if let Some(l) = s.logo.as_mut() {
-                        l.error = Some(i.t("logo.err.decode"));
-                    }
-                    cx.notify();
-                })));
+        if let Some(d) = self.logo.clone() {
             body = body.child(d);
         }
         body.into_any_element()

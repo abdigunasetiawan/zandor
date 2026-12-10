@@ -10,8 +10,9 @@
 //!   dengan metode yang diumumkan agent sendiri.
 use super::agents::AgentDef;
 use super::install::{self, ArchiveKind, BinaryDist};
-use std::path::Path;
-use std::sync::{OnceLock, RwLock};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock, RwLock};
 
 /// Awalan id agent katalog (membedakannya dari agent bawaan di konfigurasi dan nama folder).
 pub const PREFIX: &str = "reg-";
@@ -38,6 +39,8 @@ pub struct CatalogEntry {
     pub version: String,
     pub description: String,
     pub website: Option<String>,
+    /// Ikon SVG resmi dari registry (https).
+    pub icon: Option<String>,
     pub dist: Dist,
 }
 
@@ -108,7 +111,7 @@ pub fn parse_catalog(text: &str, platform: &str) -> Vec<CatalogEntry> {
                 (None, None) if has("uvx") => Dist::Unsupported("python"),
                 (None, None) => Dist::Unsupported("platform"),
             };
-            Some(CatalogEntry { name: s("name").unwrap_or_else(|| reg_id.clone()), description: s("description").unwrap_or_default(), website: s("website").or_else(|| s("repository")), reg_id, version, dist })
+            Some(CatalogEntry { name: s("name").unwrap_or_else(|| reg_id.clone()), description: s("description").unwrap_or_default(), website: s("website").or_else(|| s("repository")), icon: s("icon").filter(|u| u.starts_with("https://")), reg_id, version, dist })
         })
         .collect();
     out.sort_by_key(|e| e.name.to_lowercase());
@@ -143,6 +146,77 @@ pub fn refresh(tools: &Path) -> Result<Vec<CatalogEntry>, String> {
             if c.is_empty() { Err(e) } else { Ok(c) }
         }
     }
+}
+
+// ---------------- ikon ----------------
+
+/// Batas ukuran ikon SVG dari registry.
+const ICON_MAX: u64 = 64 * 1024;
+
+fn icon_dir() -> &'static OnceLock<PathBuf> {
+    static D: OnceLock<PathBuf> = OnceLock::new();
+    &D
+}
+
+/// Ikon yang sudah dibaca dari disk (None = tidak ada). Dikosongkan setelah ikon baru diunduh.
+fn icon_cache() -> &'static Mutex<HashMap<String, Option<String>>> {
+    static C: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
+    C.get_or_init(Default::default)
+}
+
+fn icon_file(dir: &Path, reg_id: &str) -> PathBuf {
+    dir.join("icons").join(format!("{reg_id}.svg"))
+}
+
+/// Isi SVG yang layak dipakai sebagai ikon: diawali tag `<svg`, tanpa skrip/tautan luar, ukuran tetap besar agar tajam.
+pub fn clean_svg(text: &str) -> Option<String> {
+    let t = text.trim_start_matches('\u{feff}').trim();
+    let start = t.find("<svg")?;
+    let lower = t.to_ascii_lowercase();
+    if lower.contains("<script") || lower.contains("href=\"http") || lower.contains("<foreignobject") {
+        return None;
+    }
+    let body = &t[start..];
+    let end = body.find('>')?;
+    let tag = crate::core::re::re(r#"\s(width|height)="[^"]*""#).replace_all(&body[..end], "").to_string();
+    Some(format!("{tag} width=\"64\" height=\"64\"{}", &body[end..]))
+}
+
+/// SVG ikon registry untuk `reg_id` (sudah diunduh), dari cache memori.
+pub fn icon_svg(reg_id: &str) -> Option<String> {
+    let dir = icon_dir().get()?;
+    let mut c = icon_cache().lock().unwrap_or_else(|e| e.into_inner());
+    c.entry(reg_id.to_string()).or_insert_with(|| std::fs::read_to_string(icon_file(dir, reg_id)).ok().and_then(|t| clean_svg(&t))).clone()
+}
+
+/// Ikon registry untuk provider (`acp-reg-<id>`).
+pub fn provider_icon_svg(provider: &str) -> Option<String> {
+    icon_svg(provider.strip_prefix("acp-reg-")?)
+}
+
+/// Unduh ikon yang belum ada untuk `entries` (8 sekaligus). Memblokir; panggil dari latar. Hasil: jumlah ikon baru.
+pub fn fetch_icons(tools: &Path, entries: &[CatalogEntry]) -> usize {
+    let todo: Vec<(String, PathBuf)> = entries.iter().filter_map(|e| Some((e.icon.clone()?, icon_file(tools, &e.reg_id)))).filter(|(_, p)| !p.is_file()).collect();
+    let _ = std::fs::create_dir_all(tools.join("icons"));
+    let done = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|sc| {
+        for chunk in todo.chunks(todo.len().div_ceil(8).max(1)) {
+            let done = &done;
+            sc.spawn(move || {
+                for (url, path) in chunk {
+                    let Ok(text) = install::get_small_text(url, ICON_MAX) else { continue };
+                    if clean_svg(&text).is_some() && std::fs::write(path, text).is_ok() {
+                        done.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+            });
+        }
+    });
+    let n = done.into_inner();
+    if n > 0 {
+        icon_cache().lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+    n
 }
 
 // ---------------- agent dinamis ----------------
@@ -204,6 +278,7 @@ pub fn unregister(id: &str) {
 
 /// Daftarkan semua agent katalog yang sudah terpasang di `tools` (dipanggil saat host dibuat).
 pub fn scan(tools: &Path) {
+    let _ = icon_dir().set(tools.to_path_buf());
     for (id, d) in install::installed_markers(tools, PREFIX) {
         register(&id, &d.name);
     }
@@ -339,6 +414,16 @@ mod tests {
         let mut sorted = names.clone();
         sorted.sort();
         assert_eq!(names, sorted);
+    }
+
+    #[test]
+    fn ikon_svg_dibersihkan() {
+        let s = clean_svg("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 40 40\"><path fill=\"currentColor\" d=\"M0 0h1\"/></svg>").unwrap();
+        assert!(s.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 40 40\" width=\"64\" height=\"64\">"), "{s}");
+        assert!(clean_svg("<svg><script>x</script></svg>").is_none());
+        assert!(clean_svg("<html>bukan svg</html>").is_none());
+        let c = parse_catalog(REG, "windows-x86_64");
+        assert!(c.iter().all(|e| e.icon.as_deref().is_none_or(|u| u.starts_with("https://"))));
     }
 
     #[test]

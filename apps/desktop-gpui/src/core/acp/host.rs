@@ -819,6 +819,11 @@ impl AcpHost {
     }
 
     /// Katalog ACP Registry terbaru. Memblokir; panggil dari latar.
+    /// Unduh ikon registry yang belum ada. Memblokir; panggil dari latar. Hasil: jumlah ikon baru.
+    pub fn catalog_fetch_icons(&self, entries: &[super::catalog::CatalogEntry]) -> usize {
+        super::catalog::fetch_icons(&self.tools_dir(), entries)
+    }
+
     pub fn catalog_refresh(&self) -> Result<Vec<super::catalog::CatalogEntry>, String> {
         super::catalog::refresh(&self.tools_dir())
     }
