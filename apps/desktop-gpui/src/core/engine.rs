@@ -634,14 +634,17 @@ impl EngineApi {
             .collect())
     }
     fn raw_models(&self) -> Result<Vec<Value>> {
-        // Katalog model dimuat engine sesudah start: daftar pertama bisa kosong.
-        let mut last = Vec::new();
-        for i in 0..8 {
-            last = arr(self.get("/api/model", None, &[("types", "chat".into())])?);
-            if !last.is_empty() {
+        // Katalog model dimuat engine sesudah start dan bertahap: daftar pertama bisa kosong, lalu hanya provider
+        // bawaan (mis. 13 model opencode) sebelum provider kustom menyusul. Tunggu sampai jumlahnya stabil.
+        let mut last: Vec<Value> = Vec::new();
+        for i in 0..12 {
+            let now = arr(self.get("/api/model", None, &[("types", "chat".into())])?);
+            let stable = !now.is_empty() && now.len() == last.len();
+            last = now;
+            if stable {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(250 * (i + 1)));
+            std::thread::sleep(Duration::from_millis(if last.is_empty() { 250 * (i + 1) } else { 300 }));
         }
         Ok(last)
     }

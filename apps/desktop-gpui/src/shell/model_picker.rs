@@ -208,6 +208,9 @@ impl ModelPicker {
     /// Buka popover: fokus ke kolom cari, grup provider model aktif terbuka.
     pub fn show(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.open = true;
+        // Daftar model engine (provider pengguna, model gratis) hanya segar bila engine menyala: bangunkan engine
+        // agar daftar dari cache diganti daftar terbaru begitu siap — juga saat model terpilih adalah agent ACP.
+        crate::core::services::wake_engine(cx);
         if let Some(r) = self.current.clone() {
             self.expanded.insert(r.provider_id);
         }

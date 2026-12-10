@@ -329,6 +329,10 @@ fn engine_config(paths: &EnginePaths) -> EngineConfig {
         read_small_model(&paths.model_roles).as_deref(),
         read_auto_compact(&crate::core::services::app_data_dir().join("settings.json")),
     );
+    // Provider dari konfigurasi OpenCode milik pengguna (~/.config/opencode); kuncinya ikut env rahasia.
+    let user = crate::core::opencode_user::config_dir().map(|d| crate::core::opencode_user::load(&d)).unwrap_or_default();
+    let content = crate::core::opencode_user::merge_into(&content, &user);
+    let secret_env: Vec<(String, String)> = secret_env.into_iter().chain(user.env).collect();
     // Nama env rahasia dikosongkan di PTY engine v2 (engine menggabungkan env prosesnya ke terminal).
     crate::core::engine::set_scrub_env(secret_env.iter().map(|(k, _)| k.clone()).collect());
     cfg.env.extend(secret_env.iter().cloned());
