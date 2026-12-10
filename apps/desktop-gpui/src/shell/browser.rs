@@ -1035,6 +1035,7 @@ fn create_view(window: &impl raw_window_handle::HasWindowHandle, id: &str, url: 
             });
             let b = wry::WebViewBuilder::new_with_web_context(ctx)
                 .with_initialization_script(super::browser_agent::SNAPSHOT_JS)
+                .with_initialization_script(SCROLLBAR_JS)
                 .with_navigation_handler(|u| super::browser_agent::nav_ok(&u))
                 .with_download_started_handler(|_, _| false);
             finish(b, url, id1, tx1).build_as_child(window).map_err(|e| e.to_string())
@@ -1043,6 +1044,26 @@ fn create_view(window: &impl raw_window_handle::HasWindowHandle, id: &str, url: 
         finish(wry::WebViewBuilder::new(), url, id1, tx1).build_as_child(window).map_err(|e| e.to_string())
     }
 }
+
+/// Scrollbar halaman web yang tipis dan modern (tanpa tombol panah, trek transparan, thumb membulat yang menebal
+/// saat di-hover) menggantikan scrollbar klasik Windows. Gaya halaman sendiri tetap menang bila lebih spesifik.
+const SCROLLBAR_JS: &str = r#"(() => {
+  const css = `
+    ::-webkit-scrollbar { width: 10px; height: 10px; background: transparent; }
+    ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+    ::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+    ::-webkit-scrollbar-thumb { background: rgba(128,128,128,.45); border-radius: 999px; border: 3px solid transparent; background-clip: content-box; min-height: 32px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(128,128,128,.7); border-width: 2px; background-clip: content-box; }
+  `;
+  const add = () => {
+    if (document.getElementById('__zandor_scrollbar')) return;
+    const s = document.createElement('style');
+    s.id = '__zandor_scrollbar';
+    s.textContent = css;
+    (document.head || document.documentElement).appendChild(s);
+  };
+  if (document.documentElement) add(); else document.addEventListener('DOMContentLoaded', add, { once: true });
+})();"#;
 
 impl Render for BrowserPanel {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
