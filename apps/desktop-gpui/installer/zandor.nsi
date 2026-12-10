@@ -79,6 +79,9 @@ Section "Zandor" SecMain
   SetOutPath "$INSTDIR"
   File "${STAGE}\Zandor.exe"
   File "${STAGE}\opencode.exe"
+  ; Runtime Visual C++ app-local (MSVCP140/VCRUNTIME140/_1 dll): Zandor.exe gagal dibuka tanpa ini di PC yang belum
+  ; memasang Visual C++ Redistributable.
+  File "${STAGE}\vcrt\*.dll"
   SetOutPath "$INSTDIR\resources"
   ; opencode v2: plugin berupa folder; sisa v1 (berkas tunggal + dependensi npm) dibersihkan saat pembaruan.
   Delete "$INSTDIR\resources\zandor-plugin.js"
@@ -117,6 +120,10 @@ SectionEnd
 Section "Uninstall"
   Delete "$INSTDIR\Zandor.exe"
   Delete "$INSTDIR\opencode.exe"
+  Delete "$INSTDIR\concrt140.dll"
+  Delete "$INSTDIR\msvcp140*.dll"
+  Delete "$INSTDIR\vccorlib140.dll"
+  Delete "$INSTDIR\vcruntime140*.dll"
   Delete "$INSTDIR\resources\zandor-plugin.js"
   RMDir /r "$INSTDIR\resources\engine-deps"
   RMDir /r "$INSTDIR\resources\zandor-plugin"

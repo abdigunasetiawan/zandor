@@ -14,7 +14,7 @@
 // tanpa kunci yang sama, Zandor yang sudah terpasang tidak akan menerima pembaruan berikutnya.
 // Butuh: Rust (cargo), NSIS (makensis), dan GitHub CLI (gh) yang sudah login.
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, copyFileSync, cpSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, copyFileSync, cpSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -63,6 +63,30 @@ function keygen() {
   writeFileSync(PUB_FILE, `${raw.toString("hex")}\n`);
   console.log(`✓ kunci privat: ${KEY_FILE}  (CADANGKAN, jangan di-commit)`);
   console.log(`✓ kunci publik: ${PUB_FILE}  (di-commit; tertanam di aplikasi)`);
+}
+
+/** Folder DLL runtime Visual C++ x64 terbaru dari Visual Studio (VC\Redist\MSVC\<versi>\x64\Microsoft.VC14x.CRT).
+ *  Zandor.exe (dan whisper C++) ditautkan dinamis ke MSVCP140/VCRUNTIME140(_1); tanpa DLL ini aplikasi gagal dibuka di
+ *  PC yang belum memasang Visual C++ Redistributable. DLL dipasang app-local di samping Zandor.exe (diizinkan lisensi
+ *  redist Microsoft). Bisa ditimpa dengan env ZANDOR_VCRT. */
+function vcRuntimeDir(): string | undefined {
+  if (process.env.ZANDOR_VCRT) return process.env.ZANDOR_VCRT;
+  const found: { ver: number[]; dir: string }[] = [];
+  for (const base of ["C:/Program Files/Microsoft Visual Studio", "C:/Program Files (x86)/Microsoft Visual Studio"]) {
+    const ls = (d: string) => { try { return readdirSync(d); } catch { return []; } };
+    for (const year of ls(base)) for (const edition of ls(join(base, year))) {
+      const redist = join(base, year, edition, "VC", "Redist", "MSVC");
+      for (const ver of ls(redist)) {
+        if (!/^\d+\.\d+\.\d+$/.test(ver)) continue;
+        for (const crt of ls(join(redist, ver, "x64")).filter((n) => /^Microsoft\.VC\d+\.CRT$/.test(n))) {
+          const dir = join(redist, ver, "x64", crt);
+          if (existsSync(join(dir, "vcruntime140_1.dll"))) found.push({ ver: ver.split(".").map(Number), dir });
+        }
+      }
+    }
+  }
+  found.sort((a, b) => b.ver[0] - a.ver[0] || b.ver[1] - a.ver[1] || b.ver[2] - a.ver[2]);
+  return found[0]?.dir;
 }
 
 const signedMessage = (version: string, sha256: string, size: number) => `zandor-update\n${version}\n${sha256.toLowerCase()}\n${size}`;
@@ -117,6 +141,12 @@ function release(version: string) {
     if (!existsSync(from)) die(`berkas tidak ada: ${from} (jalankan bun run prepare:engine untuk engine)`);
     copyFileSync(from, to);
   }
+  const vcrt = vcRuntimeDir();
+  if (!vcrt) die("DLL runtime Visual C++ (Microsoft.VC14x.CRT x64) tidak ditemukan; pasang VS Build Tools atau set ZANDOR_VCRT.");
+  mkdirSync(join(stage, "vcrt"), { recursive: true });
+  const dlls = readdirSync(vcrt).filter((n) => n.toLowerCase().endsWith(".dll"));
+  for (const n of dlls) copyFileSync(join(vcrt, n), join(stage, "vcrt", n));
+  console.log(`✓ runtime Visual C++: ${dlls.length} DLL dari ${vcrt}`);
   // opencode v2: plugin Zandor berupa folder (server.js + package.json), tanpa dependensi npm.
   const plugin = join(tauri, "resources", "zandor-plugin");
   if (!existsSync(join(plugin, "server.js"))) die(`plugin tidak ada: ${plugin} (jalankan bun scripts/prepare-engine.ts --plugin)`);
