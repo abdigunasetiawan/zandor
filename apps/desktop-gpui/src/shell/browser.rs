@@ -1024,6 +1024,7 @@ fn create_view(window: &impl raw_window_handle::HasWindowHandle, id: &str, url: 
     }
     fn finish<'a>(b: wry::WebViewBuilder<'a>, url: &str, id1: String, tx1: futures::channel::mpsc::UnboundedSender<(String, String, bool)>) -> wry::WebViewBuilder<'a> {
         b.with_url(url)
+            .with_initialization_script(SCROLLBAR_JS)
             .with_focused(false)
             .with_on_page_load_handler(move |ev, u| {
                 let done = matches!(ev, wry::PageLoadEvent::Finished);
@@ -1040,7 +1041,6 @@ fn create_view(window: &impl raw_window_handle::HasWindowHandle, id: &str, url: 
             });
             let b = wry::WebViewBuilder::new_with_web_context(ctx)
                 .with_initialization_script(super::browser_agent::SNAPSHOT_JS)
-                .with_initialization_script(SCROLLBAR_JS)
                 .with_navigation_handler(|u| super::browser_agent::nav_ok(&u))
                 .with_download_started_handler(|_, _| false);
             finish(b, url, id1, tx1).build_as_child(window).map_err(|e| e.to_string())
@@ -1048,6 +1048,21 @@ fn create_view(window: &impl raw_window_handle::HasWindowHandle, id: &str, url: 
     } else {
         finish(wry::WebViewBuilder::new(), url, id1, tx1).build_as_child(window).map_err(|e| e.to_string())
     }
+}
+
+/// Skrip lapisan sudut bulat: elemen tetap selebar viewport, tembus klik, dengan bayangan lebar berwarna bingkai di
+/// luar sudut bulatnya. `radius` dalam piksel CSS; 0 = lapisan dihapus.
+fn corner_js(radius: f64, color: &str) -> String {
+    format!(
+        r#"(() => {{
+  const id = '__zandor_corner';
+  let el = document.getElementById(id);
+  if ({radius} <= 0) {{ if (el) el.remove(); return; }}
+  if (!el) {{ el = document.createElement('div'); el.id = id; (document.body || document.documentElement).appendChild(el); }}
+  el.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;border-radius:{radius:.1}px;box-shadow:0 0 0 {spread:.1}px {color};';
+}})();"#,
+        spread = radius * 2. + 2.
+    )
 }
 
 /// Scrollbar halaman web yang tipis dan modern (tanpa tombol panah, trek transparan, thumb membulat yang menebal
@@ -1273,6 +1288,10 @@ impl Render for BrowserPanel {
         let pw2 = self.panel_w.clone();
         let (trash2, vis2, low2) = (self.trash.clone(), self.visible_now.clone(), self.low.clone());
         let rgn2: Rc<RefCell<HashMap<String, (i32, i32, i32, u32, usize)>>> = self.rgn.clone();
+        let corner_css = {
+            let c = gpui::Rgba::from(fr_color);
+            format!("rgb({},{},{})", (c.r * 255.).round(), (c.g * 255.).round(), (c.b * 255.).round())
+        };
         let (zoomed2, zmode) = (self.zoomed.clone(), self.zoom.clone());
         let (creating2, create_tx2, parent2) = (self.creating.clone(), self.create_tx.clone(), self.parent.clone());
         let parked = self.parked;
@@ -1342,6 +1361,9 @@ impl Render for BrowserPanel {
                         let key = (bw.round() as i32, bh.round() as i32, inner_r.round() as i32, window.scale_factor().to_bits(), child_count(v));
                         if rgn2.borrow().get(k) != Some(&key) {
                             round_view(v, bw, bh, inner_r, window.scale_factor());
+                            // Isi WebView2 (DirectComposition) tidak terpotong region jendela; sudut dibulatkan dengan
+                            // lapisan tetap di dalam halaman yang mewarnai area luar sudut dengan warna bingkai.
+                            let _ = v.evaluate_script(&corner_js(inner_r as f64 / s.max(0.1), &corner_css));
                             rgn2.borrow_mut().insert(k.clone(), key);
                         }
                         let prev = zoomed2.borrow().get(k).copied().unwrap_or(1.);
