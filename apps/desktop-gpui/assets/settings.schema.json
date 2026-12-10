@@ -166,6 +166,25 @@
         "group": "appearance"
       }
     },
+    "panelStyle": {
+      "type": "string",
+      "title": "Gaya panel",
+      "description": "Pulau: panel berjarak dan bersudut bulat. Rapat: panel menempel tanpa jarak dan tanpa sudut bulat.",
+      "enum": [
+        "island",
+        "flush"
+      ],
+      "default": "island",
+      "x-zandor": {
+        "titleKey": "settings.panelStyle",
+        "descriptionKey": "settings.panelStyleBody",
+        "group": "layout",
+        "enumLabelKeys": {
+          "island": "settings.panelStyle.island",
+          "flush": "settings.panelStyle.flush"
+        }
+      }
+    },
     "rememberLayout": {
       "type": "boolean",
       "title": "Ingat tata letak panel",

@@ -223,6 +223,10 @@ impl ShellLayout {
         })
         .detach();
         cx.observe_global::<RailCounts>(|_, cx| cx.notify()).detach();
+        // Gaya panel (pulau/rapat) dari Pengaturan berlaku langsung.
+        if let Some(st) = crate::core::settings::SettingsStore::try_global(cx) {
+            cx.observe(&st, |_, _, cx| cx.notify()).detach();
+        }
         // Jumlah job aktif: baca berkas job di latar tiap 2 dtk (panel Jobs sendiri baru dibuat saat dibuka).
         cx.spawn(async move |this, cx| loop {
             let live: Vec<Option<String>> = cx
@@ -376,7 +380,10 @@ impl Render for ShellLayout {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.global::<Theme>().clone();
         let c = t.colors.clone();
-        let sep_w = t.rem(rem::SEPARATOR);
+        // Gaya "rapat": panel menempel tanpa jarak, tanpa radius; pemisah = garis 1px.
+        let flush = crate::core::settings::SettingsStore::try_global(cx).is_some_and(|s| s.read(cx).str("panelStyle") == "flush");
+        let sep_w = if flush { px(1.) } else { t.rem(rem::SEPARATOR) };
+        let gap = if flush { px(0.) } else { sep_w };
         let collapsed: Vec<bool> = RESIZABLE.iter().map(|p| self.app.read(cx).is_collapsed(*p)).collect();
         let rail_hidden = self.app.read(cx).is_collapsed(PanelId::Rail);
         let open: Vec<usize> = (0..4).filter(|i| !collapsed[*i]).collect();
@@ -414,6 +421,7 @@ impl Render for ShellLayout {
                 .flex_col()
                 .size_full()
                 .overflow_hidden()
+                .when(flush, |d| d.rounded_none().border_0())
                 .child(inner)
         };
 
@@ -552,13 +560,32 @@ impl Render for ShellLayout {
                         .flex_none()
                         .w(sep_w)
                         .h_full()
+                        .when(flush, |d| d.bg(if dragging { c.fg_subtle } else { c.border_soft }))
                         .cursor_col_resize()
                         .on_mouse_down(MouseButton::Left, cx.listener(move |s, _, _, cx| {
                             s.dragging = Some(sep);
                             s.auto_smart = false;
                             cx.notify();
                         }))
-                        .child(
+                        // Rapat: garis 1px terlalu tipis untuk diseret; area seret diperlebar di atas tepi panel.
+                        .when(flush, |d| {
+                            d.child(
+                                div()
+                                    .id(("sep-hit", sep))
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .left(px(-3.))
+                                    .w(px(7.))
+                                    .cursor_col_resize()
+                                    .on_mouse_down(MouseButton::Left, cx.listener(move |s, _, _, cx| {
+                                        s.dragging = Some(sep);
+                                        s.auto_smart = false;
+                                        cx.notify();
+                                    })),
+                            )
+                        })
+                        .when(!flush, |d| d.child(
                             div()
                                 .absolute()
                                 .top(gpui::relative(0.5))
@@ -570,7 +597,7 @@ impl Render for ShellLayout {
                                 .bg(grip_bg)
                                 .opacity(if dragging { 1. } else { 0. })
                                 .group_hover("sep", |s| s.opacity(1.)),
-                        )
+                        ))
 
                 );
             }
@@ -581,8 +608,9 @@ impl Render for ShellLayout {
             .flex()
             .size_full()
             .min_h_0()
-            .px(sep_w)
-            .pb(sep_w)
+            .px(gap)
+            .pb(gap)
+            .when(flush, |d| d.border_t_1().border_color(c.border_soft))
             .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, _, cx| {
                 if let Some(sep) = s.dragging {
                     if e.dragging() {
@@ -610,7 +638,8 @@ impl Render for ShellLayout {
                 .items_center()
                 .gap(t.space(1))
                 .w(t.rem(rem::RAIL_WIDTH))
-                .ml(sep_w)
+                .ml(gap)
+                .when(flush, |d| d.rounded_none().border_0().border_l_1().border_color(c.border_soft))
                 .py(t.space(2))
                 .capture_any_mouse_down({
                     let app = self.app.clone();
