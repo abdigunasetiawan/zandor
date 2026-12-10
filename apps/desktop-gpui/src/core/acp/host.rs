@@ -101,6 +101,33 @@ struct Turn {
     cur: Option<(String, &'static str)>,
     tools: HashMap<String, String>,
     cancelled: bool,
+    /// Agent sudah mengirim isi giliran (teks, pikiran, tool, rencana, atau izin).
+    heard: bool,
+    /// Saat pengguna menekan Stop; agent yang tidak menanggapi dilepas setelah `CANCEL_GRACE`.
+    cancel_at: Option<Instant>,
+}
+
+/// Kode galat internal untuk giliran yang dilepas Zandor (agent diam atau tidak menanggapi Stop).
+const SILENT_CODE: i64 = -32096;
+
+/// Batas agent diam sejak prompt terkirim sebelum giliran dihentikan dengan penjelasan
+/// (mis. agent menunggu login tanpa memberi tahu). `ZANDOR_ACP_SILENT_SECS` mengubahnya untuk uji manual.
+fn silent_limit() -> Duration {
+    let secs = std::env::var("ZANDOR_ACP_SILENT_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(180);
+    Duration::from_secs(secs)
+}
+
+/// Waktu tunggu agent menanggapi Stop sebelum giliran dilepas paksa.
+const CANCEL_GRACE: Duration = Duration::from_secs(10);
+
+/// Jenis `session/update` yang menandakan agent benar-benar mengerjakan giliran.
+fn is_turn_content(kind: &str) -> bool {
+    matches!(kind, "agent_message_chunk" | "agent_thought_chunk" | "tool_call" | "tool_call_update" | "plan")
+}
+
+fn silent_message(name: &str, limit: Duration) -> String {
+    let mins = (limit.as_secs() + 59) / 60;
+    format!("{name} belum merespons setelah {mins} menit, jadi giliran ini dihentikan. Coba kirim lagi; Zandor membuka sesi baru. Bila tetap diam, mungkin {name} perlu login: buka Pengaturan > Model, pilih {name}, lalu Masuk.")
 }
 
 #[derive(Default)]
@@ -1416,7 +1443,7 @@ impl AcpHost {
         }
         s.messages.push(user.clone());
         s.messages.push(asst.clone());
-        s.turn = Some(Turn { mid: aid.clone(), cur: None, tools: HashMap::new(), cancelled: false });
+        s.turn = Some(Turn { mid: aid.clone(), cur: None, tools: HashMap::new(), cancelled: false, heard: false, cancel_at: None });
         let dir_s = s.dir.clone();
         self.save(zsid, s);
         if let Some(a) = stale {
@@ -1748,7 +1775,25 @@ impl AcpHost {
         if lock(&self.0.st).sessions.get(zsid).and_then(|s| s.turn.as_ref()).is_some_and(|t| t.cancelled) {
             return Err("dibatalkan".into());
         }
-        conn.request("session/prompt", json!({ "sessionId": sid, "prompt": blocks }), None).map_err(|e| {
+        let start = Instant::now();
+        let limit = silent_limit();
+        let watch = || {
+            let st = lock(&self.0.st);
+            let t = st.sessions.get(zsid).and_then(|s| s.turn.as_ref())?;
+            if t.cancel_at.is_some_and(|c| c.elapsed() > CANCEL_GRACE) {
+                return Some(RpcError::new(SILENT_CODE, "dibatalkan"));
+            }
+            (!t.heard && start.elapsed() > limit).then(|| RpcError::new(SILENT_CODE, silent_message(def.name, limit)))
+        };
+        conn.request_watch("session/prompt", json!({ "sessionId": sid, "prompt": blocks }), watch).map_err(|e| {
+            if e.code == SILENT_CODE {
+                // Agent tidak menanggapi: minta berhenti dan buka sesi ACP baru pada giliran berikutnya.
+                conn.notify("session/cancel", json!({ "sessionId": sid }));
+                if let Some(s) = lock(&self.0.st).sessions.get_mut(zsid) {
+                    s.live_gen = None;
+                }
+                return e.message;
+            }
             if e.code == -32099 {
                 if let Some(s) = lock(&self.0.st).sessions.get_mut(zsid) {
                     s.live_gen = None;
@@ -1835,6 +1880,7 @@ impl AcpHost {
             let Some(s) = st.sessions.get_mut(zsid) else { return false };
             let Some(turn) = s.turn.as_mut() else { return false };
             turn.cancelled = true;
+            turn.cancel_at.get_or_insert_with(Instant::now);
             let (agent, sid, epoch) = (s.agent.clone(), s.acp_sid.clone(), s.live_gen);
             let conn = st.agents.values().find(|a| Some(a.agent) == agent.as_deref() && Some(a.epoch) == epoch).map(|a| a.conn.clone());
             let ids: Vec<String> = st.perms.iter().filter(|(_, p)| p.zsid == zsid).map(|(k, _)| k.clone()).collect();
@@ -1891,6 +1937,7 @@ impl AcpHost {
         let dir = {
             let s = st.sessions.get_mut(&zsid).expect("sesi terpetakan");
             if let Some(turn) = s.turn.as_mut() {
+                turn.heard = true;
                 let call = tc.get("toolCallId").and_then(Value::as_str).unwrap_or("").to_string();
                 tool_ref = Some(ToolRef { message_id: turn.mid.clone(), call_id: call.clone() });
                 if !call.is_empty() {
@@ -1947,6 +1994,11 @@ impl AcpHost {
         }
         let Some(zsid) = st.by_acp.get(acp_sid).cloned() else { return };
         let Some(s) = st.sessions.get_mut(&zsid) else { return };
+        if is_turn_content(kind) {
+            if let Some(t) = s.turn.as_mut() {
+                t.heard = true;
+            }
+        }
         let dir = s.dir.clone();
         let mut events = vec![];
         let mut tool_count_hit = false;
@@ -2243,7 +2295,7 @@ mod tests {
             let s = h.load_sess(&mut st, "ses_1", Some("C:\\proj"));
             let mid = ascending("msg");
             s.messages.push(json!({"info": convert::message_info(&mid, "ses_1", Role::Assistant, 10., None, Some("acp-claude"), Some("opus")), "parts": []}));
-            s.turn = Some(Turn { mid, cur: None, tools: HashMap::new(), cancelled: false });
+            s.turn = Some(Turn { mid, cur: None, tools: HashMap::new(), cancelled: false, heard: false, cancel_at: None });
             s.agent = Some("claude".into());
             s.acp_sid = Some("acp-1".into());
             st.by_acp.insert("acp-1".into(), "ses_1".into());
@@ -2366,7 +2418,7 @@ mod tests {
             let s = h.load_sess(&mut st, "ses_d", Some(r"C:\proj"));
             s.messages.push(json!({"info": convert::message_info(&uid, "ses_d", Role::User, 9., None, Some("acp-claude"), Some("opus")), "parts": []}));
             s.messages.push(json!({"info": convert::message_info(&mid, "ses_d", Role::Assistant, 10., Some(&uid), Some("acp-claude"), Some("opus")), "parts": []}));
-            s.turn = Some(Turn { mid, cur: None, tools: HashMap::new(), cancelled: false });
+            s.turn = Some(Turn { mid, cur: None, tools: HashMap::new(), cancelled: false, heard: false, cancel_at: None });
             s.agent = Some("claude".into());
             s.acp_sid = Some("acp-d".into());
             st.by_acp.insert("acp-d".into(), "ses_d".into());
@@ -2409,6 +2461,16 @@ mod tests {
         assert!(!h.owns_message("ses_x", "msg_1"));
         assert!(!h.sess_path("ses_x").exists());
         assert!(!h.cancel("ses_x"));
+    }
+
+    #[test]
+    fn agent_diam_dijelaskan() {
+        assert!(is_turn_content("agent_message_chunk") && is_turn_content("tool_call") && is_turn_content("plan"));
+        assert!(!is_turn_content("available_commands_update") && !is_turn_content("config_option_update"));
+        let m = silent_message("Kilo", Duration::from_secs(180));
+        assert!(m.starts_with("Kilo belum merespons setelah 3 menit"), "{m}");
+        assert!(m.contains("Masuk"));
+        assert!(silent_message("X", Duration::from_secs(20)).contains("1 menit"));
     }
 
     #[test]

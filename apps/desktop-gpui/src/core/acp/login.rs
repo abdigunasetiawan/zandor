@@ -8,7 +8,7 @@
 use super::rpc::{self, Launch};
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -40,6 +40,8 @@ struct Job {
     /// Metode login dipilih dari jawaban `initialize` (agent katalog); true = `authenticate` belum dikirim.
     auto_method: AtomicBool,
     acp_result: Mutex<Option<Result<(), String>>>,
+    /// Program yang dijalankan (untuk menulis perintah login terminal dengan jalur lengkap).
+    program: PathBuf,
     /// Dijalankan sekali setelah login sukses (mis. menandai login biner ACP).
     on_ok: Mutex<Option<Box<dyn FnOnce() -> Result<(), String> + Send>>>,
 }
@@ -86,7 +88,7 @@ pub fn acp_login_lines(method: &str) -> String {
 /// Jawaban `initialize` (id 1) dari satu baris keluaran server: metode login yang dipilih Zandor dari `authMethods`.
 /// None = bukan jawabannya. Metode yang dijalankan agent sendiri (tanpa `type`, atau `agent`) didahulukan; metode
 /// kunci API (`env_var`) dan login terminal tidak bisa dijalankan lewat sini.
-pub fn pick_auth_method(line: &str) -> Option<Result<String, String>> {
+pub fn pick_auth_method(line: &str, program: &Path) -> Option<Result<String, String>> {
     let v: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
     if v.get("id").and_then(|x| x.as_u64()) != Some(1) {
         return None;
@@ -97,14 +99,34 @@ pub fn pick_auth_method(line: &str) -> Option<Result<String, String>> {
     let methods = v.pointer("/result/authMethods").and_then(|m| m.as_array()).cloned().unwrap_or_default();
     let id = |m: &serde_json::Value| m.get("id").and_then(|x| x.as_str()).map(str::to_string);
     let ty = |m: &serde_json::Value| m.get("type").and_then(|x| x.as_str()).unwrap_or("agent").to_string();
-    if let Some(m) = methods.iter().find(|m| ty(m) == "agent").and_then(id) {
+    // Metode "agent" yang deskripsinya menyuruh menjalankan perintah di terminal (mis. Kilo: "Run `kilo auth login`
+    // in the terminal") tidak melakukan apa pun lewat `authenticate`; tampilkan perintahnya saja.
+    let desc = |m: &serde_json::Value| m.get("description").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let terminal = |m: &serde_json::Value| desc(m).to_ascii_lowercase().contains("terminal");
+    if let Some(m) = methods.iter().find(|m| ty(m) == "agent" && !terminal(m)).and_then(id) {
         return Some(Ok(m));
+    }
+    if let Some(cmd) = methods.iter().filter(|m| ty(m) == "agent").find_map(|m| terminal_command(&desc(m), program)) {
+        return Some(Err(format!("agent ini login lewat terminal. Jalankan perintah ini sekali di terminal, lalu tekan Uji koneksi: {cmd}")));
     }
     Some(Err(match methods.iter().map(ty).next() {
         None => "agent ini tidak meminta login; langsung aktifkan".into(),
         Some(t) if t == "env_var" => "agent ini memakai kunci API (variabel lingkungan), belum bisa login dari Zandor".into(),
         Some(_) => "agent ini login lewat terminalnya sendiri; jalankan perintah login agent itu sekali di terminal".into(),
     }))
+}
+
+/// Perintah di antara backtick pertama pada deskripsi metode login. Kata pertama yang sama dengan nama program agent
+/// diganti jalur lengkapnya (biner katalog tidak ada di PATH).
+fn terminal_command(desc: &str, program: &Path) -> Option<String> {
+    let cmd = desc.split('`').nth(1).map(str::trim).filter(|c| !c.is_empty() && desc.matches('`').count() >= 2)?;
+    let (first, rest) = cmd.split_once(' ').unwrap_or((cmd, ""));
+    let stem = program.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    if !stem.is_empty() && first.eq_ignore_ascii_case(stem) {
+        let full = format!("\"{}\"", program.display());
+        return Some(if rest.is_empty() { full } else { format!("{full} {rest}") });
+    }
+    Some(cmd.to_string())
 }
 
 /// Hasil `authenticate` dari satu baris keluaran server (None = bukan jawabannya).
@@ -165,6 +187,7 @@ pub fn start(
         acp: acp_method.is_some(),
         auto_method: AtomicBool::new(acp_method == Some("")),
         acp_result: Mutex::new(None),
+        program: launch.program.clone(),
         on_ok: Mutex::new(on_ok),
     });
     for r in [out.map(|o| Box::new(o) as Box<dyn Read + Send>), err.map(|e| Box::new(e) as Box<dyn Read + Send>)].into_iter().flatten() {
@@ -210,7 +233,7 @@ fn push_line(job: &Job, raw: &[u8]) {
         return;
     }
     if job.acp {
-        if job.auto_method.load(Ordering::Relaxed) && let Some(m) = pick_auth_method(s) {
+        if job.auto_method.load(Ordering::Relaxed) && let Some(m) = pick_auth_method(s, &job.program) {
             job.auto_method.store(false, Ordering::Relaxed);
             let sent = m.and_then(|m| {
                 let mut w = lock(&job.stdin);
@@ -366,10 +389,16 @@ mod tests {
         assert_eq!(acp_auth_result(r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"x","data":{"message":"dibatalkan pengguna"}}}"#), Some(Err("dibatalkan pengguna".into())));
         assert_eq!(acp_auth_result(r#"{"jsonrpc":"2.0","id":1,"result":{}}"#), None);
         assert_eq!(acp_auth_result("Open the following link: https://accounts.google.com/x"), None);
-        assert_eq!(pick_auth_method(r#"{"jsonrpc":"2.0","id":1,"result":{"authMethods":[{"id":"api","type":"env_var"},{"id":"browser","name":"Masuk"}]}}"#), Some(Ok("browser".into())));
-        assert!(pick_auth_method(r#"{"jsonrpc":"2.0","id":1,"result":{"authMethods":[{"id":"api","type":"env_var"}]}}"#).unwrap().unwrap_err().contains("kunci API"));
-        assert!(pick_auth_method(r#"{"jsonrpc":"2.0","id":1,"result":{"authMethods":[]}}"#).unwrap().is_err());
-        assert_eq!(pick_auth_method(r#"{"jsonrpc":"2.0","id":2,"result":{}}"#), None);
+        assert_eq!(pick_auth_method(r#"{"jsonrpc":"2.0","id":1,"result":{"authMethods":[{"id":"api","type":"env_var"},{"id":"browser","name":"Masuk"}]}}"#, Path::new("C:/t/agent.exe")), Some(Ok("browser".into())));
+        assert!(pick_auth_method(r#"{"jsonrpc":"2.0","id":1,"result":{"authMethods":[{"id":"api","type":"env_var"}]}}"#, Path::new("C:/t/agent.exe")).unwrap().unwrap_err().contains("kunci API"));
+        assert!(pick_auth_method(r#"{"jsonrpc":"2.0","id":1,"result":{"authMethods":[]}}"#, Path::new("C:/t/agent.exe")).unwrap().is_err());
+        assert_eq!(pick_auth_method(r#"{"jsonrpc":"2.0","id":2,"result":{}}"#, Path::new("C:/t/agent.exe")), None);
+        // Kilo: metode tanpa tipe yang menyuruh ke terminal tidak dikirim sebagai authenticate.
+        let kilo = r#"{"jsonrpc":"2.0","id":1,"result":{"authMethods":[{"description":"Run `kilo auth login` in the terminal","name":"Login with Kilo","id":"kilo-login"}]}}"#;
+        let e = pick_auth_method(kilo, Path::new("C:/tools/kilo.exe")).unwrap().unwrap_err();
+        assert!(e.ends_with("\"C:/tools/kilo.exe\" auth login"), "{e}");
+        assert_eq!(terminal_command("Run `foo login` in the terminal", Path::new("C:/x/node.exe")), Some("foo login".into()));
+        assert_eq!(terminal_command("Login in the terminal", Path::new("C:/x/kilo.exe")), None);
         assert!(is_server_log("I1210 11:52:45.649203 30268 main.py:124] Starting"));
         assert!(!is_server_log("Open the following link to authenticate"));
     }

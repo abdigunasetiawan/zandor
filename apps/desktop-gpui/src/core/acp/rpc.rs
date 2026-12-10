@@ -234,6 +234,33 @@ impl Conn {
         r?
     }
 
+    /// Seperti `request` tanpa batas waktu, tetapi `stop` diperiksa tiap ½ detik: bila memberi galat, penantian
+    /// dihentikan (agent yang diam/macet tidak menahan giliran selamanya).
+    pub fn request_watch(&self, method: &str, params: Value, stop: impl Fn() -> Option<RpcError>) -> Result<Value, RpcError> {
+        if !self.alive() {
+            return Err(RpcError::new(-32099, self.exit_reason()));
+        }
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = mpsc::channel();
+        self.pending.lock().unwrap_or_else(|e| e.into_inner()).insert(id, tx);
+        if let Err(e) = self.write(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })) {
+            self.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+            return Err(e);
+        }
+        loop {
+            match rx.recv_timeout(Duration::from_millis(500)) {
+                Ok(r) => return r,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Err(RpcError::new(-32099, self.exit_reason())),
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if let Some(e) = stop() {
+                        self.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+                        return Err(e);
+                    }
+                }
+            }
+        }
+    }
+
     pub fn notify(&self, method: &str, params: Value) {
         let _ = self.write(&json!({ "jsonrpc": "2.0", "method": method, "params": params }));
     }
@@ -436,6 +463,21 @@ mod tests {
             std::thread::sleep(Duration::from_millis(100));
         }
         assert!(gone, "cucu proses masih hidup setelah kill");
+    }
+
+    /// Agent yang tidak pernah membalas: request_watch berhenti saat `stop` memberi galat.
+    #[cfg(windows)]
+    #[test]
+    fn penantian_dihentikan_bila_diminta() {
+        let sys32 = std::path::Path::new(&std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())).join("System32");
+        let launch = Launch { program: sys32.join("PING.EXE"), args: vec!["-n".into(), "30".into(), "127.0.0.1".into()], ..Default::default() };
+        let conn = Conn::spawn(&launch, &std::env::temp_dir(), |_| {}).expect("ping berjalan");
+        let start = std::time::Instant::now();
+        let r = conn.request_watch("session/prompt", json!({}), || (start.elapsed() > Duration::from_secs(1)).then(|| RpcError::new(-32097, "diam")));
+        assert_eq!(r.unwrap_err().message, "diam");
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert_eq!(conn.in_flight(), 0, "permintaan yang dihentikan tidak tertinggal");
+        conn.kill();
     }
 
     #[test]
