@@ -69,7 +69,12 @@ impl AcpSection {
         let i = cx.global::<I18n>().clone();
         let label = cx.new(|cx| TextInput::new(cx, i.t("acc.labelHint")));
         let codes = acp::agents::AGENTS.iter().map(|d| (d.id, cx.new(|cx| TextInput::new(cx, i.t("acp.acc.codeHint"))))).collect();
-        let cat_query = cx.new(|cx| TextInput::new(cx, i.t("acp.cat.search")));
+        // `bare`: bingkai dan latar milik search_box, bukan input (tanpa bingkai ganda).
+        let cat_query = cx.new(|cx| {
+            let mut ti = TextInput::new(cx, i.t("acp.cat.search"));
+            ti.bare = true;
+            ti
+        });
         cx.observe(&cat_query, |_, _, cx| cx.notify()).detach();
         let mut me = Self {
             statuses: None,
