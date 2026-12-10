@@ -380,10 +380,10 @@ impl Render for TitleBar {
         for (n, p) in PANEL_IDS.iter().enumerate() {
             let p = *p;
             let app = app.clone();
-            let b = icon_button(("toggle", n), p.icon(), toggle_labels[n].clone()).muted(true)
+            // Bersih: tanpa border/latar aktif. Panel terbuka = ikon terang (`fg`), tertutup = redup; hover tetap berlatar.
+            let b = icon_button(("toggle", n), p.icon(), toggle_labels[n].clone())
+                .muted(collapsed[n])
                 .size(ControlSize::Sm)
-                .soft(true)
-                .pressed(!collapsed[n])
                 .on_click(move |_, _, cx| app.update(cx, |a, cx| a.toggle(p, cx)));
             toggles = toggles.child(b);
         }
