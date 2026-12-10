@@ -819,6 +819,7 @@
   "mp.off": "Mati",
   "mp.engine.name": "OpenCode",
   "mp.engine.kind": "Engine bawaan",
+  "mp.engine.allProviders": "Semua provider",
   "mp.autoCompact": "Auto compact",
   "mp.autoCompact.defaultAgent": "Bawaan agent",
   "mp.autoCompact.defaultOff": "Bawaan · mati",

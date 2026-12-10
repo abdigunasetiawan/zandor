@@ -34,6 +34,30 @@ fn rail_group(id: &str, name: &str, engine_name: &str) -> (String, String) {
     }
 }
 
+/// Urutan provider di grup engine: koneksi buatan pengguna di Kunci API dulu (paling sering sengaja dipakai), lalu
+/// model bawaan opencode, lalu provider dari konfigurasi OpenCode. Urutan dalam tiap tingkat tetap (stabil).
+fn engine_rank(id: &str, own: &HashSet<String>) -> u8 {
+    if own.contains(id) {
+        0
+    } else if id == "opencode" {
+        1
+    } else {
+        2
+    }
+}
+
+/// Provider di grup engine beserta jumlah modelnya, mengikuti urutan kemunculan.
+fn engine_providers(models: &[ModelOption]) -> Vec<(String, String, usize)> {
+    let mut out: Vec<(String, String, usize)> = vec![];
+    for m in models {
+        match out.iter_mut().find(|p| p.0 == m.provider_id) {
+            Some(p) => p.2 += 1,
+            None => out.push((m.provider_id.clone(), m.provider_name.clone(), 1)),
+        }
+    }
+    out
+}
+
 fn matches(m: &ModelOption, q: &str) -> bool {
     q.is_empty() || m.name.to_lowercase().contains(q) || m.provider_name.to_lowercase().contains(q) || m.model_id.to_lowercase().contains(q)
 }
@@ -104,6 +128,8 @@ pub struct ModelPicker {
     tab: String,
     expanded: HashSet<String>,
     folded: HashSet<String>,
+    /// Grup engine: hanya tampilkan model satu provider (None = semua provider).
+    engine_filter: Option<String>,
     sort: String,
     group: String,
     /// Daftar virtual tab Models (dibuat saat pertama dirender; di-reset bila jumlah entri berubah).
@@ -186,6 +212,7 @@ impl ModelPicker {
             tab: "models".into(),
             expanded: HashSet::new(),
             folded: HashSet::new(),
+            engine_filter: None,
             sort: "status".into(),
             group: "provider".into(),
             list: None,
@@ -713,9 +740,23 @@ impl ModelPicker {
         let ids: Vec<(String, String)> = models.iter().map(|m| (m.provider_id.clone(), m.model_id.clone())).collect();
         // Virtual: provider bisa punya ratusan model (mis. 831); hanya baris yang terlihat yang dirender.
         let q = self.search.read(cx).text().trim().to_lowercase();
-        let rows: std::rc::Rc<Vec<ModelOption>> = std::rc::Rc::new(models.iter().filter(|m| matches(m, &q)).cloned().collect());
-        // Grup engine berisi beberapa provider: nama provider tampil di bawah nama model.
+        // Grup engine berisi beberapa provider: nama provider tampil di bawah nama model, dan bisa disaring per provider.
         let multi = models.iter().any(|m| m.provider_id != models[0].provider_id);
+        let provs = if engine && multi { engine_providers(models) } else { vec![] };
+        let filter = self.engine_filter.clone().filter(|f| provs.iter().any(|p| p.0 == *f));
+        let rows: std::rc::Rc<Vec<ModelOption>> = std::rc::Rc::new(models.iter().filter(|m| filter.as_ref().is_none_or(|f| m.provider_id == *f) && matches(m, &q)).cloned().collect());
+        let prov_select = (!provs.is_empty()).then(|| {
+            let mut items = vec![(SharedString::from(""), SharedString::from(format!("{} ({})", i.t("mp.engine.allProviders"), models.len())))];
+            items.extend(provs.iter().map(|(pid, pname, n)| (SharedString::from(pid.clone()), SharedString::from(format!("{pname} ({n})")))));
+            let me = cx.entity().downgrade();
+            crate::ui::select("mph-engine-prov", items, filter.clone().unwrap_or_default()).size(ControlSize::Sm).on_change(move |v, _, cx| {
+                me.update(cx, |s, cx| {
+                    s.engine_filter = (!v.is_empty()).then(|| v.to_string());
+                    cx.notify();
+                })
+                .ok();
+            })
+        });
         let pinned: Vec<ModelOption> = {
             let keys = &ChatStore::global(cx).read(cx).pinned_models;
             keys.iter().filter_map(|k| rows.iter().find(|m| model_key(m) == *k).cloned()).collect()
@@ -789,9 +830,18 @@ impl ModelPicker {
                     ),
             )
             .child(
-                crate::ui::search_box(self.search.clone())
-                    .radius_rem(rem::inner_radius_rem(rem::RADIUS_LG, rem::SPACE[1]))
-                    .bg(t.colors.surface),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(t.space(2))
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            crate::ui::search_box(self.search.clone())
+                                .radius_rem(rem::inner_radius_rem(rem::RADIUS_LG, rem::SPACE[1]))
+                                .bg(t.colors.surface),
+                        ),
+                    )
+                    .children(prov_select.map(|s| div().flex_none().w(t.rem(10.)).child(s))),
             )
             .children(pinned_block)
             .child(list)
@@ -1054,6 +1104,15 @@ impl ModelPicker {
                     None => rail_groups.push((gid, gname, ms.clone())),
                 }
             }
+            if let Some(g) = rail_groups.iter_mut().find(|g| g.0 == ENGINE_GROUP) {
+                let own: HashSet<String> = crate::core::pings::provider_store()
+                    .load()
+                    .0
+                    .into_iter()
+                    .map(|p| p.id)
+                    .collect();
+                g.2.sort_by_key(|m| engine_rank(&m.provider_id, &own));
+            }
             let tab = if self.tab.is_empty() { "models".to_string() } else { self.tab.clone() };
             let panel = if tab == "ping" {
                 self.picker_ping_tab(t, i, &visible, cx)
@@ -1213,5 +1272,16 @@ mod tests {
         assert_eq!(rail_group("openrouter", "OpenRouter", "OpenCode"), ("opencode".into(), "OpenCode".into()));
         assert_eq!(rail_group("acp-claude", "Claude Code", "OpenCode"), ("acp-claude".into(), "Claude Code".into()));
         assert_eq!(rail_group("acp-reg-kilo", "Kilo", "OpenCode"), ("acp-reg-kilo".into(), "Kilo".into()));
+    }
+
+    #[test]
+    fn provider_kunci_api_paling_atas_di_grup_engine() {
+        let mo = |p: &str, id: &str| ModelOption { provider_id: p.into(), provider_name: p.into(), model_id: id.into(), name: id.into(), variants: vec![], default_variant: None, context_limit: None, output_limit: None, reasoning: None, tool_call: None, attachment: None, inputs: vec![], price: None, extras: vec![] };
+        let mut ms = vec![mo("omniroute", "a"), mo("opencode", "b"), mo("yeta", "c"), mo("omniroute", "d")];
+        let own: HashSet<String> = ["yeta".to_string()].into();
+        ms.sort_by_key(|m| engine_rank(&m.provider_id, &own));
+        assert_eq!(ms.iter().map(|m| m.model_id.as_str()).collect::<Vec<_>>(), ["c", "b", "a", "d"]);
+        let ps = engine_providers(&ms);
+        assert_eq!(ps.iter().map(|p| (p.0.as_str(), p.2)).collect::<Vec<_>>(), [("yeta", 1), ("opencode", 1), ("omniroute", 2)]);
     }
 }

@@ -22,7 +22,7 @@ pub struct PingStore {
 struct PingHandle(Entity<PingStore>);
 impl Global for PingHandle {}
 
-fn provider_store() -> crate::providers::ProviderStore {
+pub(crate) fn provider_store() -> crate::providers::ProviderStore {
     crate::providers::ProviderStore::new(
         &super::services::app_data_dir().join("providers.json"),
         Box::new(crate::secrets::Keychain::new(crate::secrets::SERVICE)),

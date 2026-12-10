@@ -819,6 +819,7 @@
   "mp.off": "Off",
   "mp.engine.name": "OpenCode",
   "mp.engine.kind": "Built-in engine",
+  "mp.engine.allProviders": "All providers",
   "mp.autoCompact": "Auto compact",
   "mp.autoCompact.defaultAgent": "Agent default",
   "mp.autoCompact.defaultOff": "Default · off",
