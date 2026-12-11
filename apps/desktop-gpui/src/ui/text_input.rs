@@ -1280,6 +1280,90 @@ impl Element for TextElement {
             let mut mcursor: Option<PaintQuad> = None;
             let chip_bg = cx.global::<Theme>().colors.active;
             let fg_muted = cx.global::<Theme>().colors.fg_muted;
+            // spasi di sisi badge ditampilkan sebagai `n` transparan (lebih lebar dari spasi) = jarak antarbadge
+            let gap_spaces = |l: &str, spans: &[(Range<usize>, ChipIcon, gpui::Hsla)]| -> Vec<usize> {
+                let mut v: Vec<usize> = vec![];
+                for (r, _, _) in spans {
+                    if r.start > 0 && l.as_bytes()[r.start - 1] == b' ' {
+                        v.push(r.start - 1);
+                    }
+                    if l.as_bytes().get(r.end) == Some(&b' ') {
+                        v.push(r.end);
+                    }
+                }
+                v.sort();
+                v.dedup();
+                v
+            };
+            let with_gap = |runs: Vec<TextRun>, gaps: &[usize]| -> Vec<TextRun> {
+                if gaps.is_empty() {
+                    return runs;
+                }
+                let mut out = vec![];
+                let mut at = 0usize;
+                for r in runs {
+                    let (a, b) = (at, at + r.len);
+                    at = b;
+                    let mut pts: Vec<usize> = vec![a, b];
+                    for &g in gaps.iter().filter(|&&g| g >= a && g < b) {
+                        pts.push(g);
+                        pts.push(g + 1);
+                    }
+                    pts.sort();
+                    pts.dedup();
+                    for w in pts.windows(2) {
+                        let gap = w[1] - w[0] == 1 && gaps.contains(&w[0]);
+                        out.push(TextRun { len: w[1] - w[0], color: if gap { gpui::transparent_black() } else { r.color }, ..r.clone() });
+                    }
+                }
+                out
+            };
+            // Badge yang akan terpotong baris dipindah utuh ke baris berikutnya: spasi sebelumnya diganti `\n` di teks
+            // tampilan (panjang byte sama, jadi offset kursor tetap cocok).
+            let mut disp = display_text.to_string();
+            for _ in 0..16 {
+                let mut cut: Option<usize> = None;
+                let mut st = 0usize;
+                for l in disp.split('\n') {
+                    let spans = icon_spans(l);
+                    if !spans.is_empty() {
+                        let ind = if input.list_continue && list_marker(l).is_some() { font_size * 1.1 } else { px(0.) };
+                        let mut shown = l.to_string();
+                        for (r, _, _) in &spans {
+                            if l.as_bytes()[r.start].is_ascii() {
+                                shown.replace_range(r.start..r.start + 1, "W");
+                            }
+                        }
+                        for g in gap_spaces(l, &spans) {
+                            shown.replace_range(g..g + 1, "n");
+                        }
+                        let base = vec![TextRun { len: l.len(), font: style.font(), color: text_color, background_color: None, underline: None, strikethrough: None }];
+                        let runs = with_gap(base, &gap_spaces(l, &spans));
+                        let wl = window.text_system().shape_text(SharedString::from(shown), font_size, &runs, Some((bounds.size.width - ind).max(px(1.))), None).ok().and_then(|v| v.into_iter().next());
+                        if let Some(wl) = wl {
+                            for (r, _, _) in &spans {
+                                if let (Some(a), Some(e)) = (wl.position_for_index(r.start, lh), wl.position_for_index(r.end, lh))
+                                    && a.y != e.y
+                                    && r.start > 0
+                                    && l.as_bytes()[r.start - 1] == b' '
+                                {
+                                    cut = Some(st + r.start - 1);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if cut.is_some() {
+                        break;
+                    }
+                    st += l.len() + 1;
+                }
+                match cut {
+                    Some(c) => disp.replace_range(c..c + 1, "\n"),
+                    None => break,
+                }
+            }
+            let display_text = disp;
             for l in display_text.split('\n') {
                 let end = start + l.len();
                 // butir daftar: baris digeser ke dalam; penanda `-`/`*`/`+` digambar sebagai titik bulat (teksnya transparan
@@ -1298,6 +1382,9 @@ impl Element for TextElement {
                     if l.as_bytes()[r.start].is_ascii() {
                         shown.replace_range(r.start..r.start + 1, "W");
                     }
+                }
+                for g in gap_spaces(l, &spans_ic) {
+                    shown.replace_range(g..g + 1, "n");
                 }
                 // chip lampiran: latar `active` pada rentang rujukan
                 let mut runs = vec![];
@@ -1337,6 +1424,7 @@ impl Element for TextElement {
                     }
                     runs = out;
                 }
+                let runs = with_gap(runs, &gap_spaces(l, &spans_ic));
                 let wl = window
                     .text_system()
                     .shape_text(SharedString::from(shown), font_size, &runs, Some(width), None)
@@ -1353,9 +1441,10 @@ impl Element for TextElement {
                     if let (Some(a), Some(e)) = (wl.position_for_index(r.start, lh), wl.position_for_index(r.end, lh))
                         && a.y == e.y
                     {
-                        let pad = font_size * 0.12;
+                        let pad = font_size * 0.22;
                         let top = bounds.top() + y + a.y + lh * 0.04;
-                        let bb = Bounds::from_corners(point(left + a.x - pad, top), point(left + e.x + pad, top + lh * 0.92));
+                        // padding kiri ada di dalam ruang ikon `W`; hanya kanan yang memakan spasi (mono) agar jarak antarbadge tetap ada
+                        let bb = Bounds::from_corners(point(left + a.x - font_size * 0.04, top), point(left + e.x + pad, top + lh * 0.92));
                         // latar = warna badge tipis, agar tetap terlihat di tema gelap
                         let mut bg = *col;
                         bg.a = 0.16;
@@ -1364,8 +1453,8 @@ impl Element for TextElement {
                     }
                     if let Some(a) = wl.position_for_index(r.start, lh) {
                         // ikon di kiri ruang `W`; sisa lebarnya jadi jarak ke nama
-                        let s = font_size * 0.8;
-                        let x = left + a.x;
+                        let s = font_size * 0.72;
+                        let x = left + a.x + font_size * 0.1;
                         let bb = Bounds::new(point(x, bounds.top() + y + a.y + (lh - s) / 2.), size(s, s));
                         match ic {
                             ChipIcon::Image(img) => {
