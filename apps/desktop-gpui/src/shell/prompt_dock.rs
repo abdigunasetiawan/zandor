@@ -80,10 +80,11 @@ fn dock_card(t: &Theme) -> gpui::Div {
 
 impl ChatPanel {
     pub(super) fn render_dock(&mut self, st: &ChatState, sid: &str, queue: Option<AnyElement>, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // Pertanyaan agent tampil di dalam alur chat (`inline_question`), bukan di dok; dok untuk izin/tugas/antrean.
         let pending = st.permissions.len() + st.questions.len();
-        // Izin/pertanyaan milik sesi anak (orkestrator) ikut tampil di sesi induk, dijawab memakai id sesi anak.
-        let child = if pending == 0 { self.child_pending(sid, cx) } else { None };
-        if pending == 0 && child.is_none() && st.todos.is_empty() && queue.is_none() {
+        // Izin milik sesi anak (orkestrator) ikut tampil di sesi induk, dijawab memakai id sesi anak.
+        let child = if pending == 0 { self.child_pending(sid, cx).filter(|c| c.question.is_none()) } else { None };
+        if st.permissions.is_empty() && child.is_none() && st.todos.is_empty() && queue.is_none() {
             return None;
         }
         let t = cx.global::<Theme>().clone();
@@ -97,8 +98,8 @@ impl ChatPanel {
         }
         self.dock.q.retain(|k, _| live.contains(k));
         // Satu permintaan saja yang tampil (tidak ditumpuk); berikutnya muncul setelah yang ini dijawab.
-        if let Some(q) = st.questions.first() {
-            dock = dock.child(self.question_card(&t, &i, q, sid, cx));
+        if !st.questions.is_empty() {
+            // pertanyaan sedang ditampilkan di chat; izin berikutnya menunggu giliran
         } else if let Some(p) = st.permissions.first() {
             dock = dock.child(self.permission_card(&t, &i, p, sid, pending > 0, None, cx));
         } else if let Some(ch) = child {
@@ -145,6 +146,30 @@ impl ChatPanel {
         })
     }
 
+    /// Kartu pertanyaan agent di akhir transkrip (di bawah jawaban AI): pertanyaan sesi ini, atau milik sesi anak
+    /// (orkestrator) dengan label asalnya. Tinggi mengikuti isi, jadi semua opsi terlihat tanpa tergulir.
+    pub(super) fn inline_question(&mut self, sid: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let t = cx.global::<Theme>().clone();
+        let i = cx.global::<I18n>().clone();
+        if let Some(q) = self.chat.read(cx).sessions.get(sid).and_then(|st| st.questions.first().cloned()) {
+            return Some(self.question_card(&t, &i, &q, sid, cx));
+        }
+        let ch = self.child_pending(sid, cx)?;
+        let q = ch.question?;
+        let who = i.tp("orch.childAsks", &[("role", &ch.role), ("title", &ch.title)]);
+        let label = div()
+            .flex()
+            .items_center()
+            .gap(t.space(1))
+            .px(t.space(1))
+            .small(&t)
+            .text_color(t.colors.fg_muted)
+            .child(icon("bot").size(IconSize::Sm).color(t.colors.fg_muted))
+            .child(div().min_w_0().truncate().child(who));
+        let card = self.question_card(&t, &i, &q, &ch.sid, cx);
+        Some(div().flex().flex_col().gap(t.space(1)).child(label).child(card).into_any_element())
+    }
+
     fn question_card(&mut self, t: &Theme, i: &I18n, req: &QuestionRequest, sid: &str, cx: &mut Context<Self>) -> AnyElement {
         let rid = req.id.clone();
         let total = req.questions.len();
@@ -181,7 +206,8 @@ impl ChatPanel {
         let complete = ans.iter().all(|a| !a.is_empty());
         let last = step + 1 >= total;
         // Header (tetap) · body (menggulir) · footer (tetap)
-        let mut card = dock_card(t).p_0().gap_0().max_h(t.rem(26.)).overflow_hidden().child(
+        // Di dalam chat: kartu utuh (semua sudut membulat), tinggi mengikuti isi.
+        let mut card = surface(t, SurfaceKind::Composer).flex().flex_col().p_0().gap_0().child(
             div()
                 .flex()
                 .flex_none()

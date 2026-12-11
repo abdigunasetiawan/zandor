@@ -1010,6 +1010,9 @@ impl ChatPanel {
             } else if c.busy && c.active_ix.is_none() {
                 inner = inner.child(div().flex().items_center().gap(t.space(2)).text_color(t.colors.fg_muted).child(working("chat-working")).child(i.t("chat.working")));
             }
+            if let Some(qcard) = self.inline_question(&c.sid, cx) {
+                inner = inner.child(qcard);
+            }
             if let Some(e) = &c.error {
                 inner = inner.child(div().text_color(t.colors.danger).child(e.clone()));
                 if let Some(ls) = &c.limit_switch {
