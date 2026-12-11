@@ -125,6 +125,8 @@ pub struct ChatPanel {
     drafts: std::collections::HashMap<String, composer_draft::Draft>,
     draft_key: Option<String>,
     draft_gen: u64,
+    /// Fokus awal composer sudah diberikan (autofokus saat Zandor dibuka).
+    booted: bool,
     /// Konteks saran prompt per folder project (dibaca di latar: berkas akar + status git).
     sugg_ctx: Option<(String, chat_welcome::WelcomeCtx)>,
     sugg_loading: Option<String>,
@@ -392,6 +394,7 @@ impl ChatPanel {
             drafts: composer_draft::load(),
             draft_key: None,
             draft_gen: 0,
+            booted: false,
             sugg_ctx: None,
             sugg_loading: None,
             scope_menu: None,
@@ -1406,8 +1409,9 @@ impl Render for ChatPanel {
         // fokus otomatis ke composer saat sesi aktif berganti (mis. sesi baru)
         let cur_id = cur.as_ref().map(|c| c.1.clone());
         chat_backdrop::on_session(cur_id.clone(), cx);
-        if cur_id != self.focused_sid {
-            if cur_id.is_some() {
+        if cur_id != self.focused_sid || !self.booted {
+            self.booted = true;
+            {
                 let fh = gpui::Focusable::focus_handle(self.input.read(cx), cx);
                 fh.focus(window, cx);
                 super::browser::release_webview_focus();

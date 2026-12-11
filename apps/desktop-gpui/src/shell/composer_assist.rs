@@ -49,6 +49,14 @@ pub(super) struct AssistState {
     find_req: Option<(String, String)>,
     pub active: usize,
     dismissed: Option<String>,
+    /// Token yang dipilih dari saran (`@berkas`, `/skill`), disorot sebagai chip berwarna di composer.
+    pub picked: Vec<(String, PickKind)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PickKind {
+    File,
+    Command,
 }
 
 fn builtin_icon(name: &str) -> &'static str {
@@ -213,6 +221,16 @@ impl ChatPanel {
         };
         let (next, caret) = replace_token(&text, &sug.token, &rep);
         self.input.update(cx, |inp, cx| inp.set_text_at(next, caret, cx));
+        let kind = match &e.pick {
+            SugPick::File(_) => Some(PickKind::File),
+            SugPick::Cmd(n) if !is_builtin(n) => Some(PickKind::Command),
+            SugPick::Cmd(_) => None,
+        };
+        if let Some(k) = kind
+            && !self.assist.picked.iter().any(|(t, _)| *t == rep)
+        {
+            self.assist.picked.push((rep.clone(), k));
+        }
         if let (SugPick::File(p), Some(root)) = (&e.pick, self.root_dir(cx)) {
             self.add_attachment(mention_attachment(&root, p), false, cx);
         }

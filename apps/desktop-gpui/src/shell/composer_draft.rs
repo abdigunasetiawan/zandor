@@ -137,6 +137,7 @@ impl ChatPanel {
             return;
         }
         self.assist.files = d.files;
+        self.assist.picked.clear();
         self.hist = None;
         if cur_text != d.text {
             self.input.update(cx, |i, cx| i.set_text(d.text, cx));
@@ -229,10 +230,23 @@ impl ChatPanel {
 
     /// Samakan daftar chip `TextInput` dengan lampiran saat ini.
     pub(super) fn sync_chips(&mut self, cx: &mut Context<Self>) {
-        let chips: Vec<SharedString> = self.assist.files.iter().map(|f| citation(f).into()).collect();
-        if self.input.read(cx).chips != chips {
+        let text = self.input.read(cx).text().to_string();
+        // token pilihan yang sudah dihapus dari teks tidak lagi disorot
+        self.assist.picked.retain(|(t, _)| text.contains(t.as_str()));
+        let c = cx.global::<crate::theme::Theme>().colors.clone();
+        let mut chips: Vec<SharedString> = self.assist.files.iter().map(|f| citation(f).into()).collect();
+        let mut tint = std::collections::HashMap::new();
+        for (tok, kind) in &self.assist.picked {
+            chips.push(tok.clone().into());
+            tint.insert(SharedString::from(tok.clone()), match kind {
+                super::composer_assist::PickKind::File => c.accent,
+                super::composer_assist::PickKind::Command => c.success,
+            });
+        }
+        if self.input.read(cx).chips != chips || self.input.read(cx).chip_tint != tint {
             self.input.update(cx, |i, cx| {
                 i.chips = chips;
+                i.chip_tint = tint;
                 cx.notify();
             });
         }

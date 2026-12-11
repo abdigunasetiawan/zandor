@@ -123,6 +123,8 @@ pub struct TextInput {
     pub list_continue: bool,
     /// Rujukan lampiran (mis. `[gambar-1.png]`) yang dirender sebagai chip dan dihapus utuh dengan satu Backspace/Delete.
     pub chips: Vec<SharedString>,
+    /// Warna teks khusus per chip (token `@berkas`/`/skill`); chip tanpa entri memakai warna teks biasa.
+    pub chip_tint: std::collections::HashMap<SharedString, gpui::Hsla>,
 }
 
 /// Status animasi kursor halus.
@@ -1247,7 +1249,8 @@ impl Element for TextElement {
                     if r.start > pos {
                         runs.push(TextRun { len: r.start - pos, ..run.clone() });
                     }
-                    runs.push(TextRun { len: r.end - r.start, background_color: Some(chip_bg), ..run.clone() });
+                    let color = input.chip_tint.get(&l[r.clone()]).copied().unwrap_or(text_color);
+                    runs.push(TextRun { len: r.end - r.start, color, background_color: Some(chip_bg), ..run.clone() });
                     pos = r.end;
                 }
                 if pos < l.len() || runs.is_empty() {
@@ -1790,6 +1793,7 @@ impl TextInput {
             history_nav: false,
             list_continue: false,
             chips: vec![],
+            chip_tint: Default::default(),
         }
     }
     /// Rentang byte yang aman: dibatasi panjang isi dan batas karakter (rentang IME/seleksi bisa basi setelah set_text).
