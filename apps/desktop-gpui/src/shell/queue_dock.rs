@@ -185,6 +185,8 @@ impl ChatPanel {
         }
         Some(
             surface(&t, SurfaceKind::Composer)
+                .rounded_b_none()
+                .border_b_0()
                 .flex()
                 .flex_col()
                 .gap(t.space(2))

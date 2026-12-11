@@ -1367,7 +1367,8 @@ impl Render for Sidebar {
                                         .child(format!("v{} · {}", env!("ZANDOR_VERSION"), tag)),
                                 )
                             })
-                            .when(est.status != "ready", |d| {
+                            // Engine tidur = keadaan normal hemat RAM: tidak ditampilkan sama sekali.
+                            .when(est.status != "ready" && est.status != "sleeping", |d| {
                                 d.child(
                                     div()
                                         .flex()

@@ -67,8 +67,11 @@ fn answers(req: &QuestionRequest, qs: &QState, text_of: impl Fn(usize) -> String
         .collect()
 }
 
+/// Kartu dok menempel di atas composer (cermin bilah bawah composer): sudut bawah siku, tanpa garis bawah.
 fn dock_card(t: &Theme) -> gpui::Div {
     surface(t, SurfaceKind::Composer)
+        .rounded_b_none()
+        .border_b_0()
         .flex()
         .flex_col()
         .gap(t.space(3))
@@ -85,7 +88,9 @@ impl ChatPanel {
         }
         let t = cx.global::<Theme>().clone();
         let i = cx.global::<I18n>().clone();
-        let mut dock = div().id("prompt-dock").flex().flex_col().gap(t.space(2)).max_h(t.rem(28.)).overflow_y_scroll().pb(t.space(1));
+        // Selebar bilah bawah composer (inset 1rem), menempel ke composer: `mb` negatif membatalkan jarak kolom composer.
+        // Kartu-kartu bertumpuk tanpa jarak; garis atas tiap kartu menjadi pemisah.
+        let mut dock = div().id("prompt-dock").flex().flex_col().mx(t.rem(1.)).mb(-t.space(2)).max_h(t.rem(28.)).overflow_y_scroll();
         let mut live: Vec<String> = st.questions.iter().map(|q| q.id.clone()).collect();
         if let Some(ChildPending { question: Some(q), .. }) = &child {
             live.push(q.id.clone());
@@ -427,7 +432,6 @@ impl ChatPanel {
             .py(t.space(2))
             .cursor_pointer()
             .rounded_t(t.rem(rem::RADIUS_LG))
-            .when(!open, |d| d.rounded_b(t.rem(rem::RADIUS_LG)))
             .hover(|s| s.bg(t.colors.hover))
             .on_click(cx.listener(|s, _, _, cx| {
                 s.dock.todos_closed = !s.dock.todos_closed;
@@ -444,7 +448,9 @@ impl ChatPanel {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .rounded(t.rem(rem::RADIUS_LG))
+            .rounded_t(t.rem(rem::RADIUS_LG))
+            .rounded_b_none()
+            .border_b_0()
             .child(head)
             .child(bar);
         if open {
