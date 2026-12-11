@@ -388,12 +388,17 @@ pub fn merge_tool(part: &mut Value, upd: &Value, now: f64) {
     if matches!(prev_tool, "write" | "apply_patch") && tool == "edit" {
         tool = if prev_tool == "write" { "write" } else { "apply_patch" };
     }
-    if tool == "tool" {
-        // Tool Zandor (server MCP): nama dasar seperti di OpenCode (`zandor_app`, `job_start`, ...).
-        let named = s(upd, "name").or_else(|| part.get("tool").and_then(Value::as_str).filter(|t| *t != "tool").map(String::from));
-        if let Some(z) = named.as_deref().and_then(zandor_tool).or_else(|| zandor_tool(&title)) {
-            part["tool"] = json!(z);
-        } else if let Some(n) = named {
+    // Tool Zandor (server MCP): nama dasar seperti di OpenCode (`zandor_app`, `job_start`, ...). Dicek apa pun
+    // `kind`-nya: Antigravity melabeli tool MCP sebagai `execute`, yang tanpa ini terbaca sebagai bash.
+    let named = s(upd, "name").or_else(|| part.get("tool").and_then(Value::as_str).filter(|t| *t != "tool").map(String::from));
+    // Untuk kind lain judul hanya dipercaya berpola "MCP Tool …": judul perintah bash yang kebetulan memuat
+    // `zandor_browser` tidak boleh ikut lolos izin otomatis.
+    let title_ok = tool == "tool" || title.trim_start().starts_with("MCP Tool ");
+    let zandor = named.as_deref().and_then(zandor_tool).or_else(|| title_ok.then(|| zandor_tool(&title)).flatten());
+    if let Some(z) = zandor {
+        part["tool"] = json!(z);
+    } else if tool == "tool" {
+        if let Some(n) = named {
             part["tool"] = json!(n);
         } else {
             part["tool"] = json!("tool");
@@ -865,6 +870,12 @@ mod tests {
     #[test]
     fn judul_mcp_polos_dikenali_sebagai_tool_zandor() {
         assert_eq!(zandor_tool("MCP Tool zandor_suggest_project"), Some("zandor_suggest_project"));
+        let mut part = json!({});
+        merge_tool(&mut part, &json!({ "kind": "execute", "title": "MCP Tool zandor_browser" }), 0.);
+        assert_eq!(part["tool"], "zandor_browser", "kind execute dari Antigravity bukan bash");
+        let mut part = json!({});
+        merge_tool(&mut part, &json!({ "kind": "execute", "title": "grep zandor_browser src" }), 0.);
+        assert_eq!(part["tool"], "bash", "perintah bash biasa tetap bash");
         assert_eq!(zandor_tool("Run mcp_zandor_job_start"), Some("job_start"));
         assert_eq!(zandor_tool("job_start"), None);
         assert_eq!(zandor_tool("ls -la"), None);
