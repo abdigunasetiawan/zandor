@@ -1791,8 +1791,8 @@ impl Render for ChatPanel {
         let agents_dock = cur.as_ref().and_then(|c| self.render_agents_dock(&c.1.clone(), cx));
         let tray = self.composer_tray(&t, i, cur.as_ref().map(|c| c.1.clone()), cx);
         let mode_follow = cur.as_ref().and_then(|c| self.work_mode_followup(&t, i, &c.1.clone(), cx));
-        // Tumpukan kartu di atas composer (urut atas → bawah); lampiran paling dekat ke input. Kartu ke-2 dst. naik
-        // selebar radius sehingga menutup sudut bawah siku kartu di atasnya: tumpukan berapa pun tetap rapi.
+        // Tumpukan kartu di atas composer (urut atas → bawah); lampiran paling dekat ke input. Berapa pun kartunya tetap
+        // menyambung rapi (lihat pemotongan sudut kartu ke-2 dst. di bawah).
         let chips_card = chips.map(|ch| surface(&t, SurfaceKind::Composer).rounded_b_none().border_b_0().p(t.space(3)).child(ch).into_any_element());
         let stack_items: Vec<AnyElement> = [mode_follow, psuggest, child_banner, agents_dock, qdock, chips_card].into_iter().flatten().collect();
         let stack_r = t.space(3); // = padding kartu dok: menutup sudut tanpa menimpa isi
@@ -1809,7 +1809,13 @@ impl Render for ChatPanel {
         .when(has_stack, |d| {
             let mut col = div().flex().flex_col().mx(t.rem(1.)).mb(-t.space(2));
             for (k, el) in stack_items.into_iter().enumerate() {
-                col = col.child(div().when(k > 0, |d| d.mt(-stack_r)).child(el));
+                // kartu ke-2 dst.: bagian atasnya (sudut membulat + garis atas) dipotong sehingga menyambung siku dengan kartu
+                // di atasnya, diberi garis pemisah tipis; isi kartu atas tidak tertutup
+                col = col.child(if k == 0 {
+                    div().child(el)
+                } else {
+                    div().overflow_hidden().border_t_1().border_color(t.colors.border_soft).child(div().mt(-stack_r).child(el))
+                });
             }
             d.child(col)
         })
