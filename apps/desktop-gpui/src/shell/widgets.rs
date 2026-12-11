@@ -4,7 +4,7 @@ use crate::core::model_prefs::ModelPrefsStore;
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
 use crate::ui::{
-    avatar, button, card, empty_state, icon, icon_button, ButtonVariant, ControlSize, IconSize, SurfaceKind,
+    avatar, empty_state, icon_button, ButtonVariant, ControlSize,
     ToastInput, ToastTone, Toasts, TypeExt,
 };
 use gpui::{div, prelude::*, AnyElement, App, SharedString};
@@ -99,41 +99,41 @@ pub fn file_card(t: &Theme, i: &I18n, id: &str, filename: Option<&str>, mime: &s
         .unwrap_or_else(|| i.t("file.unnamed"));
     if mime.starts_with("image/") && safe_image_uri(url) {
         if let Some(img) = crate::core::gradient::image_of(url) {
-            return card(t, SurfaceKind::Inset)
-                .max_w(t.rem(28.))
-                .my(t.space(1))
-                .p(t.space(2))
-                .child(gpui::img(img).max_w_full().rounded(t.inner_radius(rem::RADIUS_LG, rem::SPACE[2])))
-                .child(div().mt(t.space(1)).small(t).text_color(t.colors.fg_muted).child(format!("{name} · {mime}")))
-                .into_any_element();
+            // Gambar tampil langsung, tanpa bingkai kartu (sama dengan lampiran pesan pengguna).
+            return div().max_w(t.rem(28.)).my(t.space(1)).child(gpui::img(img).max_w_full().max_h(t.rem(20.)).rounded(t.rem(rem::RADIUS_LG))).into_any_element();
         }
     }
     let (t1, t2) = (target.clone(), target.clone());
     let n2 = name.clone();
-    card(t, SurfaceKind::Inset)
+    // Berkas = tautan teks berikon (klik membuka di panel dokumen) + tombol unduh kecil.
+    div()
         .flex()
         .items_center()
-        .gap(t.space(3))
+        .gap(t.space(1))
         .my(t.space(1))
-        .px(t.space(4))
-        .py(t.space(3))
-        .child(crate::shell::file_icons::file_type_icon(t, &name, false, false, rem::ICON_LG))
-        .child(div().flex_1().min_w_0().truncate().font_weight(gpui::FontWeight(t.ty(crate::theme::LABEL).weight)).child(name.clone()))
+        .max_w_full()
+        .min_w_0()
         .child(
-            button(SharedString::from(format!("fc-open-{id}")))
-                .size(ControlSize::Sm)
-                .child(icon("external_link").size(IconSize::Sm))
-                .label(i.t("doc.openShort"))
-                .tooltip_text(i.tp("doc.open", &[("name", &name)]))
+            div()
+                .id(SharedString::from(format!("fc-open-{id}")))
+                .flex()
+                .items_center()
+                .gap(t.space(1))
+                .min_w_0()
+                .cursor_pointer()
+                .tooltip(crate::ui::tooltip::text_tooltip(i.tp("doc.open", &[("name", &name)]).into()))
                 .on_click(move |_, _, cx| match &t1 {
                     Some(p) if std::path::Path::new(p).is_file() => crate::shell::docs_panel::DocsState::global(cx).update(cx, |d, cx| d.open_file(p.clone(), cx)),
                     Some(_) => warn(cx, "doc.outside"),
                     None => warn(cx, "file.noPath"),
-                }),
+                })
+                .child(crate::shell::file_icons::file_type_icon(t, &name, false, false, rem::ICON_SM))
+                .child(div().min_w_0().truncate().hover(|s| s.underline()).child(name.clone())),
         )
         .child(
             icon_button(SharedString::from(format!("fc-dl-{id}")), "download", i.tp("file.download", &[("name", &name)]))
                 .size(ControlSize::Sm)
+                .muted(true)
                 .variant(ButtonVariant::Ghost)
                 .on_click(move |_, _, cx| {
                     let Some(src) = t2.clone().filter(|p| std::path::Path::new(p).is_file()) else {
