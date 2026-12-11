@@ -1355,13 +1355,14 @@ fn user_msg(t: &Theme, i: &I18n, m: &ChatMessage, dir: &str, id: SharedString, t
         };
         let el = div().id(SharedString::from(format!("{id}-att-{idx}"))).cursor_pointer().tooltip(crate::ui::tooltip::text_tooltip(tip.into())).on_click(on_click);
         if let (true, Some(p)) = (is_img, local.as_ref()) {
+            // Ukuran elemen = ukuran gambar yang sudah diskalakan (maks 20×12rem), agar radius jatuh tepat di sudut gambar
+            // (dengan `Contain` radius dipasang di batas elemen yang lebih besar, sehingga sudut gambar tetap siku).
+            let (w, h) = fit_size(p, t.rem(20.), t.rem(12.));
             images = images.child(
-                el.h(t.rem(12.))
-                    .max_w(t.rem(20.))
-                    .rounded(t.rem(rem::RADIUS_LG))
-                    .overflow_hidden()
+                el.w(w)
+                    .h(h)
                     .hover(|s| s.opacity(0.9))
-                    .child(gpui::img(std::path::PathBuf::from(p)).h_full().rounded(t.rem(rem::RADIUS_LG)).object_fit(gpui::ObjectFit::Contain)),
+                    .child(gpui::img(std::path::PathBuf::from(p)).size_full().rounded(t.rem(rem::RADIUS_LG)).object_fit(gpui::ObjectFit::Cover)),
             );
             has_images = true;
             continue;
@@ -1637,7 +1638,8 @@ impl Render for ChatPanel {
                             .cursor_pointer()
                             .tooltip(crate::ui::tooltip::text_tooltip(i.tp("chat.previewFile", &[("name", &name)]).into()))
                             .on_click(cx.listener(move |s, _, _, cx| s.open_preview(&fc, cx)))
-                            .children(img.map(|im| im.size_full().object_fit(gpui::ObjectFit::Cover)))
+                            // overflow_hidden GPUI memotong persegi, jadi gambar sendiri diberi radius
+                            .children(img.map(|im| im.size_full().rounded(card_r - gpui::px(1.)).object_fit(gpui::ObjectFit::Cover)))
                             .child(
                                 div().absolute().top(t.space(1)).right(t.space(1)).child(
                                     icon_button(SharedString::from(format!("chip-x-{n}")), "close", i.tp("chat.removeAttachment", &[("name", &name)]))
@@ -2325,5 +2327,20 @@ impl gpui::Asset for PdfThumb {
             let png = exec.spawn(async move { crate::core::pdf::render_page(&source, 0, 320) }).await.map_err(std::io::Error::other)?;
             gpui::Image::from_bytes(gpui::ImageFormat::Png, png).to_image_data(renderer).map_err(Into::into)
         }
+    }
+}
+
+/// Ukuran tampil gambar lokal yang muat dalam `max_w × max_h` dengan rasio aslinya (header dibaca sekali, di-cache).
+fn fit_size(path: &str, max_w: gpui::Pixels, max_h: gpui::Pixels) -> (gpui::Pixels, gpui::Pixels) {
+    thread_local! {
+        static DIMS: std::cell::RefCell<std::collections::HashMap<String, Option<(u32, u32)>>> = Default::default();
+    }
+    let dims = DIMS.with(|d| *d.borrow_mut().entry(path.to_string()).or_insert_with(|| image::image_dimensions(path).ok()));
+    match dims {
+        Some((w, h)) if w > 0 && h > 0 => {
+            let scale = (f32::from(max_w) / w as f32).min(f32::from(max_h) / h as f32).min(1.);
+            (gpui::px(w as f32 * scale), gpui::px(h as f32 * scale))
+        }
+        _ => (max_w, max_h),
     }
 }
