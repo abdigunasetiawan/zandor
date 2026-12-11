@@ -194,7 +194,14 @@ impl ChatPanel {
                 .typo(t, crate::theme::P)
                 .font_weight(FontWeight(t.ty(crate::theme::H4).weight))
                 .child(i.t("q.title"))
-                .when(total > 1, |d| d.child(div().small(t).font_weight(FontWeight::NORMAL).text_color(t.colors.fg_muted).child(i.tp("q.progress", &[("n", &(step + 1).to_string()), ("total", &total.to_string())])))),
+                .child({
+                    // Petunjuk pilihan + progres di header (satu baris) agar tinggi kartu dipakai untuk opsi.
+                    let cur = req.questions.get(step);
+                    let hint = cur.filter(|q| !q.options.is_empty()).map(|q| i.t(if q.multiple { "q.multiHint" } else { "q.singleHint" }));
+                    let prog = (total > 1).then(|| i.tp("q.progress", &[("n", &(step + 1).to_string()), ("total", &total.to_string())]));
+                    let text = [hint, prog].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+                    div().small(t).font_weight(FontWeight::NORMAL).text_color(t.colors.fg_muted).child(text)
+                }),
         );
         if let Some(q) = req.questions.get(step) {
             let qi = step;
@@ -206,11 +213,10 @@ impl ChatPanel {
                     .when(!q.header.is_empty(), |d| d.child(tracked(t, &q.header.to_uppercase(), 0.04)))
                     .child(div().typo(t, crate::theme::P).child(if q.question.is_empty() { i.t("q.malformed") } else { q.question.clone() })),
             );
-            if !q.options.is_empty() {
-                fs = fs.child(div().small(t).text_color(t.colors.fg_muted).child(i.t(if q.multiple { "q.multiHint" } else { "q.singleHint" })));
-            }
             let picked = qs.picks.get(&qi).cloned().unwrap_or_default();
-            let mut opts = div().flex().flex_col().gap(t.space(2));
+            // Opsi ringkas satu baris (label + deskripsi redup sebaris, lengkap di tooltip) agar banyak opsi muat tanpa
+            // tergulir di dalam kartu.
+            let mut opts = div().flex().flex_col().gap(t.space(1));
             for (oi, o) in q.options.iter().enumerate() {
                 let checked = picked.contains(&o.label);
                 let (r2, label, multiple) = (rid.clone(), o.label.clone(), q.multiple);
@@ -232,7 +238,8 @@ impl ChatPanel {
                         .justify_between()
                         .gap(t.space(3))
                         .px(t.space(3))
-                        .py(t.space(2))
+                        .min_h(t.rem(rem::CONTROL_MD))
+                        .py(t.space(1))
                         .rounded(inner_r)
                         .bg(if checked { t.colors.fg.opacity(0.16) } else { t.colors.fg.opacity(0.08) })
                         .hover(|s| s.bg(t.colors.fg.opacity(0.16)))
@@ -254,14 +261,16 @@ impl ChatPanel {
                             }
                             cx.notify();
                         }))
+                        .when(!o.description.is_empty(), |d| d.tooltip(crate::ui::tooltip::text_tooltip(SharedString::from(o.description.clone()))))
                         .child(
                             div()
                                 .flex()
-                                .flex_col()
+                                .items_baseline()
+                                .gap(t.space(2))
                                 .flex_1()
                                 .min_w_0()
-                                .child(div().font_weight(FontWeight(t.ty(crate::theme::LABEL).weight)).child(o.label.clone()))
-                                .when(!o.description.is_empty(), |d| d.child(div().small(t).text_color(t.colors.fg_muted).child(o.description.clone()))),
+                                .child(div().flex_none().max_w(gpui::relative(0.6)).truncate().font_weight(FontWeight(t.ty(crate::theme::LABEL).weight)).child(o.label.clone()))
+                                .when(!o.description.is_empty(), |d| d.child(div().flex_1().min_w_0().truncate().small(t).text_color(t.colors.fg_muted).child(o.description.clone()))),
                         )
                         .child(mark),
                 );
