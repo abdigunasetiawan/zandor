@@ -41,6 +41,9 @@ pub(super) struct Suggest {
 }
 
 /// State asisten di ChatPanel.
+/// Batas butir saran yang dirender: daftar panjang (ratusan skill/berkas) tetap ringan; ketik untuk menyaring.
+const MAX_SHOWN: usize = 60;
+
 #[derive(Default)]
 pub(super) struct AssistState {
     pub files: Vec<FileAttachment>,
@@ -115,7 +118,11 @@ impl ChatPanel {
             let inp = self.input.read(cx);
             (inp.text().to_string(), inp.caret())
         };
-        let token = active_token(&text, caret)?;
+        // token hilang (teks dihapus / kursor pindah): lupakan penutupan Esc agar `/` atau `@` berikutnya muncul lagi
+        let Some(token) = active_token(&text, caret) else {
+            self.assist.dismissed = None;
+            return None;
+        };
         let key = format!("{:?}:{}", token.kind, token.start);
         if self.assist.dismissed.as_deref() == Some(&key) {
             return None;
@@ -252,7 +259,7 @@ impl ChatPanel {
 
     pub(super) fn on_nav(&mut self, nav: InputNav, cx: &mut Context<Self>) {
         let Some(sug) = self.suggest(cx) else { return };
-        let n = sug.entries.len();
+        let n = sug.entries.len().min(MAX_SHOWN);
         match nav {
             InputNav::Escape => {
                 self.assist.dismissed = Some(format!("{:?}:{}", sug.token.kind, sug.token.start));
@@ -275,11 +282,12 @@ impl ChatPanel {
     pub(super) fn render_suggest(&self, sug: &Suggest, cx: &mut Context<Self>) -> AnyElement {
         let t = cx.global::<Theme>().clone();
         let i = cx.global::<I18n>().clone();
-        let active = if sug.entries.is_empty() { 0 } else { self.assist.active.min(sug.entries.len() - 1) };
+        let active = if sug.entries.is_empty() { 0 } else { self.assist.active.min(sug.entries.len().min(MAX_SHOWN) - 1) };
         let mut list = div().id("csug-list").flex().flex_col().max_h(t.rem(18.)).overflow_y_scroll().track_scroll(&self.assist.scroll).p(t.space(1));
         let mut prev_group: Option<String> = None;
         let mut child = 0usize;
-        for (n, e) in sug.entries.iter().enumerate() {
+        // Batas butir yang dirender: daftar panjang (ratusan skill/berkas) tetap ringan; ketik untuk menyaring.
+        for (n, e) in sug.entries.iter().enumerate().take(MAX_SHOWN) {
             if e.group.is_some() && e.group != prev_group {
                 child += 1;
                 list = list.child(

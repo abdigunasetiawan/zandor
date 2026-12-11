@@ -1738,7 +1738,7 @@ impl Render for ChatPanel {
         let agents_dock = cur.as_ref().and_then(|c| self.render_agents_dock(&c.1.clone(), cx));
         let tray = self.composer_tray(&t, i, cur.as_ref().map(|c| c.1.clone()), cx);
         let mode_follow = cur.as_ref().and_then(|c| self.work_mode_followup(&t, i, &c.1.clone(), cx));
-        let composer = div().w_full().when(!welcome_layout, |d| d.px(t.space(3)).pb(t.space(3))).flex().flex_col().gap(t.space(2)).capture_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, _, cx| {
+        let composer = div().relative().w_full().when(!welcome_layout, |d| d.px(t.space(3)).pb(t.space(3))).flex().flex_col().gap(t.space(2)).capture_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, _, cx| {
             if e.keystroke.key == "tab" && e.keystroke.modifiers.shift && !e.keystroke.modifiers.control && !e.keystroke.modifiers.alt {
                 s.cycle_work_mode(cx);
                 cx.stop_propagation();
@@ -1750,7 +1750,12 @@ impl Render for ChatPanel {
         .when(mode_follow.is_some() || psuggest.is_some() || child_banner.is_some() || agents_dock.is_some() || qdock.is_some(), |d| {
             d.child(div().flex().flex_col().mx(t.rem(1.)).mb(-t.space(2)).children(mode_follow).children(psuggest).children(child_banner).children(agents_dock).children(qdock))
         })
-        .children(sug_el.map(|s| div().mx(t.rem(1.)).mb(-t.space(2)).child(s))).children(chips).child(
+        .when_some(sug_el, |d, s| {
+            // melayang di atas composer (menimpa sapaan/pesan), tidak mendorong composer turun
+            let inset = if welcome_layout { t.rem(1.) } else { t.space(3) + t.rem(1.) };
+            d.child(div().absolute().bottom_full().left(inset).right(inset).occlude().child(s))
+        })
+        .children(chips).child(
             surface(&t, SurfaceKind::Composer)
                 .relative()
                 .flex()
