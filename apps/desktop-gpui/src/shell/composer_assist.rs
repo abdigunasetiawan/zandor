@@ -55,6 +55,8 @@ pub(super) struct AssistState {
     dismissed: Option<String>,
     /// Token yang dipilih dari saran (`@berkas`, `/skill`), disorot sebagai chip berwarna di composer.
     pub picked: Vec<(String, PickKind)>,
+    /// Berkas yang disebut lewat `@` (token, url lampiran, path absolut): tampil sebagai badge, bukan kartu.
+    pub mentions: Vec<(String, String, String)>,
     /// Gulir daftar saran; dipakai agar butir aktif (navigasi panah) selalu terlihat.
     pub scroll: gpui::ScrollHandle,
     /// Gulir ke butir aktif pada render berikutnya (diset navigasi panah).
@@ -170,10 +172,16 @@ impl ChatPanel {
                     .collect();
                 let (skills, cmds): (Vec<SugEntry>, Vec<SugEntry>) = engine.into_iter().partition(|e| matches!(e.pick, SugPick::Skill(_)));
                 let name = |e: &SugEntry| e.label.trim_start_matches('/').to_string();
+                let mid = token.start > 0;
                 let mut entries = if token.start == 0 { rank_by_query(&builtin, &token.query, name) } else { vec![] };
                 entries.extend(rank_by_query(&cmds, &token.query, name));
                 entries.extend(rank_by_query(&skills, &token.query, name));
-                Some(Suggest { title: i.t("slash.title"), entries, status: None, token })
+                // di tengah teks tanpa skill/perintah engine: tidak ada yang bisa dipilih, popup tidak dibuka
+                if mid && entries.is_empty() {
+                    return None;
+                }
+                let status = entries.is_empty().then(|| i.t("slash.empty"));
+                Some(Suggest { title: i.t("slash.title"), entries, status, token })
             }
             TokenKind::Mention => {
                 let title = i.t("mention.title");
@@ -251,7 +259,12 @@ impl ChatPanel {
             self.assist.picked.push((rep.clone(), k));
         }
         if let (SugPick::File(p), Some(root)) = (&e.pick, self.root_dir(cx)) {
-            self.add_attachment(mention_attachment(&root, p), false, cx);
+            let a = mention_attachment(&root, p);
+            let sep = if root.contains('\\') { "\\" } else { "/" };
+            let abs = format!("{}{sep}{}", root.trim_end_matches(['\\', '/']), p.replace(['\\', '/'], sep));
+            self.assist.mentions.retain(|(t, _, _)| *t != rep);
+            self.assist.mentions.push((rep.clone(), a.url.clone(), abs));
+            self.add_attachment(a, false, cx);
         }
         self.assist.active = 0;
         cx.notify();

@@ -355,6 +355,18 @@ impl TextInput {
             cx.notify();
             return;
         }
+        if !event.modifiers.shift {
+            // klik pada badge berikon (`@berkas`/`/skill`): beri tahu pemilik (mis. buka berkas di panel 3)
+            let idx = if self.multiline { self.line_index_at(event.position, window) } else { self.index_for_mouse_position(event.position) };
+            let hit = chip_spans(&self.content, &self.chips).into_iter().find(|r| idx > r.start && idx < r.end && self.chip_icons.contains_key(&self.content[r.clone()]));
+            if let Some(r) = hit {
+                let chip: SharedString = self.content[r.clone()].to_string().into();
+                self.is_selecting = false;
+                self.move_to(r.end, window, cx);
+                cx.emit(InputChipClicked(chip));
+                return;
+            }
+        }
         if event.modifiers.shift {
             self.select_to(if self.multiline { self.line_index_at(event.position, window) } else { self.index_for_mouse_position(event.position) }, window, cx);
         } else {
@@ -1274,7 +1286,7 @@ impl Element for TextElement {
                 let mut shown = l.to_string();
                 for (r, _, _) in &spans_ic {
                     if l.as_bytes()[r.start].is_ascii() {
-                        shown.replace_range(r.start..r.start + 1, "M");
+                        shown.replace_range(r.start..r.start + 1, "W");
                     }
                 }
                 // chip lampiran: latar `active` pada rentang rujukan
@@ -1327,9 +1339,18 @@ impl Element for TextElement {
                 };
                 let h = wl.size(lh).height.max(lh);
                 for (r, ic, col) in &spans_ic {
-                    if let (Some(a), Some(b)) = (wl.position_for_index(r.start, lh), wl.position_for_index(r.start + 1, lh)) {
-                        let s = font_size * 0.95;
-                        let x = left + a.x + ((b.x - a.x) - s) / 2.;
+                    // latar badge membulat (bila badge tidak terpotong baris)
+                    if let (Some(a), Some(e)) = (wl.position_for_index(r.start, lh), wl.position_for_index(r.end, lh))
+                        && a.y == e.y
+                    {
+                        let pad = font_size * 0.2;
+                        let top = bounds.top() + y + a.y + lh * 0.08;
+                        quads.push(fill(Bounds::from_corners(point(left + a.x - pad, top), point(left + e.x + pad, top + lh * 0.84)), chip_bg).corner_radii(font_size * 0.3));
+                    }
+                    if let Some(a) = wl.position_for_index(r.start, lh) {
+                        // ikon di kiri ruang `W`; sisa lebarnya jadi jarak ke nama
+                        let s = font_size * 0.8;
+                        let x = left + a.x;
                         let bb = Bounds::new(point(x, bounds.top() + y + a.y + (lh - s) / 2.), size(s, s));
                         match ic {
                             ChipIcon::Image(img) => {
@@ -1741,6 +1762,9 @@ fn window_focus(s: &TextInput, w: &mut Window, cx: &mut Context<TextInput>) {
 
 /// Chip rujukan lampiran dihapus dari teks (Backspace/Delete): pemilik melepas lampirannya.
 pub struct InputChipRemoved(pub SharedString);
+/// Badge berikon diklik (teks token lengkap, mis. `@src/main.rs`).
+pub struct InputChipClicked(pub SharedString);
+impl gpui::EventEmitter<InputChipClicked> for TextInput {}
 impl gpui::EventEmitter<InputChipRemoved> for TextInput {}
 
 /// Rentang byte setiap kemunculan chip di `text`, urut dan tidak bertumpuk.

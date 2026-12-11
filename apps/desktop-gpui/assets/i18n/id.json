@@ -827,6 +827,7 @@
   "chat.placeholder.ctrl": "Tulis pesan… (/ perintah, @ berkas, Ctrl+Enter kirim)",
   "slash.title": "Perintah",
   "slash.engine": "Perintah engine",
+  "slash.empty": "Tidak ada perintah yang cocok",
   "slash.skills": "Skill",
   "slash.source.command": "kustom",
   "slash.source.mcp": "MCP",

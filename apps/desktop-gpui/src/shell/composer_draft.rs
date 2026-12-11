@@ -138,6 +138,7 @@ impl ChatPanel {
         }
         self.assist.files = d.files;
         self.assist.picked.clear();
+        self.assist.mentions.clear();
         self.hist = None;
         if cur_text != d.text {
             self.input.update(cx, |i, cx| i.set_text(d.text, cx));
@@ -233,6 +234,12 @@ impl ChatPanel {
         let text = self.input.read(cx).text().to_string();
         // token pilihan yang sudah dihapus dari teks tidak lagi disorot
         self.assist.picked.retain(|(t, _)| text.contains(t.as_str()));
+        // badge berkas dihapus dari teks: lampirannya ikut dilepas
+        let gone: Vec<String> = self.assist.mentions.iter().filter(|(t, _, _)| !text.contains(t.as_str())).map(|(_, u, _)| u.clone()).collect();
+        if !gone.is_empty() {
+            self.assist.mentions.retain(|(t, _, _)| text.contains(t.as_str()));
+            self.assist.files.retain(|f| !gone.contains(&f.url));
+        }
         let c = cx.global::<crate::theme::Theme>().colors.clone();
         let mut chips: Vec<SharedString> = self.assist.files.iter().map(|f| citation(f).into()).collect();
         let mut tint = std::collections::HashMap::new();

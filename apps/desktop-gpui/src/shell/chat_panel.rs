@@ -324,6 +324,13 @@ impl ChatPanel {
         cx.subscribe(&input, |this, _, e: &crate::ui::InputNav, cx| this.on_nav(*e, cx)).detach();
         cx.subscribe(&input, |this, _, e: &crate::ui::InputHistory, cx| this.recall_history(e.0, cx)).detach();
         cx.subscribe(&input, |this, _, e: &crate::ui::InputChipRemoved, cx| this.chip_removed(&e.0, cx)).detach();
+        cx.subscribe(&input, |this, _, e: &crate::ui::InputChipClicked, cx| {
+            if let Some((_, _, abs)) = this.assist.mentions.iter().find(|(t, _, _)| t.as_str() == e.0.as_ref()) {
+                let p = abs.clone();
+                crate::shell::docs_panel::DocsState::global(cx).update(cx, |d, cx| d.open_file(p, cx));
+            }
+        })
+        .detach();
         cx.subscribe(&input, |this, _, e: &crate::ui::InputChanged, cx| {
             // event dikirim setelah update selesai: bandingkan dengan teks riwayat yang baru dipasang
             if this.hist_text.as_deref() != Some(e.0.as_ref()) {
@@ -1573,7 +1580,9 @@ impl Render for ChatPanel {
             self.input.update(cx, |inp, _| inp.intercept = intercept);
         }
         let sug_el = sug.as_ref().map(|s| self.render_suggest(s, cx));
-        let chips = (!self.assist.files.is_empty()).then(|| {
+        // berkas yang disebut lewat `@` tampil sebagai badge di input, bukan kartu
+        let card_files: Vec<usize> = self.assist.files.iter().enumerate().filter(|(_, f)| !self.assist.mentions.iter().any(|(_, u, _)| *u == f.url)).map(|(n, _)| n).collect();
+        let chips = (!card_files.is_empty()).then(|| {
             // Kartu lampiran: 3 kolom, maksimal 2 baris terlihat; selebihnya digulir.
             let thumb_side = rem::SPACE[6];
             let card_h = thumb_side + rem::SPACE[2];
@@ -1581,7 +1590,7 @@ impl Render for ChatPanel {
             let card_r = t.inner_radius(rem::RADIUS_XL, rem::SPACE[2]);
             let thumb_r = t.inner_radius(rem::RADIUS_MD, rem::SPACE[1]);
             let mut row = div().id("chips-grid").grid().grid_cols(3).flex_1().min_w_0().gap(t.rem(gap)).max_h(t.rem(card_h * 2. + gap)).overflow_y_scroll();
-            for (n, f) in self.assist.files.iter().enumerate() {
+            for (n, f) in self.assist.files.iter().enumerate().filter(|(n, _)| card_files.contains(n)) {
                 let name = f.filename.clone().unwrap_or_else(|| f.url.clone());
                 let ext = if f.mime == crate::core::attachments::DIRECTORY_MIME { i.t("chat.attachFolderKind") } else { name.rsplit_once('.').map(|(_, e)| e.to_uppercase()).unwrap_or_default() };
                 row = row.child(
