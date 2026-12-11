@@ -159,7 +159,7 @@ impl ChatPanel {
                     .collect();
                 let (skills, cmds): (Vec<SugEntry>, Vec<SugEntry>) = engine.into_iter().partition(|e| matches!(e.pick, SugPick::Skill(_)));
                 let name = |e: &SugEntry| e.label.trim_start_matches('/').to_string();
-                let mut entries = rank_by_query(&builtin, &token.query, name);
+                let mut entries = if token.start == 0 { rank_by_query(&builtin, &token.query, name) } else { vec![] };
                 entries.extend(rank_by_query(&cmds, &token.query, name));
                 entries.extend(rank_by_query(&skills, &token.query, name));
                 Some(Suggest { title: i.t("slash.title"), entries, status: None, token })

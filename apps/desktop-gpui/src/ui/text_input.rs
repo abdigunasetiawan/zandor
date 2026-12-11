@@ -125,6 +125,8 @@ pub struct TextInput {
     pub chips: Vec<SharedString>,
     /// Warna teks khusus per chip (token `@berkas`/`/skill`); chip tanpa entri memakai warna teks biasa.
     pub chip_tint: std::collections::HashMap<SharedString, gpui::Hsla>,
+    /// Ikon sebaris per chip token: digambar menggantikan karakter pertamanya (`@`/`/`), tanpa latar chip.
+    pub chip_icons: std::collections::HashMap<SharedString, ChipIcon>,
 }
 
 /// Status animasi kursor halus.
@@ -1015,7 +1017,22 @@ struct TextElement {
     input: Entity<TextInput>,
 }
 
+/// Ikon sebaris untuk chip token composer.
+#[derive(Clone, PartialEq)]
+pub enum ChipIcon {
+    /// Gambar berwarna (mis. ikon tipe berkas).
+    Image(std::sync::Arc<gpui::Image>),
+    /// SVG monokrom dari aset (`icons/x.svg`), diwarnai warna chip.
+    Svg(SharedString),
+}
+
+enum IconPaint {
+    Image(Bounds<Pixels>, std::sync::Arc<gpui::Image>),
+    Svg(Bounds<Pixels>, SharedString, gpui::Hsla),
+}
+
 struct PrepaintState {
+    icons: Vec<IconPaint>,
     lines: Vec<(usize, ShapedLine)>,
     wlines: Vec<(usize, WrappedLine, Pixels)>,
     quads: Vec<PaintQuad>,
@@ -1228,6 +1245,16 @@ impl Element for TextElement {
             sel_c.a = 0.25;
             let left = bounds.left();
             let (mut wlines, mut quads, mut start, mut y) = (vec![], vec![], 0usize, px(0.));
+            let mut icons: Vec<IconPaint> = vec![];
+            let icon_spans = |l: &str| -> Vec<(Range<usize>, ChipIcon, gpui::Hsla)> {
+                chip_spans(l, &input.chips)
+                    .into_iter()
+                    .filter_map(|r| {
+                        let ic = input.chip_icons.get(&l[r.clone()])?.clone();
+                        Some((r.clone(), ic, input.chip_tint.get(&l[r]).copied().unwrap_or(text_color)))
+                    })
+                    .collect()
+            };
             let mut mcursor: Option<PaintQuad> = None;
             let chip_bg = cx.global::<Theme>().colors.active;
             let fg_muted = cx.global::<Theme>().colors.fg_muted;
@@ -1242,6 +1269,14 @@ impl Element for TextElement {
                 let left = bounds.left() + ind;
                 let width = (bounds.size.width - ind).max(px(1.));
                 let run = TextRun { len: l.len(), font: style.font(), color: text_color, background_color: None, underline: None, strikethrough: None };
+                // chip berikon: karakter pertama (`@`/`/`) diganti `M` transparan sebagai ruang ikon (panjang byte sama)
+                let spans_ic = icon_spans(l);
+                let mut shown = l.to_string();
+                for (r, _, _) in &spans_ic {
+                    if l.as_bytes()[r.start].is_ascii() {
+                        shown.replace_range(r.start..r.start + 1, "M");
+                    }
+                }
                 // chip lampiran: latar `active` pada rentang rujukan
                 let mut runs = vec![];
                 let mut pos = 0;
@@ -1250,7 +1285,12 @@ impl Element for TextElement {
                         runs.push(TextRun { len: r.start - pos, ..run.clone() });
                     }
                     let color = input.chip_tint.get(&l[r.clone()]).copied().unwrap_or(text_color);
-                    runs.push(TextRun { len: r.end - r.start, color, background_color: Some(chip_bg), ..run.clone() });
+                    if spans_ic.iter().any(|(s, _, _)| *s == r) {
+                        runs.push(TextRun { len: 1, color: gpui::transparent_black(), ..run.clone() });
+                        runs.push(TextRun { len: r.end - r.start - 1, color, ..run.clone() });
+                    } else {
+                        runs.push(TextRun { len: r.end - r.start, color, background_color: Some(chip_bg), ..run.clone() });
+                    }
                     pos = r.end;
                 }
                 if pos < l.len() || runs.is_empty() {
@@ -1277,7 +1317,7 @@ impl Element for TextElement {
                 }
                 let wl = window
                     .text_system()
-                    .shape_text(SharedString::from(l.to_string()), font_size, &runs, Some(width), None)
+                    .shape_text(SharedString::from(shown), font_size, &runs, Some(width), None)
                     .ok()
                     .and_then(|v| v.into_iter().next());
                 let Some(wl) = wl else {
@@ -1286,6 +1326,19 @@ impl Element for TextElement {
                     continue;
                 };
                 let h = wl.size(lh).height.max(lh);
+                for (r, ic, col) in &spans_ic {
+                    if let (Some(a), Some(b)) = (wl.position_for_index(r.start, lh), wl.position_for_index(r.start + 1, lh)) {
+                        let s = font_size * 0.95;
+                        let x = left + a.x + ((b.x - a.x) - s) / 2.;
+                        let bb = Bounds::new(point(x, bounds.top() + y + a.y + (lh - s) / 2.), size(s, s));
+                        match ic {
+                            ChipIcon::Image(img) => {
+                                icons.push(IconPaint::Image(bb, img.clone()));
+                            }
+                            ChipIcon::Svg(p) => icons.push(IconPaint::Svg(bb, p.clone(), *col)),
+                        }
+                    }
+                }
                 if bullet {
                     if let Some(p) = wl.position_for_index(lead, lh) {
                         let d = font_size * 0.32;
@@ -1323,7 +1376,7 @@ impl Element for TextElement {
                 start = end + 1;
                 y += h;
             }
-            return PrepaintState { lines: vec![], wlines, quads, line: None, cursor: mcursor, selection: None };
+            return PrepaintState { icons, lines: vec![], wlines, quads, line: None, cursor: mcursor, selection: None };
         }
         if input.multiline && !input.content.is_empty() {
             let lh = window.line_height();
@@ -1411,7 +1464,7 @@ impl Element for TextElement {
                 lines.push((start, shaped));
                 start = end + 1;
             }
-            return PrepaintState { lines, wlines: vec![], quads, line: None, cursor: mcursor, selection: None };
+            return PrepaintState { icons: vec![], lines, wlines: vec![], quads, line: None, cursor: mcursor, selection: None };
         }
         let line = window
             .text_system()
@@ -1450,6 +1503,7 @@ impl Element for TextElement {
         PrepaintState {
             lines: vec![],
             wlines: vec![],
+            icons: vec![],
             quads: vec![],
             line: Some(line),
             cursor,
@@ -1493,6 +1547,18 @@ impl Element for TextElement {
                 wy += wl.size(lh).height.max(lh);
             }
             let lines = std::mem::take(&mut prepaint.lines);
+            for ic in prepaint.icons.drain(..) {
+                match ic {
+                    IconPaint::Image(b, img) => {
+                        if let Some(ri) = img.use_render_image(window, cx) {
+                            let _ = window.paint_image(b, b, gpui::Corners::default(), ri, 0, false);
+                        }
+                    }
+                    IconPaint::Svg(b, p, c) => {
+                        let _ = window.paint_svg(b, p, None, gpui::TransformationMatrix::unit(), c, cx);
+                    }
+                }
+            }
             let wlines = std::mem::take(&mut prepaint.wlines);
             self.input.update(cx, |input, _cx| {
                 input.last_wrapped = wlines;
@@ -1794,6 +1860,7 @@ impl TextInput {
             list_continue: false,
             chips: vec![],
             chip_tint: Default::default(),
+            chip_icons: Default::default(),
         }
     }
     /// Rentang byte yang aman: dibatasi panjang isi dan batas karakter (rentang IME/seleksi bisa basi setelah set_text).

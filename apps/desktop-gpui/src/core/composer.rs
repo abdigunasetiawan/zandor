@@ -34,6 +34,14 @@ pub fn active_token(text: &str, caret: usize) -> Option<ComposerToken> {
             return Some(ComposerToken { kind: TokenKind::Slash, query: q.into(), start: 0, end: caret });
         }
     }
+    // slash di tengah teks (setelah spasi): skill/perintah engine, mis. `@berkas /skill`
+    if let Some(sl) = before.rfind('/')
+        && sl > 0
+        && before[..sl].chars().last().is_some_and(char::is_whitespace)
+        && !before[sl + 1..].chars().any(|c| c.is_whitespace() || c == '/')
+    {
+        return Some(ComposerToken { kind: TokenKind::Slash, query: before[sl + 1..].into(), start: sl, end: caret });
+    }
     let at = before.rfind('@')?;
     let q = &before[at + 1..];
     if q.chars().any(|c| c.is_whitespace() || c == '@') {
@@ -316,5 +324,18 @@ mod tests {
         assert_eq!(permission_risk(&req("weird", &[])), Some("unknown"));
         assert!(auto_allowed("auto-safe", &req("edit", &["a.rs"])));
         assert!(!auto_allowed("ask", &req("edit", &["a.rs"])));
+    }
+}
+
+#[cfg(test)]
+mod token_tengah {
+    use super::*;
+    #[test]
+    fn slash_setelah_berkas_dan_mention_setelah_skill() {
+        let t = active_token("@fix-api.js /imp", 16).unwrap();
+        assert_eq!((t.kind, t.query.as_str(), t.start), (TokenKind::Slash, "imp", 12));
+        let t = active_token("/impeccable @sfx", 16).unwrap();
+        assert_eq!((t.kind, t.query.as_str(), t.start), (TokenKind::Mention, "sfx", 12));
+        assert!(active_token("lihat src/main", 14).is_none());
     }
 }

@@ -68,6 +68,11 @@ thread_local! {
     static CACHE: std::cell::RefCell<HashMap<String, Arc<gpui::Image>>> = Default::default();
 }
 
+/// Ikon tipe berkas (gambar berwarna) untuk nama berkas, mis. chip `@berkas` di composer.
+pub fn file_icon_image(name: &str) -> Option<Arc<gpui::Image>> {
+    image(&resolve_icon_name(name, false, false))
+}
+
 fn image(icon_name: &str) -> Option<Arc<gpui::Image>> {
     if let Some(i) = CACHE.with(|c| c.borrow().get(icon_name).cloned()) {
         return Some(i);

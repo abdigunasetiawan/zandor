@@ -236,18 +236,34 @@ impl ChatPanel {
         let c = cx.global::<crate::theme::Theme>().colors.clone();
         let mut chips: Vec<SharedString> = self.assist.files.iter().map(|f| citation(f).into()).collect();
         let mut tint = std::collections::HashMap::new();
+        let mut icons = std::collections::HashMap::new();
         for (tok, kind) in &self.assist.picked {
             chips.push(tok.clone().into());
+            use crate::ui::text_input::ChipIcon;
+            let ic = match kind {
+                super::composer_assist::PickKind::File => {
+                    let base = tok.trim_start_matches('@').rsplit('/').next().unwrap_or(tok);
+                    crate::shell::file_icons::file_icon_image(base).map(ChipIcon::Image).unwrap_or_else(|| ChipIcon::Svg("icons/file.svg".into()))
+                }
+                super::composer_assist::PickKind::Command => ChipIcon::Svg("icons/wrench.svg".into()),
+                super::composer_assist::PickKind::Skill => ChipIcon::Svg("icons/brain.svg".into()),
+            };
+            icons.insert(SharedString::from(tok.clone()), ic);
             tint.insert(SharedString::from(tok.clone()), match kind {
                 super::composer_assist::PickKind::File => c.accent,
                 super::composer_assist::PickKind::Command => c.success,
                 super::composer_assist::PickKind::Skill => c.warning,
             });
         }
-        if self.input.read(cx).chips != chips || self.input.read(cx).chip_tint != tint {
+        let same = {
+            let inp = self.input.read(cx);
+            inp.chips == chips && inp.chip_tint == tint && inp.chip_icons.len() == icons.len()
+        };
+        if !same {
             self.input.update(cx, |i, cx| {
                 i.chips = chips;
                 i.chip_tint = tint;
+                i.chip_icons = icons;
                 cx.notify();
             });
         }
