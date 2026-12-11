@@ -15,7 +15,7 @@ use gpui::{div, prelude::*, AnyElement, App, Context, Entity, EventEmitter, Font
 use std::collections::HashSet;
 use crate::core::model_prefs::{ModelPrefsStore, Ref};
 use crate::core::pings::{ping_label, PingState, PingStore};
-use crate::shell::widgets::{model_logo, model_logo_sized};
+use crate::shell::widgets::{model_logo_sized, model_logo_slot};
 
 pub(super) fn model_key(m: &ModelOption) -> String {
     format!("{}/{}", m.provider_id, m.model_id)
@@ -311,15 +311,22 @@ impl ModelPicker {
                 .py(t.space(1))
                 .cursor_pointer()
                 .on_click(cx.listener(move |s, _, _, cx| s.choose_model(Some(&mc), cx)))
-                .child(model_logo(t, cx, Some(&m.provider_id), Some(&m.model_id), &m.provider_name, false, &format!("{id}-logo")))
+                .child(model_logo_slot(t, cx, Some(&m.provider_id), Some(&m.model_id), &m.provider_name, &format!("{id}-logo")))
                 .child(
                     div()
                         .flex()
                         .flex_col()
                         .min_w_0()
                         .child(div().truncate().child(m.name.clone()))
-                        .when(show_provider, |d| d.child(div().small(t).text_color(t.colors.fg_subtle).truncate().child(m.provider_name.clone()))),
+                        .when(show_provider, |d| d.child(div().text_xs().text_color(t.colors.fg_subtle).truncate().child(m.provider_name.clone()))),
                 )
+        };
+        // Aksi baris tampil saat hover/terpilih; pin aktif dan uji yang berjalan tetap terlihat.
+        let group = SharedString::from(id.clone());
+        let pending = ping == Some(PingState::Pending);
+        let hover_only = |always: bool, el: gpui::AnyElement| {
+            let g = group.clone();
+            div().flex_none().when(!always, |d| d.opacity(0.).group_hover(g, |s| s.opacity(1.))).child(el)
         };
         let status = match &ping {
             Some(PingState::Pending) => Some(crate::ui::spinner(IconSize::Sm).into_any_element()),
@@ -346,24 +353,29 @@ impl ModelPicker {
             .gap(t.space(1))
             .pr(t.space(1))
             .rounded(row_radius)
+            .group(group.clone())
             .when(selected, |d| d.bg(t.colors.active))
             .when(!selected, |d| d.hover(|s| s.bg(t.colors.hover)))
             .child(pick)
             .children(status)
-            .child(
+            .child(hover_only(
+                selected || pending,
                 icon_button(SharedString::from(format!("{id}-ping")), "ping", i.tp("pv.ping", &[("name", &m.name)]))
                     .size(ControlSize::Sm)
                     .radius(btn_radius)
-                    .disabled(ping == Some(PingState::Pending))
-                    .on_click(cx.listener(move |_, _, _, cx| PingStore::global(cx).update(cx, |p, cx| p.ping(&pp, &pm, cx)))),
-            )
-            .child(
+                    .disabled(pending)
+                    .on_click(cx.listener(move |_, _, _, cx| PingStore::global(cx).update(cx, |p, cx| p.ping(&pp, &pm, cx))))
+                    .into_any_element(),
+            ))
+            .child(hover_only(
+                selected || pinned,
                 icon_button(SharedString::from(format!("{id}-pin")), "pin", i.tp(if pinned { "mp.unpin" } else { "mp.pin" }, &[("name", &m.name)]))
                     .size(ControlSize::Sm)
                     .radius(btn_radius)
                     .pressed(pinned)
-                    .on_click(move |_, _, cx| ChatStore::global(cx).update(cx, |c, cx| c.toggle_model_pin(&r, cx))),
-            )
+                    .on_click(move |_, _, cx| ChatStore::global(cx).update(cx, |c, cx| c.toggle_model_pin(&r, cx)))
+                    .into_any_element(),
+            ))
             .into_any_element()
     }
 
@@ -512,11 +524,7 @@ impl ModelPicker {
             .flex_col()
             .gap(t.space(2))
             .size_full()
-            .child(
-                crate::ui::search_box(self.search.clone())
-                    .radius_rem(rem::inner_radius_rem(rem::RADIUS_LG, rem::SPACE[1]))
-                    .bg(t.colors.surface),
-            )
+            .child(crate::ui::search_box(self.search.clone()).compact(true).radius_rem(rem::RADIUS_MD).bg(t.colors.surface))
             .child(page)
             .into_any_element()
     }
@@ -548,33 +556,37 @@ impl ModelPicker {
             .collect();
         let me = cx.entity().downgrade();
         let me2 = me.clone();
+        // Satu baris: [cari][urut][grup][uji semua]. Peringatan biaya ada di tooltip tombol uji.
         let bar = div()
             .flex()
-            .flex_wrap()
             .items_center()
             .gap(t.space(2))
-            .child(
-                crate::ui::button("mping-all")
-                    .size(ControlSize::Sm)
-                    .variant(ButtonVariant::Solid)
-                    .disabled(pending > 0 || all.is_empty())
-                    .label(i.tp("mp.ping.all", &[("n", &all.len().to_string())]))
-                    .on_click(run(all.clone())),
-            )
-            .child(crate::ui::select("mping-sort", sorts, self.sort.clone()).on_change(move |v, _, cx| {
+            .child(div().flex_1().min_w_0().child(crate::ui::search_box(self.search.clone()).compact(true).radius_rem(rem::RADIUS_MD).bg(t.colors.surface)))
+            .child(div().flex_none().child(crate::ui::select("mping-sort", sorts, self.sort.clone()).size(ControlSize::Sm).match_input().on_change(move |v, _, cx| {
                 me.update(cx, |s, cx| {
                     s.sort = v.to_string();
                     cx.notify();
                 })
                 .ok();
-            }))
-            .child(crate::ui::select("mping-group", groups_sel, self.group.clone()).on_change(move |v, _, cx| {
+            })))
+            .child(div().flex_none().child(crate::ui::select("mping-group", groups_sel, self.group.clone()).size(ControlSize::Sm).match_input().on_change(move |v, _, cx| {
                 me2.update(cx, |s, cx| {
                     s.group = v.to_string();
                     cx.notify();
                 })
                 .ok();
-            }));
+            })))
+            .child(
+                crate::ui::button("mping-all")
+                    .size(ControlSize::Sm)
+                    .match_input()
+                    .variant(ButtonVariant::Solid)
+                    .disabled(pending > 0 || all.is_empty())
+                    .child(icon("ping").size(IconSize::Sm))
+                    .label(i.tp("mp.ping.all", &[("n", &all.len().to_string())]))
+                    .tooltip_text(i.t("mp.ping.cost"))
+                    .on_click(run(all.clone())),
+            );
         let summary = i.tp("mp.ping.summary", &[("ok", &ok.to_string()), ("bad", &bad.to_string()), ("todo", &(todo + pending).to_string()), ("na", "0")]);
         let group_by = self.group.clone();
         // Hanya data ringan yang disusun per render; elemen (logo, tombol, tooltip) dibangun lazy untuk baris yang terlihat.
@@ -624,14 +636,8 @@ impl ModelPicker {
             .flex_col()
             .gap(t.space(2))
             .size_full()
-            .child(
-                crate::ui::search_box(self.search.clone())
-                    .radius_rem(rem::inner_radius_rem(rem::RADIUS_LG, rem::SPACE[1]))
-                    .bg(t.colors.surface),
-            )
             .child(bar)
-            .child(div().small(t).text_color(t.colors.fg_muted).child(summary))
-            .child(div().small(t).text_color(t.colors.fg_subtle).child(i.t("mp.ping.cost")))
+            .child(div().text_xs().text_color(t.colors.fg_subtle).truncate().child(summary))
             .child(list)
             .into_any_element()
     }
@@ -648,9 +654,10 @@ impl ModelPicker {
                     .items_center()
                     .gap(t.space(2))
                     .pt(t.space(2))
-                    .when(group_by == "provider", |d| d.child(model_logo(t, cx, Some(&gid), None, &title, false, &format!("mpg-{gid}"))))
+                    .px(t.space(2))
+                    .when(group_by == "provider", |d| d.child(model_logo_slot(t, cx, Some(&gid), None, &title, &format!("mpg-{gid}"))))
                     .child(div().flex_1().truncate().font_weight(FontWeight::MEDIUM).child(shown))
-                    .child(div().small(t).text_color(t.colors.fg_subtle).child(format!("({})", ids.len())))
+                    .child(div().text_xs().text_color(t.colors.fg_subtle).child(format!("({})", ids.len())))
                     .child(icon_button(SharedString::from(format!("mpg-run-{gid}")), "ping", label).size(ControlSize::Sm).disabled(pending).on_click(ping_run(ids)))
                     .into_any_element()
             }
@@ -673,46 +680,67 @@ impl ModelPicker {
                 };
                 let rid = format!("mping-{}", model_key(&m));
                 let (pp, pm) = (m.provider_id.clone(), m.model_id.clone());
+                // Subteks hanya bila menambah informasi (ID sama dengan nama → disembunyikan).
                 let sub = if group_by == "provider" { m.model_id.clone() } else { format!("{} · {}", m.provider_name, m.model_id) };
+                let sub = (!sub.eq_ignore_ascii_case(&m.name)).then_some(sub);
+                let status_label = ping_status_label(i, &k);
+                // Belum diuji/tak bisa diuji = titik redup (teks di tooltip), supaya label tidak berulang di tiap baris.
+                let status: AnyElement = match k.as_str() {
+                    "pending" => crate::ui::spinner(IconSize::Sm).into_any_element(),
+                    "untested" | "unsupported" => div()
+                        .id(SharedString::from(format!("{rid}-dot")))
+                        .size(t.space(2))
+                        .rounded_full()
+                        .bg(t.colors.border_strong)
+                        .tooltip(crate::ui::tooltip::text_tooltip(status_label.into()))
+                        .into_any_element(),
+                    _ => div()
+                        .flex()
+                        .items_center()
+                        .gap(t.space(1))
+                        .child(status_label)
+                        .children(match &st {
+                            Some(PingState::Done(r)) => Some(div().text_color(t.colors.fg_subtle).child(i.tp("mp.ping.latency", &[("ms", &r.latency_ms.to_string())]))),
+                            _ => None,
+                        })
+                        .into_any_element(),
+                };
+                let grp = SharedString::from(rid.clone());
                 div()
+                    .id(SharedString::from(format!("{rid}-row")))
+                    .group(grp.clone())
                     .w_full()
+                    .min_h(t.rem(rem::CONTROL_MD))
                     .flex()
                     .items_center()
                     .gap(t.space(2))
-                    .px(t.space(1))
-                    .pb(t.space(1))
-                    .child(model_logo(t, cx, Some(&m.provider_id), Some(&m.model_id), &m.provider_name, false, &rid))
+                    .px(t.space(2))
+                    .mb(t.space(1))
+                    .rounded(t.inner_radius(rem::RADIUS_LG, rem::SPACE[1]))
+                    .hover(|s| s.bg(t.colors.hover))
+                    .child(model_logo_slot(t, cx, Some(&m.provider_id), Some(&m.model_id), &m.provider_name, &rid))
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .flex_1()
                             .min_w_0()
+                            .py(t.space(1))
                             .child(div().truncate().child(m.name.clone()))
-                            .child(div().small(t).text_color(t.colors.fg_subtle).truncate().child(sub))
+                            .children(sub.map(|s| div().text_xs().text_color(t.colors.fg_subtle).truncate().child(s)))
                             .children(meta.map(|mt| {
-                                div().id(SharedString::from(format!("{rid}-meta"))).small(t).text_color(t.colors.fg_muted).truncate().tooltip(crate::ui::tooltip::text_tooltip(mt.clone().into())).child(mt)
+                                div().id(SharedString::from(format!("{rid}-meta"))).text_xs().text_color(t.colors.fg_muted).truncate().tooltip(crate::ui::tooltip::text_tooltip(mt.clone().into())).child(mt)
                             })),
                     )
+                    .child(div().flex().flex_none().items_center().text_xs().whitespace_nowrap().text_color(tone).child(status))
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(t.space(1))
-                            .small(t)
-                            .whitespace_nowrap()
-                            .text_color(tone)
-                            .child(if k == "pending" { crate::ui::spinner(IconSize::Sm).into_any_element() } else { ping_status_label(i, &k).into_any_element() })
-                            .children(match &st {
-                                Some(PingState::Done(r)) => Some(div().text_color(t.colors.fg_subtle).child(i.tp("mp.ping.latency", &[("ms", &r.latency_ms.to_string())]))),
-                                _ => None,
-                            }),
-                    )
-                    .child(
-                        icon_button(SharedString::from(format!("{rid}-run")), "ping", i.tp("pv.ping", &[("name", &m.name)]))
-                            .size(ControlSize::Sm)
-                            .disabled(k == "pending")
-                            .on_click(cx.listener(move |_, _, _, cx| PingStore::global(cx).update(cx, |p, cx| p.ping(&pp, &pm, cx)))),
+                        div().flex_none().when(k != "pending", |d| d.opacity(0.).group_hover(grp, |s| s.opacity(1.))).child(
+                            icon_button(SharedString::from(format!("{rid}-run")), "ping", i.tp("pv.ping", &[("name", &m.name)]))
+                                .size(ControlSize::Sm)
+                                .radius(t.rem(rem::RADIUS_SM))
+                                .disabled(k == "pending")
+                                .on_click(cx.listener(move |_, _, _, cx| PingStore::global(cx).update(cx, |p, cx| p.ping(&pp, &pm, cx)))),
+                        ),
                     )
                     .into_any_element()
             }
@@ -800,21 +828,23 @@ impl ModelPicker {
                     .flex()
                     .items_center()
                     .gap(t.space(2))
-                    .child(model_logo(t, cx, Some(id), None, name, false, &format!("mph-{id}")))
+                    .px(t.space(2))
+                    .child(model_logo_slot(t, cx, Some(id), None, name, &format!("mph-{id}")))
                     .child(
                         div()
                             .flex()
-                            .flex_col()
                             .flex_1()
                             .min_w_0()
-                            .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(name.to_string()))
-                            .child(div().small(t).text_color(t.colors.fg_subtle).truncate().child(sub)),
+                            .items_baseline()
+                            .gap(t.space(2))
+                            .child(div().flex_none().font_weight(FontWeight::MEDIUM).child(name.to_string()))
+                            .child(div().min_w_0().text_xs().text_color(t.colors.fg_subtle).truncate().child(sub)),
                     )
                     .child(
-                        crate::ui::button(SharedString::from(format!("mph-ping-{id}")))
+                        icon_button(SharedString::from(format!("mph-ping-{id}")), "ping", i.t("mp.provider.pingAll"))
                             .size(ControlSize::Sm)
-                            .child(icon("ping").size(IconSize::Sm))
-                            .label(i.t("mp.provider.pingAll"))
+                            .radius(t.rem(rem::RADIUS_SM))
+                            .tooltip_text(format!("{} · {}", i.t("mp.provider.pingAll"), i.t("mp.ping.cost")))
                             .on_click(move |_, _, cx| {
                                 PingStore::global(cx).update(cx, |p, cx| {
                                     for (a, b) in &ids {
@@ -830,13 +860,9 @@ impl ModelPicker {
                     .items_center()
                     .gap(t.space(2))
                     .child(
-                        div().flex_1().min_w_0().child(
-                            crate::ui::search_box(self.search.clone())
-                                .radius_rem(rem::inner_radius_rem(rem::RADIUS_LG, rem::SPACE[1]))
-                                .bg(t.colors.surface),
-                        ),
+                        div().flex_1().min_w_0().child(crate::ui::search_box(self.search.clone()).compact(true).radius_rem(rem::RADIUS_MD).bg(t.colors.surface)),
                     )
-                    .children(prov_select.map(|s| div().flex_none().w(t.rem(10.)).child(s))),
+                    .children(prov_select.map(|s| div().flex_none().w(t.rem(11.)).child(s.match_input()))),
             )
             .children(pinned_block)
             .child(list)
@@ -859,8 +885,7 @@ impl ModelPicker {
             .pb(t.space(2))
             .border_b_1()
             .border_color(t.colors.border)
-            .child(div().flex_none().typo(t, crate::theme::LABEL).text_color(t.colors.fg_muted).child(i.t("chat.variant")))
-            .children(current.map(|m| div().min_w_0().small(t).text_color(t.colors.fg_subtle).truncate().child(m.name.clone())));
+            .child(div().flex_none().text_xs().font_weight(FontWeight::MEDIUM).text_color(t.colors.fg_muted).child(i.t("chat.variant")));
 
         let body: AnyElement = if current.is_none() && self.inherit.is_some() {
             div().pt(t.space(2)).small(t).text_color(t.colors.fg_subtle).child(i.t("mp.variant.inherit")).into_any_element()
@@ -926,7 +951,7 @@ impl ModelPicker {
             .flex()
             .flex_col()
             .flex_none()
-            .w(t.rem(13.))
+            .w(t.rem(11.5))
             .h_full()
             .pl(t.space(2))
             .border_l_1()
@@ -946,8 +971,8 @@ impl ModelPicker {
             .pt(t.space(2))
             .border_t_1()
             .border_color(t.colors.border)
-            .child(div().px(t.space(1)).typo(t, crate::theme::LABEL).text_color(t.colors.fg_muted).child(title))
-            .children(note.map(|n| div().px(t.space(1)).small(t).text_color(t.colors.fg_subtle).child(n)))
+            .child(div().px(t.space(1)).text_xs().font_weight(FontWeight::MEDIUM).text_color(t.colors.fg_muted).child(title))
+            .children(note.map(|n| div().px(t.space(1)).text_xs().text_color(t.colors.fg_subtle).child(n)))
     }
 
     /// Baris pilihan di kolom kanan (gaya sama dengan baris penalaran).
@@ -1184,8 +1209,11 @@ impl ModelPicker {
                     ));
                 }
             }
+            // Lebar 46rem: kolom daftar cukup untuk nama model panjang tanpa terpotong; teks memakai skala SMALL (menu padat).
             let pop = crate::ui::popup(t)
-                .w(t.rem(34.))
+                .w(t.rem(46.))
+                .typo(t, crate::theme::SMALL)
+                .text_color(t.colors.fg)
                 // tinggi tetap min(28rem, 50vh): tidak berubah antar tab, isi tab menggulir di dalamnya
                 .h(t.rem(28.))
                 .max_h(viewport_h * 0.5)

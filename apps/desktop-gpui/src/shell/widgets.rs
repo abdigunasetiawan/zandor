@@ -14,6 +14,22 @@ pub fn model_logo(t: &Theme, cx: &App, provider: Option<&str>, model: Option<&st
     model_logo_sized(t, cx, provider, model, name, working, id, rem::ICON_MD)
 }
 
+/// ModelLogo dalam slot persegi berukuran tetap: logo merek maupun fallback inisial memakai ukuran yang sama, jadi
+/// teks di sebelahnya selalu mulai di kolom yang sama (daftar model).
+pub fn model_logo_slot(t: &Theme, cx: &App, provider: Option<&str>, model: Option<&str>, name: &str, id: &str) -> AnyElement {
+    let size = t.rem(rem::ICON_MD);
+    let custom = ModelPrefsStore::global(cx).and_then(|p| p.read(cx).override_for(provider, model)).and_then(|u| crate::core::gradient::image_of(&u));
+    let inner = match custom.or_else(|| auto_logo(provider, model, Some(name), t.colors.fg)) {
+        Some(i) => gpui::img(i).size_full().into_any_element(),
+        None => {
+            let n = if name.is_empty() { provider.or(model).unwrap_or("?") } else { name };
+            let ch = n.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "?".into());
+            div().size_full().rounded_full().bg(t.colors.hover).flex().items_center().justify_center().text_size(size * 0.62).child(ch).into_any_element()
+        }
+    };
+    div().id(SharedString::from(id.to_string())).flex_none().size(size).flex().items_center().justify_center().child(inner).into_any_element()
+}
+
 /// ModelLogo dengan ukuran (rem) tertentu, mis. `ICON_SM` di tab sesi.
 #[allow(clippy::too_many_arguments)]
 pub fn model_logo_sized(t: &Theme, cx: &App, provider: Option<&str>, model: Option<&str>, name: &str, working: bool, id: &str, size_rem: f32) -> AnyElement {
