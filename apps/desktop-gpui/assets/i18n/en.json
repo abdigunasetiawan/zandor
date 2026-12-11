@@ -253,6 +253,8 @@
   "settings.chatSuggestMarqueeBody": "Prompt suggestions under the chat box, scrolling slowly. When off, they are hidden.",
   "settings.distinctChrome": "Distinct Sidebar and tool rail color",
   "settings.distinctChromeBody": "Use a subtly recessed background for the Sidebar and tool rail to separate them from the main canvas.",
+  "settings.sessionDotModelLogo": "Model logo as session indicator",
+  "settings.sessionDotModelLogoBody": "Replace the status dot in the Sidebar session list with the logo of the model that session uses. Other states show as a small dot on the logo corner.",
   "settings.chatBackdrop": "Chat background decoration",
   "settings.chatBackdropBody": "A soft illustration behind the chat. Automatic follows the time and date.",
   "settings.chatBackdropFps": "Background animation smoothness",

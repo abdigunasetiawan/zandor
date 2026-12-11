@@ -16,6 +16,7 @@ use gpui::{
     SharedString, WeakEntity, Window,
 };
 use std::collections::HashSet;
+use std::sync::Arc;
 
 #[derive(Clone)]
 enum SbDialog {
@@ -273,6 +274,8 @@ struct Ctx<'a> {
     orch: OrchView,
     /// Nama project per id, untuk tooltip sesi.
     project_names: std::collections::HashMap<String, String>,
+    /// Logo model per sesi; terisi hanya bila pengaturan `sessionDotModelLogo` aktif.
+    logos: std::collections::HashMap<String, Arc<gpui::Image>>,
 }
 
 /// Potret data orkestrator untuk satu render sidebar (ADR-086).
@@ -648,18 +651,62 @@ pub fn session_dot(t: &Theme, i: &I18n, st: crate::core::attention::Indicator, i
     if st == Indicator::Busy {
         return wrap.child(crate::ui::working(format!("sdotw-{id}")).variant(crate::ui::feedback::WorkingVariant::Grid).size(crate::ui::feedback::WorkingSize::Dot)).into_any_element();
     }
-    let kind = match st {
-        Indicator::Done => StatusKind::Success,
-        Indicator::Action => StatusKind::Attention,
-        Indicator::Failed | Indicator::Limit => StatusKind::Danger,
-        Indicator::Idle | Indicator::Busy => StatusKind::Idle,
-    };
+    if st == Indicator::Idle {
+        return wrap.child(status_dot(t, StatusKind::Idle, id.to_string())).into_any_element();
+    }
     let wrap = if st == Indicator::Limit {
         wrap.border_1().border_dashed().border_color(t.colors.danger).rounded_full()
     } else {
         wrap
     };
-    wrap.child(status_dot(t, kind, id.to_string())).into_any_element()
+    wrap.child(plain_dot(t, st, id)).into_any_element()
+}
+
+/// Titik polos tanpa halo (pilihan pemilik): butuh aksi = warna teks berdenyut, selesai = hijau, gagal/batas = bahaya.
+fn plain_dot(t: &Theme, st: crate::core::attention::Indicator, id: &str) -> AnyElement {
+    use crate::core::attention::Indicator;
+    use gpui::{Animation, AnimationExt};
+    let col = match st {
+        Indicator::Done => t.colors.success,
+        Indicator::Failed | Indicator::Limit => t.colors.danger,
+        _ => t.colors.fg,
+    };
+    let d = div().flex_none().size(t.rem(0.375)).rounded_full().bg(col);
+    if st != Indicator::Action {
+        return d.into_any_element();
+    }
+    d.with_animation(SharedString::from(format!("sdotp-{id}")), Animation::new(std::time::Duration::from_millis(1600)).repeat(), |d, k| {
+        d.opacity(0.35 + 0.65 * (1. - ((k * 2.) - 1.).abs()))
+    })
+    .into_any_element()
+}
+
+/// Mode logo model (pengaturan `sessionDotModelLogo`): logo model sesi menggantikan titik; status selain idle
+/// tampil sebagai titik polos kecil di pojok, bekerja = logo berdenyut.
+fn session_logo(t: &Theme, i: &I18n, st: crate::core::attention::Indicator, id: &str, logo: Arc<gpui::Image>) -> AnyElement {
+    use crate::core::attention::Indicator;
+    use gpui::{Animation, AnimationExt};
+    let label: SharedString = i.t(&format!("sdot.{}", st.key())).into();
+    let img = div().size_full().child(gpui::img(logo).size_full());
+    let img = if st == Indicator::Busy {
+        img.with_animation(SharedString::from(format!("sdotl-{id}")), Animation::new(std::time::Duration::from_millis(1200)).repeat(), |d, k| {
+            d.opacity(1. - 0.75 * (1. - ((k * 2.) - 1.).abs()))
+        })
+        .into_any_element()
+    } else {
+        img.into_any_element()
+    };
+    div()
+        .id(SharedString::from(format!("sdot-{id}")))
+        .relative()
+        .flex_none()
+        .size(t.rem(0.875))
+        .tooltip(crate::ui::tooltip::text_tooltip(label))
+        .child(img)
+        .when(!matches!(st, Indicator::Idle | Indicator::Busy), |d| {
+            d.child(div().absolute().right(-t.rem(0.125)).bottom(-t.rem(0.125)).child(plain_dot(t, st, id)))
+        })
+        .into_any_element()
 }
 
 /// Tooltip rincian sesi saat baris di-hover: judul, lalu ikon + nilai untuk project (bila ada), mesin, branch, model.
@@ -778,7 +825,13 @@ fn session_row(cx: &Ctx, key: &str, s: &SessionInfo) -> AnyElement {
             .ok();
         })
         .tooltip(session_tooltip(title.clone(), (key != CHAT_KEY).then(|| cx.project_names.get(key).cloned()).flatten(), s.id.clone(), s.directory.clone()))
-        .child(session_dot(t, cx.i, cx.ind.get(&s.id).copied().unwrap_or(crate::core::attention::Indicator::Idle), &s.id))
+        .child({
+            let st = cx.ind.get(&s.id).copied().unwrap_or(crate::core::attention::Indicator::Idle);
+            match cx.logos.get(&s.id) {
+                Some(l) => session_logo(t, cx.i, st, &s.id, l.clone()),
+                None => session_dot(t, cx.i, st, &s.id),
+            }
+        })
         .child(div().flex_1().min_w_0().truncate().child(title.clone()))
         .when(s_hovered || is_pinned, |d| {
             d.child(
@@ -953,6 +1006,19 @@ impl Render for Sidebar {
             .flat_map(|g| g.items.iter())
             .map(|s| (s.id.clone(), super::notification_driver::Attention::indicator_of(&s.id, cx)))
             .collect();
+        let mut logos = std::collections::HashMap::new();
+        if crate::core::settings::SettingsStore::global(cx).read(cx).bool("sessionDotModelLogo") {
+            let chat = crate::core::chat_store::ChatStore::global(cx).read(cx);
+            let prefs = crate::core::model_prefs::ModelPrefsStore::global(cx).map(|p| p.read(cx));
+            for s in sessions.values().flat_map(|g| g.items.iter()) {
+                let (m, _) = chat.resume_model(&s.id);
+                let Some(m) = m else { continue };
+                let custom = prefs.and_then(|p| p.override_for(Some(&m.provider_id), Some(&m.model_id))).and_then(|u| crate::core::gradient::image_of(&u));
+                if let Some(img) = custom.or_else(|| crate::core::model_logo::auto_logo(Some(&m.provider_id), Some(&m.model_id), None, t.colors.fg)) {
+                    logos.insert(s.id.clone(), img);
+                }
+            }
+        }
         let mut orch = OrchView { nest: self.nest.clone(), ..Default::default() };
         let mut orch_projects: HashSet<String> = HashSet::new();
         if let Some(o) = crate::core::orchestrator::OrchestratorStore::try_global(cx) {
@@ -977,7 +1043,7 @@ impl Render for Sidebar {
                 }
             }
         }
-        let ctx = Ctx { t: &t, i: &i, me: me.clone(), open_menu: self.open_menu.clone(), hovered_row: self.hovered_row.clone(), sel, query, ind, pinned: self.pinned.clone(), order: self.order.clone(), orch, project_names: projects.iter().map(|p| (p.id.clone(), p.name.clone())).collect() };
+        let ctx = Ctx { t: &t, i: &i, me: me.clone(), open_menu: self.open_menu.clone(), hovered_row: self.hovered_row.clone(), sel, query, ind, pinned: self.pinned.clone(), order: self.order.clone(), orch, project_names: projects.iter().map(|p| (p.id.clone(), p.name.clone())).collect(), logos };
         let mut projects = projects;
         arrange(&mut projects, |p| p.id.clone(), self.order.get("projects").map(Vec::as_slice).unwrap_or(&[]), |p| self.pinned.contains(&format!("p:{}", p.id)));
 

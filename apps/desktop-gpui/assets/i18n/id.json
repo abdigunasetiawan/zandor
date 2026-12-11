@@ -253,6 +253,8 @@
   "settings.chatSuggestMarqueeBody": "Saran prompt di bawah kotak chat, bergulir pelan. Saat mati, saran disembunyikan.",
   "settings.distinctChrome": "Bedakan warna Sidebar dan rel alat",
   "settings.distinctChromeBody": "Beri warna latar lebih redup pada Sidebar dan rel alat agar terpisah halus dari kanvas utama.",
+  "settings.sessionDotModelLogo": "Logo model sebagai indikator sesi",
+  "settings.sessionDotModelLogoBody": "Ganti titik status di daftar sesi Sidebar dengan logo model yang dipakai sesi itu. Status lain tampil sebagai titik kecil di pojok logo.",
   "settings.chatBackdrop": "Dekorasi latar chat",
   "settings.chatBackdropBody": "Ilustrasi lembut di belakang chat. Otomatis mengikuti jam dan tanggal.",
   "settings.chatBackdropFps": "Kehalusan animasi latar",

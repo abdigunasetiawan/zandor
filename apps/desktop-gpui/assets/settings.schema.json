@@ -147,6 +147,17 @@
         "group": "appearance"
       }
     },
+    "sessionDotModelLogo": {
+      "type": "boolean",
+      "title": "Logo model sebagai indikator sesi",
+      "description": "Ganti titik status di daftar sesi Sidebar dengan logo model yang dipakai sesi itu.",
+      "default": false,
+      "x-zandor": {
+        "titleKey": "settings.sessionDotModelLogo",
+        "descriptionKey": "settings.sessionDotModelLogoBody",
+        "group": "appearance"
+      }
+    },
     "uiScale": {
       "type": "number",
       "title": "Skala UI",
