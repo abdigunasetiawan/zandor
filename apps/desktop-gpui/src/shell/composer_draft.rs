@@ -241,6 +241,7 @@ impl ChatPanel {
             tint.insert(SharedString::from(tok.clone()), match kind {
                 super::composer_assist::PickKind::File => c.accent,
                 super::composer_assist::PickKind::Command => c.success,
+                super::composer_assist::PickKind::Skill => c.warning,
             });
         }
         if self.input.read(cx).chips != chips || self.input.read(cx).chip_tint != tint {

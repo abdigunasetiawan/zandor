@@ -827,6 +827,7 @@
   "chat.placeholder.ctrl": "Write a message… (/ commands, @ files, Ctrl+Enter to send)",
   "slash.title": "Commands",
   "slash.engine": "Engine commands",
+  "slash.skills": "Skills",
   "slash.source.command": "custom",
   "slash.source.mcp": "MCP",
   "slash.source.skill": "skill",

@@ -17,6 +17,7 @@ use std::time::Duration;
 #[derive(Clone)]
 pub(super) enum SugPick {
     Cmd(String),
+    Skill(String),
     File(String),
 }
 
@@ -57,6 +58,7 @@ pub(super) struct AssistState {
 pub(super) enum PickKind {
     File,
     Command,
+    Skill,
 }
 
 fn builtin_icon(name: &str) -> &'static str {
@@ -142,19 +144,24 @@ impl ChatPanel {
                     .unwrap_or_default()
                     .into_iter()
                     .filter(|c| !is_builtin(&c.name))
-                    .map(|c| SugEntry {
-                        label: format!("/{}", c.name),
-                        hint: (!c.hints.is_empty()).then(|| c.hints.join(" ")),
-                        desc: c.description.clone(),
-                        icon: "wrench",
-                        group: Some(i.t("slash.engine")),
-                        badge: c.source.as_deref().filter(|s| *s != "command").map(|s| i.t_or(&format!("slash.source.{s}"), s)),
-                        pick: SugPick::Cmd(c.name.clone()),
+                    .map(|c| {
+                        let skill = c.source.as_deref() == Some("skill");
+                        SugEntry {
+                            label: format!("/{}", c.name),
+                            hint: (!c.hints.is_empty()).then(|| c.hints.join(" ")),
+                            desc: c.description.clone(),
+                            icon: if skill { "brain" } else { "wrench" },
+                            group: Some(i.t(if skill { "slash.skills" } else { "slash.engine" })),
+                            badge: c.source.as_deref().filter(|s| *s != "command" && *s != "skill").map(|s| i.t_or(&format!("slash.source.{s}"), s)),
+                            pick: if skill { SugPick::Skill(c.name.clone()) } else { SugPick::Cmd(c.name.clone()) },
+                        }
                     })
                     .collect();
+                let (skills, cmds): (Vec<SugEntry>, Vec<SugEntry>) = engine.into_iter().partition(|e| matches!(e.pick, SugPick::Skill(_)));
                 let name = |e: &SugEntry| e.label.trim_start_matches('/').to_string();
                 let mut entries = rank_by_query(&builtin, &token.query, name);
-                entries.extend(rank_by_query(&engine, &token.query, name));
+                entries.extend(rank_by_query(&cmds, &token.query, name));
+                entries.extend(rank_by_query(&skills, &token.query, name));
                 Some(Suggest { title: i.t("slash.title"), entries, status: None, token })
             }
             TokenKind::Mention => {
@@ -216,7 +223,7 @@ impl ChatPanel {
         let Some(e) = sug.entries.get(idx).cloned() else { return };
         let text = self.input.read(cx).text().to_string();
         let rep = match &e.pick {
-            SugPick::Cmd(n) => format!("/{n}"),
+            SugPick::Cmd(n) | SugPick::Skill(n) => format!("/{n}"),
             SugPick::File(p) => format!("@{p}"),
         };
         let (next, caret) = replace_token(&text, &sug.token, &rep);
@@ -225,6 +232,7 @@ impl ChatPanel {
             SugPick::File(_) => Some(PickKind::File),
             SugPick::Cmd(n) if !is_builtin(n) => Some(PickKind::Command),
             SugPick::Cmd(_) => None,
+            SugPick::Skill(_) => Some(PickKind::Skill),
         };
         if let Some(k) = kind
             && !self.assist.picked.iter().any(|(t, _)| *t == rep)
