@@ -810,11 +810,17 @@ impl ChatStore {
         if !super::composer::auto_allowed(mode, req) {
             return false;
         }
-        let (Some(api), Some(dir)) = (self.api.clone(), self.dirs.get(&req.session_id).cloned()) else { return false };
+        let Some(dir) = self.dirs.get(&req.session_id).cloned() else { return false };
+        // Sama dengan `bg`: sesi agent ACP dijawab lewat host lokal tanpa engine OpenCode. Dulu memakai `self.api`, yang
+        // kosong saat engine tidur, sehingga izin tool Zandor (mis. zandor_question) tetap muncul di mode Otomatis.
+        let api = super::services::session_api(&req.session_id, cx);
         let (rid, sid, r2) = (req.id.clone(), req.session_id.clone(), req.clone());
-        let task = cx.background_spawn(async move { api.reply_permission(&dir, &rid, PermissionReply::Once) });
         cx.spawn(async move |this, cx| {
-            if let Err(e) = task.await {
+            let res = match api.await {
+                Ok(api) => cx.background_spawn(async move { api.reply_permission(&dir, &rid, PermissionReply::Once) }).await,
+                Err(e) => Err(super::engine::EngineError(e)),
+            };
+            if let Err(e) = res {
                 eprintln!("[zandor] gagal menjawab izin otomatis: {}", e.0);
                 this.update(cx, |s, cx| {
                     if let Some(st) = s.sessions.get_mut(&sid) {
