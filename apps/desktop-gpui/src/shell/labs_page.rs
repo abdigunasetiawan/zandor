@@ -8,7 +8,8 @@ use crate::ui::{button, list_row, ButtonVariant, ControlSize, TextInput, TypeExt
 use gpui::{div, prelude::*, AnyElement, Context, Entity, FontStyle, FontWeight, Hsla, IntoElement, SharedString, StyledText, UnderlineStyle, Window};
 
 /// Halaman lab yang tersedia: (id, kunci i18n judul).
-const PAGES: [(&str, &str); 6] = [
+const PAGES: [(&str, &str); 7] = [
+    ("session-dot", "labs.page.sessionDot"),
     ("subs", "labs.page.subs"),
     ("composer", "labs.page.composer"),
     ("inline-code", "labs.page.inlineCode"),
@@ -205,6 +206,45 @@ impl LabsPage {
     }
 }
 
+/// Semua status indikator sesi di sidebar, dirender dengan komponen aslinya (`sidebar::session_dot`).
+fn session_dots(t: &Theme, i: &I18n) -> AnyElement {
+    use crate::core::attention::Indicator;
+    let all = [Indicator::Idle, Indicator::Busy, Indicator::Action, Indicator::Done, Indicator::Failed, Indicator::Limit];
+    let rows = all.into_iter().map(|st| {
+        let k = st.key();
+        div()
+            .flex()
+            .items_center()
+            .gap(t.space(3))
+            .px(t.space(3))
+            .py(t.space(2))
+            .child(div().flex_none().w(t.space(6)).flex().justify_center().child(super::sidebar::session_dot(t, i, st, &format!("labs-{k}"))))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().typo(t, LABEL).child(i.t(&format!("sdot.{k}"))))
+                    .child(div().small(t).text_color(t.colors.fg_muted).child(i.t(&format!("labs.sdot.{k}")))),
+            )
+            .child(div().flex_none().font_family(FONT_CODE).small(t).text_color(t.colors.fg_muted).child(format!("Indicator::{st:?}")))
+    });
+    div()
+        .flex()
+        .flex_col()
+        .gap(t.space(4))
+        .child(div().typo(t, H2).child(i.t("labs.page.sessionDot")))
+        .child(div().small(t).text_color(t.colors.fg_muted).child(i.t("labs.sdot.desc")))
+        .child(
+            crate::ui::surface::card(t, crate::ui::surface::SurfaceKind::Chrome)
+                .flex()
+                .flex_col()
+                .children(rows),
+        )
+        .into_any_element()
+}
+
 impl Render for LabsPage {
     fn render(&mut self, _w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.global::<Theme>().clone();
@@ -250,6 +290,7 @@ impl Render for LabsPage {
             "notification" => super::labs_notif::view(&t, &i),
             "components" => super::labs_components::view(&t),
             "banner" => super::labs_banner::view(&t, &i),
+            "session-dot" => session_dots(&t, &i),
             "composer" => {
                 let me = cx.entity().downgrade();
                 let on: std::rc::Rc<dyn Fn(SharedString, &mut Window, &mut gpui::App)> = std::rc::Rc::new(move |v, _, cx| {
