@@ -16,10 +16,15 @@ menyerahkan pekerjaan. Kondisi terkini ada di [`docs/context/current.md`](docs/c
 
 - **Alur rilis (wajib diikuti saat merilis):**
   1. Working tree bersih, semua commit sudah di-push, dan `main` sudah memuat commit yang akan dirilis.
-  2. Jalankan `bun scripts/rilis.ts X.Y.Z --notes "..."` dari akar repo. **Bawaan = build insider** (model gratis
-     opencode tetap ada) sebagai rilis utama/Latest (keputusan pemilik 2026-12-10); `--publik` untuk build publik,
-     `--insider` untuk prerelease insider saja. Build profil `dist` (fat LTO, tanpa incremental) memang
-     lama (±10–30 menit), jadi jalankan di latar dan tunggu sampai selesai; jangan pakai `--fast` untuk rilis resmi.
+  2. **Rilis lewat GitHub Actions (bawaan, laptop pemilik tidak terpakai):**
+     `gh workflow run rilis.yml -R abdigunasetiawan/zandor -f version=X.Y.Z -f notes="..."` (opsi `-f channel=publik|insider`,
+     `-f dry_run=true` untuk uji tanpa menerbitkan). Workflow membangun dari `main`, menandatangani dengan secret
+     `ZANDOR_UPDATE_SIGNING_KEY`, mengunggah dari server GitHub, lalu meng-commit `scripts/rilis-log.md` sendiri (langkah 4
+     tidak perlu dilakukan manual; cukup `git pull`). Tunggu dengan `gh run watch <id> --exit-status` di latar. Durasi
+     ±20 menit (build `dist` ±14 menit, installer ±3 menit). **Jangan** memakai `bun scripts/rilis.ts` lokal kecuali
+     Actions tidak tersedia: unggahan ±140 MB dari koneksi lokal membuat rilis ±50 menit.
+     **Bawaan = build insider** (model gratis opencode tetap ada) sebagai rilis utama/Latest (keputusan pemilik
+     2026-12-10); jangan pakai `--fast` untuk rilis resmi. Skrip mencetak `⏱` durasi per langkah untuk mencari tahap lambat.
   3. Skrip mengunggah installer `Zandor-Setup-X.Y.Z.exe`, salinan bernama tetap `Zandor-Setup.exe` (dipakai tombol unduh
      README lewat `releases/latest/download/Zandor-Setup.exe`), dan `latest.json`.
   4. Skrip menambah satu baris ke **`scripts/rilis-log.md`** (tanggal, versi, profil, commit, durasi build cargo, durasi total,
