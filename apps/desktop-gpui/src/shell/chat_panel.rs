@@ -1455,7 +1455,7 @@ impl Render for ChatPanel {
         };
         let send_btn = if busy {
             let id = cur.as_ref().map(|c| c.1.clone()).unwrap_or_default();
-            icon_button("chat-stop", "stop", i.t("chat.stop"))
+            icon_button("chat-stop", "stop_filled", i.t("chat.stop"))
                 // Fill (solid) seperti tombol kirim, bukan latar merah tipis.
                 .variant(ButtonVariant::Solid)
                 .round(true)
@@ -1682,7 +1682,6 @@ impl Render for ChatPanel {
                     let hover = t.colors.hover;
                     move |s, _, _, _| s.bg(hover)
                 })
-                .on_drop(cx.listener(|s, d: &gpui::ExternalPaths, _, cx| s.attach_dropped(d.paths(), cx)))
                 .child({
                     let me = me.clone();
                     gpui::canvas(
@@ -1974,6 +1973,12 @@ impl Render for ChatPanel {
             .size_full()
             .key_context("ChatMsgs")
             .track_focus(&self.sel_focus)
+            // Berkas boleh dijatuhkan di mana saja di panel chat, tidak harus tepat di atas composer.
+            .drag_over::<gpui::ExternalPaths>({
+                let hover = t.colors.hover.opacity(0.5);
+                move |s, _, _, _| s.bg(hover)
+            })
+            .on_drop(cx.listener(|s, d: &gpui::ExternalPaths, _, cx| s.attach_dropped(d.paths(), cx)))
             .on_action(cx.listener(|s, _: &ClearChatScreen, _, cx| {
                 if let Some((_, sid, _, _)) = s.current(cx) {
                     s.clear_screen(&sid, cx);

@@ -1355,9 +1355,9 @@ impl Render for Sidebar {
                             .flex_col()
                             .min_w_0()
                             .child(div().truncate().font_weight(gpui::FontWeight::MEDIUM).child(name))
-                            // Label versi: build dev (`dev.N`) atau build rilis insider. Build rilis publik tanpa label.
-                            .when((cfg!(debug_assertions) && !env!("ZANDOR_DEV_BUILD").is_empty()) || cfg!(feature = "insider"), |d| {
-                                let tag = if cfg!(debug_assertions) && !env!("ZANDOR_DEV_BUILD").is_empty() { env!("ZANDOR_DEV_BUILD") } else { crate::core::channel::NAME };
+                            // Label versi hanya di build dev (`dev.N`); build rilis (publik/insider) cukup avatar + nama.
+                            .when(cfg!(debug_assertions) && !env!("ZANDOR_DEV_BUILD").is_empty(), |d| {
+                                let tag = env!("ZANDOR_DEV_BUILD");
                                 d.child(
                                     div()
                                         .truncate()
