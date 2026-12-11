@@ -394,7 +394,10 @@ pub fn merge_tool(part: &mut Value, upd: &Value, now: f64) {
     // Untuk kind lain judul hanya dipercaya berpola "MCP Tool …": judul perintah bash yang kebetulan memuat
     // `zandor_browser` tidak boleh ikut lolos izin otomatis.
     let title_ok = tool == "tool" || title.trim_start().starts_with("MCP Tool ");
-    let zandor = named.as_deref().and_then(zandor_tool).or_else(|| title_ok.then(|| zandor_tool(&title)).flatten());
+    // Antigravity menulis "MCP Tool <nama>" tanpa nama server; nama polos seperti `skill_load` dikenali bila cocok
+    // dengan daftar tool Zandor (server MCP lain jarang memakai nama yang sama persis).
+    let antigravity = title.trim_start().strip_prefix("MCP Tool ").map(str::trim).and_then(|n| super::zandor::TOOL_NAMES.iter().find(|t| **t == n).copied());
+    let zandor = named.as_deref().and_then(zandor_tool).or(antigravity).or_else(|| title_ok.then(|| zandor_tool(&title)).flatten());
     if let Some(z) = zandor {
         part["tool"] = json!(z);
     } else if tool == "tool" {
@@ -876,6 +879,9 @@ mod tests {
         let mut part = json!({});
         merge_tool(&mut part, &json!({ "kind": "execute", "title": "grep zandor_browser src" }), 0.);
         assert_eq!(part["tool"], "bash", "perintah bash biasa tetap bash");
+        let mut part = json!({});
+        merge_tool(&mut part, &json!({ "kind": "execute", "title": "MCP Tool skill_load" }), 0.);
+        assert_eq!(part["tool"], "skill_load");
         assert_eq!(zandor_tool("Run mcp_zandor_job_start"), Some("job_start"));
         assert_eq!(zandor_tool("job_start"), None);
         assert_eq!(zandor_tool("ls -la"), None);
