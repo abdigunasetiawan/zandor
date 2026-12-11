@@ -242,7 +242,113 @@ fn session_dots(t: &Theme, i: &I18n) -> AnyElement {
                 .flex_col()
                 .children(rows),
         )
+        .child(div().typo(t, H3).child(i.t("labs.sdot.alt")))
+        .child(div().small(t).text_color(t.colors.fg_muted).child(i.t("labs.sdot.altDesc")))
+        .child(dot_alternatives(t, i))
         .into_any_element()
+}
+
+/// Titik/ikon dengan denyut opasitas pelan (untuk "butuh tindakan").
+fn pulse(el: gpui::Div, id: String) -> AnyElement {
+    use gpui::AnimationExt;
+    el.with_animation(
+        SharedString::from(id),
+        gpui::Animation::new(std::time::Duration::from_millis(1600)).repeat().with_easing(gpui::ease_in_out),
+        |el, d| {
+            let k = 1. - (2. * d - 1.).abs();
+            el.opacity(0.35 + 0.65 * k)
+        },
+    )
+    .into_any_element()
+}
+
+/// Satu alternatif desain indikator: `v` = nomor varian, `st` = 0 butuh tindakan, 1 selesai belum dilihat, 2 gagal.
+fn dot_alt(t: &Theme, v: usize, st: usize, id: String) -> AnyElement {
+    use crate::ui::{icon, IconSize};
+    let c = &t.colors;
+    let side = t.space(3);
+    let wrap = || div().flex_none().size(side).flex().items_center().justify_center();
+    let dot = |size: f32, col: Hsla| div().size(t.rem(size)).rounded_full().bg(col);
+    let ring = |col: Hsla| div().size(t.rem(0.5)).rounded_full().border_1().border_color(col);
+    let ic = |name: &'static str, col: Hsla| icon(name).size(IconSize::Sm).color(col);
+    match (v, st) {
+        // 1. Titik polos tanpa lingkaran halo
+        (1, 0) => wrap().child(pulse(dot(0.375, c.fg), id)).into_any_element(),
+        (1, 1) => wrap().child(dot(0.375, c.success)).into_any_element(),
+        (1, 2) => wrap().child(dot(0.375, c.danger)).into_any_element(),
+        // 2. Gaya kotak masuk: belum dilihat = biru, butuh tindakan = kuning berdenyut, gagal = merah
+        (2, 0) => wrap().child(pulse(dot(0.4375, c.warning), id)).into_any_element(),
+        (2, 1) => wrap().child(dot(0.4375, c.focus)).into_any_element(),
+        (2, 2) => wrap().child(dot(0.4375, c.danger)).into_any_element(),
+        // 3. Ikon berwarna
+        (3, 0) => wrap().child(pulse(div().child(ic("bell", c.warning)), id)).into_any_element(),
+        (3, 1) => wrap().child(ic("check", c.success)).into_any_element(),
+        (3, 2) => wrap().child(ic("triangle_alert", c.danger)).into_any_element(),
+        // 4. Ikon monokrom (warna hanya untuk gagal)
+        (4, 0) => wrap().child(pulse(div().child(ic("bell", c.fg)), id)).into_any_element(),
+        (4, 1) => wrap().child(ic("check", c.fg_muted)).into_any_element(),
+        (4, 2) => wrap().child(ic("octagon_x", c.danger)).into_any_element(),
+        // 5. Cincin: butuh tindakan = cincin berdenyut, selesai = titik penuh, gagal = cincin merah
+        (5, 0) => wrap().child(pulse(ring(c.fg), id)).into_any_element(),
+        (5, 1) => wrap().child(dot(0.5, c.fg)).into_any_element(),
+        (5, 2) => wrap().child(ring(c.danger)).into_any_element(),
+        // 6. Monokrom penuh: hanya bentuk yang membedakan
+        (6, 0) => wrap().child(pulse(dot(0.5, c.fg), id)).into_any_element(),
+        (6, 1) => wrap().child(dot(0.3125, c.fg)).into_any_element(),
+        (6, 2) => wrap().child(ic("close", c.fg_muted)).into_any_element(),
+        // 7. Titik besar lembut (tanpa halo, sedikit transparan)
+        (7, 0) => wrap().child(pulse(dot(0.5, c.warning.opacity(0.9)), id)).into_any_element(),
+        (7, 1) => wrap().child(dot(0.5, c.success.opacity(0.75))).into_any_element(),
+        (7, 2) => wrap().child(dot(0.5, c.danger.opacity(0.75))).into_any_element(),
+        // 8. Campuran: tindakan = titik biru berdenyut, selesai = centang hijau, gagal = titik merah polos
+        (8, 0) => wrap().child(pulse(dot(0.4375, c.focus), id)).into_any_element(),
+        (8, 1) => wrap().child(ic("check", c.success)).into_any_element(),
+        _ => wrap().child(dot(0.375, c.danger)).into_any_element(),
+    }
+}
+
+/// Tabel alternatif: tiap baris satu varian, kolom = butuh tindakan / selesai belum dilihat / gagal, dalam baris
+/// sesi tiruan supaya terlihat seperti di Sidebar.
+fn dot_alternatives(t: &Theme, i: &I18n) -> AnyElement {
+    use crate::core::attention::Indicator;
+    let cols = [("action", Indicator::Action), ("done", Indicator::Done), ("failed", Indicator::Failed)];
+    let cell = |el: AnyElement, label: String| {
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(t.space(2))
+            .px(t.space(2))
+            .py(t.space(1))
+            .rounded(t.rem(rem::RADIUS_MD))
+            .child(el)
+            .child(div().truncate().child(label))
+    };
+    let head = div()
+        .flex()
+        .items_center()
+        .gap(t.space(2))
+        .px(t.space(3))
+        .py(t.space(2))
+        .child(div().flex_none().w(t.rem(11.)).typo(t, LABEL).text_color(t.colors.fg_muted).child(i.t("labs.sdot.variant")))
+        .children(cols.iter().map(|(k, _)| div().flex_1().typo(t, LABEL).text_color(t.colors.fg_muted).child(i.t(&format!("sdot.{k}")))));
+    let mut rows = vec![head.into_any_element()];
+    for v in 0..=8usize {
+        let mut row = div()
+            .flex()
+            .items_center()
+            .gap(t.space(2))
+            .px(t.space(3))
+            .py(t.space(1))
+            .child(div().flex_none().w(t.rem(11.)).child(i.t(&format!("labs.sdot.v{v}"))));
+        for (n, (k, st)) in cols.iter().enumerate() {
+            let el = if v == 0 { super::sidebar::session_dot(t, i, *st, &format!("labs-alt0-{k}")) } else { dot_alt(t, v, n, format!("labs-alt{v}-{k}")) };
+            row = row.child(cell(el, i.t("labs.sdot.sample")));
+        }
+        rows.push(row.into_any_element());
+    }
+    crate::ui::surface::card(t, crate::ui::surface::SurfaceKind::Chrome).flex().flex_col().py(t.space(1)).children(rows).into_any_element()
 }
 
 impl Render for LabsPage {
