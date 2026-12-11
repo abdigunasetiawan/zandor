@@ -54,6 +54,7 @@ actions!(
         SelectDocEnd,
         SelectUp,
         SelectDown,
+        Outdent,
     ]
 );
 
@@ -112,6 +113,13 @@ pub struct TextInput {
     /// menyala terus saat mengetik.
     pub smooth_caret: bool,
     caret: CaretAnim,
+    /// Menu klik kanan terbuka di posisi jendela ini.
+    ctx_menu: Option<Point<Pixels>>,
+    /// ↑ di awal isi / ↓ di akhir isi dipancarkan sebagai `InputHistory` (riwayat prompt composer).
+    pub history_nav: bool,
+    /// Daftar Markdown otomatis: Enter melanjutkan butir (`- `, `1. `, `- [ ] `), Enter di butir kosong mengakhiri
+    /// daftar, Tab/Shift+Tab mengatur indentasi butir.
+    pub list_continue: bool,
 }
 
 /// Status animasi kursor halus.
@@ -554,6 +562,9 @@ impl TextInput {
         if self.intercept {
             return cx.emit(InputNav::Up);
         }
+        if self.history_nav && self.selected_range.is_empty() && self.cursor_offset() == 0 {
+            return cx.emit(InputHistory(-1));
+        }
         if !self.multiline {
             return cx.propagate();
         }
@@ -570,6 +581,9 @@ impl TextInput {
         if self.intercept {
             return cx.emit(InputNav::Down);
         }
+        if self.history_nav && self.selected_range.is_empty() && self.cursor_offset() == self.content.len() {
+            return cx.emit(InputHistory(1));
+        }
         if !self.multiline {
             return cx.propagate();
         }
@@ -584,8 +598,113 @@ impl TextInput {
 
     fn newline(&mut self, _: &Newline, window: &mut Window, cx: &mut Context<Self>) {
         if self.multiline {
-            self.replace_text_in_range(None, "\n", window, cx);
+            self.insert_newline(window, cx);
         }
+    }
+
+    /// Sisipkan baris baru; bila `list_continue` dan kursor di butir daftar, lanjutkan/akhiri daftar.
+    fn insert_newline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.list_continue && self.selected_range.is_empty() {
+            let c = self.cursor_offset();
+            let (ls, le) = (self.line_start(c), self.line_end(c));
+            match list_edit(&self.content[ls..le], c - ls) {
+                Some(ListEdit::Continue(prefix)) => return self.replace_text_in_range(None, &format!("\n{prefix}"), window, cx),
+                Some(ListEdit::End) => {
+                    // butir kosong: hapus penandanya (keluar dari daftar), tanpa baris baru
+                    self.selected_range = ls..le;
+                    return self.replace_text_in_range(None, "", window, cx);
+                }
+                None => {}
+            }
+        }
+        self.replace_text_in_range(None, "\n", window, cx);
+    }
+
+    /// Tab/Shift+Tab di butir daftar: tambah/kurangi indentasi 2 spasi. false = bukan butir daftar.
+    fn indent_list(&mut self, outdent: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.list_continue || !self.multiline {
+            return false;
+        }
+        let c = self.cursor_offset();
+        let ls = self.line_start(c);
+        let line = self.content[ls..self.line_end(c)].to_string();
+        if list_marker(&line).is_none() {
+            return false;
+        }
+        let sel = self.selected_range.clone();
+        if outdent {
+            let n = line.chars().take(2).take_while(|ch| *ch == ' ').count();
+            if n == 0 {
+                return true;
+            }
+            self.selected_range = ls..ls + n;
+            self.replace_text_in_range(None, "", window, cx);
+            self.selected_range = sel.start.saturating_sub(n).max(ls)..sel.end.saturating_sub(n).max(ls);
+        } else {
+            self.selected_range = ls..ls;
+            self.replace_text_in_range(None, "  ", window, cx);
+            self.selected_range = sel.start + 2..sel.end + 2;
+        }
+        cx.notify();
+        true
+    }
+
+    fn on_right_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus_handle, cx);
+        let idx = if self.multiline { self.line_index_at(event.position, window) } else { self.index_for_mouse_position(event.position) };
+        // klik kanan di luar seleksi memindahkan kursor; di dalam seleksi mempertahankannya (agar bisa Salin/Potong)
+        if !(self.selected_range.start <= idx && idx <= self.selected_range.end && !self.selected_range.is_empty()) {
+            self.move_to(idx, window, cx);
+        }
+        self.ctx_menu = Some(event.position);
+        cx.notify();
+    }
+
+    fn context_menu(&self, t: &Theme, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        use super::menu::{entry, menu_popup, MenuEntry};
+        let pos = self.ctx_menu?;
+        let i = cx.global::<crate::i18n::I18n>().clone();
+        let me = cx.entity().downgrade();
+        let mac = cfg!(target_os = "macos");
+        let key = |k: &str| SharedString::from(if mac { format!("⌘{k}") } else { format!("Ctrl+{k}") });
+        let act = |f: fn(&mut TextInput, &mut Window, &mut Context<TextInput>)| {
+            let me = me.clone();
+            move |w: &mut Window, cx: &mut App| {
+                me.update(cx, |s, cx| {
+                    window_focus(s, w, cx);
+                    f(s, w, cx);
+                })
+                .ok();
+            }
+        };
+        let has_sel = !self.selected_range.is_empty() && !self.masked;
+        let can_paste = cx.read_from_clipboard().is_some();
+        let mut entries = vec![
+            entry(i.t("input.undo"), act(|s, w, cx| s.undo_action(&Undo, w, cx))).icon("undo").shortcut(key("Z")).disabled(self.undo.is_empty()),
+            entry(i.t("input.redo"), act(|s, w, cx| s.redo_action(&Redo, w, cx))).shortcut(key("Y")).disabled(self.redo.is_empty()),
+            MenuEntry::Separator,
+            entry(i.t("input.cut"), act(|s, w, cx| s.cut(&Cut, w, cx))).icon("scissors").shortcut(key("X")).disabled(!has_sel),
+            entry(i.t("input.copy"), act(|s, w, cx| s.copy(&Copy, w, cx))).icon("copy").shortcut(key("C")).disabled(!has_sel),
+            entry(i.t("input.paste"), act(|s, w, cx| s.paste(&Paste, w, cx))).icon("clipboard_paste").shortcut(key("V")).disabled(!can_paste),
+        ];
+        if self.multiline {
+            entries.push(entry(i.t("input.pastePlain"), act(|s, w, cx| s.paste_plain(&PastePlain, w, cx))).shortcut(key("Shift+V")).disabled(!can_paste));
+        }
+        entries.push(MenuEntry::Separator);
+        entries.push(entry(i.t("input.selectAll"), act(|s, w, cx| s.select_all(&SelectAll, w, cx))).shortcut(key("A")).disabled(self.content.is_empty()));
+        let me2 = me.clone();
+        Some(
+            div()
+                .absolute()
+                .child(gpui::anchored().position(pos).child(menu_popup("tinput-ctx", t, entries, gpui::Anchor::TopLeft, move |_, cx| {
+                    me2.update(cx, |s, cx| {
+                        s.ctx_menu = None;
+                        cx.notify();
+                    })
+                    .ok();
+                })))
+                .into_any_element(),
+        )
     }
 
     fn index_for_mouse_position(&self, position: Point<Pixels>) -> usize {
@@ -1400,7 +1519,7 @@ impl Render for TextInput {
                 if this.intercept {
                     cx.emit(InputNav::Enter);
                 } else if this.multiline && (this.enter_newline || this.ctrl_enter_sends) {
-                    this.replace_text_in_range(None, "\n", w, cx);
+                    this.insert_newline(w, cx);
                 } else {
                     cx.emit(InputSubmit(this.content.clone()))
                 }
@@ -1411,12 +1530,23 @@ impl Render for TextInput {
                 if this.intercept {
                     cx.emit(InputNav::Enter);
                 } else if this.multiline && this.enter_newline && !this.ctrl_enter_sends {
-                    this.replace_text_in_range(None, "\n", w, cx);
+                    this.insert_newline(w, cx);
                 } else {
                     cx.emit(InputSubmit(this.content.clone()))
                 }
             }))
-            .on_action(cx.listener(|this, _: &Tab, _, cx| if this.intercept { cx.emit(InputNav::Tab) } else { cx.propagate() }))
+            .on_action(cx.listener(|this, _: &Tab, w, cx| {
+                if this.intercept {
+                    cx.emit(InputNav::Tab)
+                } else if !this.indent_list(false, w, cx) {
+                    cx.propagate()
+                }
+            }))
+            .on_action(cx.listener(|this, _: &Outdent, w, cx| {
+                if !this.indent_list(true, w, cx) {
+                    cx.propagate()
+                }
+            }))
             .on_action(cx.listener(|this, _: &Escape, _, cx| if this.intercept { cx.emit(InputNav::Escape) } else { cx.propagate() }))
             .on_action(cx.listener(Self::up))
             .on_action(cx.listener(Self::down))
@@ -1438,7 +1568,9 @@ impl Render for TextInput {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_down))
             .child(TextElement { input: cx.entity() })
+            .children(self.context_menu(&t, cx))
     }
 }
 
@@ -1459,6 +1591,61 @@ pub struct InputPasteFiles {
 impl gpui::EventEmitter<InputPasteFiles> for TextInput {}
 
 /// Ambang teks panjang (port pasted-text.ts): > 2000 karakter atau > 30 baris.
+/// ↑ (-1) / ↓ (+1) di tepi isi saat `history_nav` aktif: minta pemilik memanggil prompt sebelumnya/berikutnya.
+pub struct InputHistory(pub i32);
+impl gpui::EventEmitter<InputHistory> for TextInput {}
+
+fn window_focus(s: &TextInput, w: &mut Window, cx: &mut Context<TextInput>) {
+    w.focus(&s.focus_handle, cx);
+}
+
+/// Hasil Enter di butir daftar Markdown.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ListEdit {
+    /// Sisipkan baris baru diawali penanda ini (indentasi + `- ` / `2. ` / `- [ ] `).
+    Continue(String),
+    /// Butir kosong: hapus penanda (keluar dari daftar).
+    End,
+}
+
+/// Penanda daftar di awal baris: (panjang byte indentasi+penanda, penanda berikutnya tanpa indentasi).
+pub fn list_marker(line: &str) -> Option<(usize, String)> {
+    let indent = line.len() - line.trim_start_matches(' ').len();
+    let rest = &line[indent..];
+    for task in ["- [ ] ", "- [x] ", "- [X] ", "* [ ] ", "* [x] "] {
+        if rest.starts_with(task) {
+            return Some((indent + task.len(), format!("{}[ ] ", &task[..2])));
+        }
+    }
+    for b in ["- ", "* ", "+ "] {
+        if rest.starts_with(b) {
+            return Some((indent + 2, b.to_string()));
+        }
+    }
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if (1..=9).contains(&digits) {
+        let sep = rest.as_bytes().get(digits).copied();
+        if matches!(sep, Some(b'.') | Some(b')')) && rest.as_bytes().get(digits + 1) == Some(&b' ') {
+            let n: u64 = rest[..digits].parse().ok()?;
+            return Some((indent + digits + 2, format!("{}{} ", n + 1, sep? as char)));
+        }
+    }
+    None
+}
+
+/// Apa yang dilakukan Enter pada `line` dengan kursor di kolom byte `col`; None = bukan butir daftar.
+pub fn list_edit(line: &str, col: usize) -> Option<ListEdit> {
+    let (len, next) = list_marker(line)?;
+    if col < len {
+        return None; // kursor di dalam penanda: perilaku biasa
+    }
+    if line[len..].trim().is_empty() {
+        return Some(ListEdit::End);
+    }
+    let indent = &line[..line.len() - line.trim_start_matches(' ').len()];
+    Some(ListEdit::Continue(format!("{indent}{next}")))
+}
+
 pub fn is_long_paste(text: &str) -> bool {
     let lines = if text.is_empty() { 0 } else { text.split("\r\n").flat_map(|l| l.split(['\n', '\r'])).count() };
     text.chars().count() > 2000 || lines > 30
@@ -1506,6 +1693,9 @@ impl TextInput {
             last_edit: None,
             smooth_caret: false,
             caret: CaretAnim::default(),
+            ctx_menu: None,
+            history_nav: false,
+            list_continue: false,
         }
     }
     /// Rentang byte yang aman: dibatasi panjang isi dan batas karakter (rentang IME/seleksi bisa basi setelah set_text).
@@ -1577,6 +1767,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(k("cmd-enter", "ctrl-enter"), CtrlSubmit, ctx),
         KeyBinding::new(k("cmd-shift-v", "ctrl-shift-v"), PastePlain, ctx),
         KeyBinding::new("tab", Tab, ctx),
+        KeyBinding::new("shift-tab", Outdent, ctx),
         KeyBinding::new("escape", Escape, ctx),
         KeyBinding::new("up", Up, ctx),
         KeyBinding::new("down", Down, ctx),
@@ -1606,6 +1797,22 @@ impl Focusable for TextInput {
 
 #[cfg(test)]
 mod paste_tests {
+    #[test]
+    fn daftar_otomatis() {
+        use super::{list_edit, ListEdit::*};
+        assert_eq!(list_edit("- satu", 6), Some(Continue("- ".into())));
+        assert_eq!(list_edit("  * dua", 7), Some(Continue("  * ".into())));
+        assert_eq!(list_edit("9. sembilan", 11), Some(Continue("10. ".into())));
+        assert_eq!(list_edit("1) a", 4), Some(Continue("2) ".into())));
+        assert_eq!(list_edit("- [x] selesai", 13), Some(Continue("- [ ] ".into())));
+        assert_eq!(list_edit("- ", 2), Some(End));
+        assert_eq!(list_edit("  3. ", 5), Some(End));
+        assert_eq!(list_edit("teks biasa", 4), None);
+        assert_eq!(list_edit("-tanpa spasi", 5), None);
+        assert_eq!(list_edit("2024. tahun", 11), Some(Continue("2025. ".into())));
+        assert_eq!(list_edit("- satu", 1), None);
+    }
+
     #[test]
     fn ambang_teks_panjang() {
         assert!(!super::is_long_paste("pendek"));

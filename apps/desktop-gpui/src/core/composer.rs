@@ -77,6 +77,18 @@ pub fn visible_from(cut: usize, turns: usize) -> usize {
     cut.min(turns)
 }
 pub const BUILTIN_NEEDS_ARGS: [&str; 2] = ["btw", "mode"];
+/// Langkah riwayat prompt: `len` entri (indeks 0 = terbaru), posisi `cur` (None = draf), `dir` -1 = lebih lama
+/// (↑), +1 = lebih baru (↓). `None` = tidak berubah; `Some(None)` = kembali ke draf.
+pub fn step_history(len: usize, cur: Option<usize>, dir: i32) -> Option<Option<usize>> {
+    match (cur, dir < 0) {
+        (None, true) => (len > 0).then_some(Some(0)),
+        (Some(i), true) => (i + 1 < len).then_some(Some(i + 1)),
+        (None, false) => None,
+        (Some(0), false) => Some(None),
+        (Some(i), false) => Some(Some((i - 1).min(len.saturating_sub(1)))),
+    }
+}
+
 pub fn is_builtin(name: &str) -> bool {
     BUILTIN_COMMANDS.contains(&name)
 }
@@ -263,6 +275,17 @@ mod tests {
         assert_eq!(parse_slash("/clear-screen").unwrap().name, "clear-screen");
         let r = rank_by_query(&BUILTIN_COMMANDS, "cl", |s| s.to_string());
         assert_eq!(&r[..2], &["clear", "clear-screen"]);
+    }
+
+    #[test]
+    fn riwayat_prompt() {
+        assert_eq!(step_history(0, None, -1), None);
+        assert_eq!(step_history(2, None, -1), Some(Some(0)));
+        assert_eq!(step_history(2, Some(0), -1), Some(Some(1)));
+        assert_eq!(step_history(2, Some(1), -1), None);
+        assert_eq!(step_history(2, Some(1), 1), Some(Some(0)));
+        assert_eq!(step_history(2, Some(0), 1), Some(None));
+        assert_eq!(step_history(2, None, 1), None);
     }
 
     #[test]

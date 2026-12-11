@@ -114,6 +114,11 @@ pub struct ChatPanel {
     composer_compact: bool,
     /// Sesi yang dibuat oleh pesan pertama dari halaman bawaan (tidak lagi menampilkan sambutan) — port sentFromDraft.
     sent_from_draft: HashSet<String>,
+    /// Riwayat prompt (↑/↓ di tepi composer): posisi dari yang terbaru, draf yang ditinggalkan, prompt terkirim sesi ini.
+    hist: Option<usize>,
+    hist_draft: String,
+    hist_applying: bool,
+    sent_history: Vec<String>,
     /// Konteks saran prompt per folder project (dibaca di latar: berkas akar + status git).
     sugg_ctx: Option<(String, chat_welcome::WelcomeCtx)>,
     sugg_loading: Option<String>,
@@ -205,6 +210,8 @@ impl ChatPanel {
             ti.wrap = true;
             ti.bare = true;
             ti.smooth_caret = true;
+            ti.history_nav = true;
+            ti.list_continue = true;
             ti
         });
         cx.observe(&store, |this, _, cx| {
@@ -299,7 +306,11 @@ impl ChatPanel {
         cx.subscribe(&mp, |this, _, e: &super::model_picker::ModelPickerEvent, cx| this.on_model_picked(e, cx)).detach();
         cx.observe(&crate::core::pings::PingStore::global(cx), |_, _, cx| cx.notify()).detach();
         cx.subscribe(&input, |this, _, e: &crate::ui::InputNav, cx| this.on_nav(*e, cx)).detach();
+        cx.subscribe(&input, |this, _, e: &crate::ui::InputHistory, cx| this.recall_history(e.0, cx)).detach();
         cx.subscribe(&input, |this, _, _: &crate::ui::InputChanged, cx| {
+            if !this.hist_applying {
+                this.hist = None;
+            }
             this.assist.active = 0;
             cx.notify();
         })
@@ -356,6 +367,10 @@ impl ChatPanel {
             composer_w: 0.,
             composer_compact: false,
             sent_from_draft: HashSet::new(),
+            hist: None,
+            hist_draft: String::new(),
+            hist_applying: false,
+            sent_history: Vec::new(),
             sugg_ctx: None,
             sugg_loading: None,
             scope_menu: None,
@@ -785,6 +800,41 @@ impl ChatPanel {
         self.input.update(cx, |i, cx| i.set_text_at(text, caret, cx));
     }
 
+    /// Prompt yang bisa dipanggil ulang, terbaru dulu: pesan pengguna sesi aktif lalu prompt terkirim di panel ini.
+    fn history_entries(&self, cx: &App) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        if let Some((_, id, _, _)) = self.current(cx) {
+            if let Some(st) = self.chat.read(cx).sessions.get(&id) {
+                out = st.visible().filter(|m| m.info.role == Role::User).map(crate::core::chat::message_text).collect();
+                out.reverse();
+            }
+        }
+        for t in &self.sent_history {
+            out.push(t.clone());
+        }
+        let mut seen = HashSet::new();
+        out.into_iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty() && seen.insert(t.clone())).collect()
+    }
+
+    fn recall_history(&mut self, dir: i32, cx: &mut Context<Self>) {
+        let entries = self.history_entries(cx);
+        let Some(next) = crate::core::composer::step_history(entries.len(), self.hist, dir) else { return };
+        if self.hist.is_none() {
+            self.hist_draft = self.input.read(cx).text().to_string();
+        }
+        let text = match next {
+            Some(i) => entries[i].clone(),
+            None => std::mem::take(&mut self.hist_draft),
+        };
+        self.hist = next;
+        self.hist_applying = true;
+        // ↑ menaruh kursor di awal (↑ lagi = lebih lama), ↓ di akhir (↓ lagi = lebih baru)
+        let caret = if dir < 0 { 0 } else { text.len() };
+        self.input.update(cx, |i, cx| i.set_text_at(text, caret, cx));
+        self.hist_applying = false;
+        cx.notify();
+    }
+
     fn submit(&mut self, text: String, cx: &mut Context<Self>) {
         let mut text = text.trim().to_string();
         if text.is_empty() {
@@ -819,6 +869,10 @@ impl ChatPanel {
             }
             return;
         }
+        self.sent_history.retain(|x| x != &text);
+        self.sent_history.insert(0, text.clone());
+        self.sent_history.truncate(100);
+        self.hist = None;
         if let Some(ps) = crate::core::composer::parse_slash(&text) {
             return self.run_slash(ps, cx);
         }
