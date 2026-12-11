@@ -160,7 +160,6 @@ impl ChatPanel {
             .px(t.space(3))
             .h(t.rem(rem::CONTROL_MD))
             .rounded_t(t.rem(rem::RADIUS_XL))
-            .when(closed, |d| d.rounded_b(t.rem(rem::RADIUS_XL)))
             .cursor_pointer()
             .hover(|s| s.bg(t.colors.hover))
             .on_click(cx.listener(move |s, _, _, cx| {
@@ -171,7 +170,7 @@ impl ChatPanel {
             .child(div().font_weight(FontWeight::MEDIUM).child(i.t("orch.dock.title")))
             .child(div().flex_1().small(&t).text_color(t.colors.fg_muted).child(i.tp("orch.dock.count", &[("active", &active.to_string()), ("total", &tasks.len().to_string())])))
             .child(icon(if closed { "chevron_up" } else { "chevron_down" }).size(IconSize::Sm).color(t.colors.fg_muted));
-        let mut card = surface(&t, SurfaceKind::Composer).flex().flex_col().child(head);
+        let mut card = surface(&t, SurfaceKind::Composer).rounded_b_none().border_b_0().flex().flex_col().child(head);
         if !closed {
             let mut list = div().id("orch-dock-list").flex().flex_col().gap(t.space(1)).px(t.space(2)).pb(t.space(2)).max_h(t.rem(11.)).overflow_y_scroll();
             for tk in &shown {
@@ -367,6 +366,7 @@ impl ChatPanel {
         let (k, p) = (tk.project_id.clone(), tk.parent_session_id.clone());
         Some(
             surface(&t, SurfaceKind::Composer)
+                .rounded_b_none().border_b_0()
                 .flex()
                 .items_center()
                 .gap(t.space(2))
@@ -410,7 +410,6 @@ impl ChatPanel {
                 .h(t.rem(rem::CONTROL_MD))
                 .cursor_pointer()
                 .rounded_t(t.rem(rem::RADIUS_LG))
-                .when(closed, |d| d.rounded_b(t.rem(rem::RADIUS_LG)))
                 .hover(|s| s.bg(t.colors.hover))
                 .on_click(cx.listener(move |s, _, _, cx| {
                     if !s.orch.results_closed.remove(&k2) {

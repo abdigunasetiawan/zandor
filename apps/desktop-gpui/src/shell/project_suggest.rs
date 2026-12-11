@@ -134,6 +134,7 @@ impl ChatPanel {
         let act_r = t.inner_radius(rem::RADIUS_XL, rem::SPACE[3]);
         Some(
             surface(t, SurfaceKind::Composer)
+                .rounded_b_none().border_b_0()
                 .id("project-suggest")
                 .flex()
                 .flex_col()

@@ -90,7 +90,7 @@ impl ChatPanel {
         let i = cx.global::<I18n>().clone();
         // Selebar bilah bawah composer (inset 1rem), menempel ke composer: `mb` negatif membatalkan jarak kolom composer.
         // Kartu-kartu bertumpuk tanpa jarak; garis atas tiap kartu menjadi pemisah.
-        let mut dock = div().id("prompt-dock").flex().flex_col().mx(t.rem(1.)).mb(-t.space(2)).max_h(t.rem(28.)).overflow_y_scroll();
+        let mut dock = div().id("prompt-dock").flex().flex_col().max_h(t.rem(28.)).overflow_y_scroll();
         let mut live: Vec<String> = st.questions.iter().map(|q| q.id.clone()).collect();
         if let Some(ChildPending { question: Some(q), .. }) = &child {
             live.push(q.id.clone());

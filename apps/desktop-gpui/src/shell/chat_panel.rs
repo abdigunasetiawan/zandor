@@ -1736,7 +1736,14 @@ impl Render for ChatPanel {
                 s.cycle_work_mode(cx);
                 cx.stop_propagation();
             }
-        })).children(mode_follow).children(psuggest).children(child_banner).children(agents_dock).children(qdock).children(sug_el).children(chips).child(
+        }))
+        // Semua kartu di atas composer (mode kerja, saran project, sub-agent, izin/pertanyaan/tugas/antrean) satu
+        // tumpukan: selebar bilah bawah composer (inset 1rem), di tengah, menempel ke composer (`mb` negatif
+        // membatalkan jarak kolom), tanpa jarak antarkartu; tiap kartu bersudut bawah siku tanpa garis bawah.
+        .when(mode_follow.is_some() || psuggest.is_some() || child_banner.is_some() || agents_dock.is_some() || qdock.is_some(), |d| {
+            d.child(div().flex().flex_col().mx(t.rem(1.)).mb(-t.space(2)).children(mode_follow).children(psuggest).children(child_banner).children(agents_dock).children(qdock))
+        })
+        .children(sug_el).children(chips).child(
             surface(&t, SurfaceKind::Composer)
                 .relative()
                 .flex()
