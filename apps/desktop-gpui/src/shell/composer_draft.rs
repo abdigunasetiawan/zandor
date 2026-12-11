@@ -1,0 +1,273 @@
+//! Draf composer per sesi dan rujukan lampiran di teks.
+//!
+//! - Setiap sesi punya draf sendiri (teks + lampiran). Pindah sesi menyimpan draf lama dan memuat draf sesi tujuan;
+//!   draf disimpan ke prefs (tertunda) sehingga tetap ada setelah Zandor dibuka ulang. Lampiran `data:` (gambar/teks
+//!   tempelan) hanya disimpan di memori agar berkas prefs tetap kecil.
+//! - Lampiran yang ditambahkan menyisipkan rujukan `[nama]` di posisi kursor; rujukan dirender sebagai chip oleh
+//!   `TextInput::chips`, satu Backspace menghapusnya sekaligus melepas lampirannya, dan menghapus kartu lampiran juga
+//!   menghapus rujukannya dari teks.
+use super::ChatPanel;
+use crate::core::attachments::FileAttachment;
+use crate::core::chat_store::{read_pref, write_pref};
+use gpui::{Context, SharedString};
+use std::collections::HashMap;
+use std::time::Duration;
+
+/// Kunci draf halaman sesi baru (belum ada sesi).
+pub const NEW: &str = "__new__";
+const PREF: &str = "zandor.composerDrafts";
+const MAX_DRAFTS: usize = 200;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Draft {
+    pub text: String,
+    pub files: Vec<FileAttachment>,
+}
+
+impl Draft {
+    fn is_empty(&self) -> bool {
+        self.text.trim().is_empty() && self.files.is_empty()
+    }
+}
+
+/// Nama tampilan lampiran (nama berkas, atau bagian akhir path/URL).
+pub fn att_name(f: &FileAttachment) -> String {
+    f.filename.clone().unwrap_or_else(|| {
+        let p = crate::core::attachments::path_from_file_url(&f.url).unwrap_or_else(|| f.url.clone());
+        p.trim_end_matches(['\\', '/']).rsplit(['\\', '/']).next().unwrap_or("").to_string()
+    })
+}
+
+/// Rujukan lampiran di teks prompt.
+pub fn citation(f: &FileAttachment) -> String {
+    format!("[{}]", att_name(f))
+}
+
+/// Sisipkan `cite` di `caret` dengan spasi pemisah seperlunya; hasil (teks baru, kursor baru).
+pub fn insert_citation(text: &str, caret: usize, cite: &str) -> (String, usize) {
+    let mut c = caret.min(text.len());
+    while !text.is_char_boundary(c) {
+        c -= 1;
+    }
+    let (a, b) = text.split_at(c);
+    let lead = if a.is_empty() || a.ends_with(char::is_whitespace) { "" } else { " " };
+    let tail = if b.starts_with(char::is_whitespace) { "" } else { " " };
+    let ins = format!("{lead}{cite}{tail}");
+    (format!("{a}{ins}{b}"), c + ins.len())
+}
+
+/// Hapus kemunculan pertama `cite` beserta satu spasi pengikutnya; None bila tidak ada.
+pub fn remove_citation(text: &str, cite: &str) -> Option<String> {
+    let i = text.find(cite)?;
+    let mut end = i + cite.len();
+    if text[end..].starts_with(' ') {
+        end += 1;
+    } else if i > 0 && text[..i].ends_with(' ') {
+        return Some(format!("{}{}", &text[..i - 1], &text[end..]));
+    }
+    Some(format!("{}{}", &text[..i], &text[end..]))
+}
+
+fn to_json(drafts: &HashMap<String, Draft>) -> String {
+    let mut m = serde_json::Map::new();
+    for (k, d) in drafts.iter().take(MAX_DRAFTS) {
+        let files: Vec<_> = d
+            .files
+            .iter()
+            .filter(|f| !f.url.starts_with("data:"))
+            .map(|f| serde_json::json!({ "mime": f.mime, "url": f.url, "filename": f.filename }))
+            .collect();
+        if d.text.trim().is_empty() && files.is_empty() {
+            continue;
+        }
+        m.insert(k.clone(), serde_json::json!({ "text": d.text, "files": files }));
+    }
+    serde_json::Value::Object(m).to_string()
+}
+
+fn from_json(raw: &str) -> HashMap<String, Draft> {
+    let Ok(serde_json::Value::Object(m)) = serde_json::from_str::<serde_json::Value>(raw) else { return HashMap::new() };
+    m.into_iter()
+        .map(|(k, v)| {
+            let text = v.get("text").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let files = v
+                .get("files")
+                .and_then(|x| x.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|f| {
+                            Some(FileAttachment {
+                                mime: f.get("mime")?.as_str()?.to_string(),
+                                url: f.get("url")?.as_str()?.to_string(),
+                                filename: f.get("filename").and_then(|x| x.as_str()).map(str::to_string),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            (k, Draft { text, files })
+        })
+        .collect()
+}
+
+pub fn load() -> HashMap<String, Draft> {
+    read_pref(PREF).map(|r| from_json(&r)).unwrap_or_default()
+}
+
+impl ChatPanel {
+    fn draft_key_now(&self, cx: &gpui::App) -> String {
+        self.current(cx).map(|c| c.1).unwrap_or_else(|| NEW.to_string())
+    }
+
+    /// Dipanggil tiap render: bila sesi aktif berganti, simpan draf lama lalu muat draf sesi tujuan.
+    pub(super) fn swap_draft(&mut self, cx: &mut Context<Self>) {
+        let key = self.draft_key_now(cx);
+        if self.draft_key.as_deref() == Some(key.as_str()) {
+            return;
+        }
+        let first = self.draft_key.is_none();
+        if !first {
+            self.store_draft(cx);
+        }
+        self.draft_key = Some(key.clone());
+        let d = self.drafts.get(&key).cloned().unwrap_or_default();
+        let cur_text = self.input.read(cx).text().to_string();
+        // Saat pertama dibuka composer mungkin sudah berisi (mis. diisi sebelum render pertama): jangan ditimpa draf kosong.
+        if first && d.is_empty() && !cur_text.is_empty() {
+            return;
+        }
+        self.assist.files = d.files;
+        self.hist = None;
+        if cur_text != d.text {
+            self.input.update(cx, |i, cx| i.set_text(d.text, cx));
+        }
+    }
+
+    /// Salin isi composer saat ini ke draf sesi aktif (memori), lalu jadwalkan simpan ke prefs.
+    fn store_draft(&mut self, cx: &mut Context<Self>) {
+        let Some(key) = self.draft_key.clone() else { return };
+        let d = Draft { text: self.input.read(cx).text().to_string(), files: self.assist.files.clone() };
+        if d.is_empty() {
+            self.drafts.remove(&key);
+        } else {
+            self.drafts.insert(key, d);
+        }
+        self.persist_drafts(cx);
+    }
+
+    pub(super) fn draft_changed(&mut self, cx: &mut Context<Self>) {
+        if self.draft_key.is_some() {
+            self.store_draft(cx);
+        }
+    }
+
+    /// Simpan ke prefs setelah 800 ms tanpa perubahan (tidak menulis berkas di setiap ketukan).
+    fn persist_drafts(&mut self, cx: &mut Context<Self>) {
+        self.draft_gen += 1;
+        let g = self.draft_gen;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(800)).await;
+            this.update(cx, |s, _| {
+                if s.draft_gen == g {
+                    write_pref(PREF, &to_json(&s.drafts));
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Tambah lampiran (tanpa duplikat). `cite` = sisipkan rujukan `[nama]` di posisi kursor.
+    pub(super) fn add_attachment(&mut self, a: FileAttachment, cite: bool, cx: &mut Context<Self>) {
+        if self.assist.files.iter().any(|f| f.url == a.url) {
+            return;
+        }
+        let c = citation(&a);
+        self.assist.files.push(a);
+        if cite {
+            let (text, caret) = {
+                let inp = self.input.read(cx);
+                insert_citation(&inp.text(), inp.caret(), &c)
+            };
+            self.input.update(cx, |i, cx| i.set_text_at(text, caret, cx));
+        }
+        self.sync_chips(cx);
+        self.draft_changed(cx);
+        cx.notify();
+    }
+
+    /// Lepas lampiran ke-`n` dan hapus rujukannya dari teks.
+    pub(super) fn remove_attachment(&mut self, n: usize, cx: &mut Context<Self>) {
+        if n >= self.assist.files.len() {
+            return;
+        }
+        let f = self.assist.files.remove(n);
+        let text = self.input.read(cx).text().to_string();
+        if let Some(next) = remove_citation(&text, &citation(&f)) {
+            let caret = self.input.read(cx).caret().min(next.len());
+            self.input.update(cx, |i, cx| i.set_text_at(next, caret, cx));
+        }
+        self.sync_chips(cx);
+        self.draft_changed(cx);
+        cx.notify();
+    }
+
+    /// Chip dihapus dari teks dengan Backspace/Delete: lepas lampiran yang dirujuknya.
+    pub(super) fn chip_removed(&mut self, chip: &SharedString, cx: &mut Context<Self>) {
+        let text = self.input.read(cx).text().to_string();
+        // lampiran yang sama masih dirujuk di tempat lain: biarkan
+        if text.contains(chip.as_ref()) {
+            return;
+        }
+        if let Some(n) = self.assist.files.iter().position(|f| citation(f) == chip.as_ref()) {
+            self.assist.files.remove(n);
+        }
+        self.sync_chips(cx);
+        self.draft_changed(cx);
+        cx.notify();
+    }
+
+    /// Samakan daftar chip `TextInput` dengan lampiran saat ini.
+    pub(super) fn sync_chips(&mut self, cx: &mut Context<Self>) {
+        let chips: Vec<SharedString> = self.assist.files.iter().map(|f| citation(f).into()).collect();
+        if self.input.read(cx).chips != chips {
+            self.input.update(cx, |i, cx| {
+                i.chips = chips;
+                cx.notify();
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn att(name: &str) -> FileAttachment {
+        FileAttachment { mime: "image/png".into(), url: format!("file:///C:/x/{name}"), filename: None }
+    }
+
+    #[test]
+    fn sisip_dan_hapus_rujukan() {
+        assert_eq!(insert_citation("", 0, "[a.png]"), ("[a.png] ".into(), 8));
+        assert_eq!(insert_citation("lihat", 5, "[a.png]"), ("lihat [a.png] ".into(), 14));
+        assert_eq!(insert_citation("lihat ini", 6, "[a.png]"), ("lihat [a.png] ini".into(), 14));
+        assert_eq!(remove_citation("lihat [a.png] ini", "[a.png]"), Some("lihat ini".into()));
+        assert_eq!(remove_citation("lihat [a.png]", "[a.png]"), Some("lihat".into()));
+        assert_eq!(remove_citation("tanpa", "[a.png]"), None);
+        assert_eq!(citation(&att("a.png")), "[a.png]");
+    }
+
+    #[test]
+    fn draf_tersimpan_tanpa_data_url() {
+        let mut m = HashMap::new();
+        let mut img = att("b.png");
+        img.url = "data:image/png;base64,AAAA".into();
+        m.insert("s1".to_string(), Draft { text: "halo".into(), files: vec![att("a.png"), img] });
+        m.insert("s2".to_string(), Draft::default());
+        let back = from_json(&to_json(&m));
+        assert_eq!(back.len(), 1);
+        assert_eq!(back["s1"].text, "halo");
+        assert_eq!(back["s1"].files, vec![att("a.png")]);
+    }
+}

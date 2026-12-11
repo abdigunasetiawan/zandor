@@ -120,6 +120,8 @@ pub struct TextInput {
     /// Daftar Markdown otomatis: Enter melanjutkan butir (`- `, `1. `, `- [ ] `), Enter di butir kosong mengakhiri
     /// daftar, Tab/Shift+Tab mengatur indentasi butir.
     pub list_continue: bool,
+    /// Rujukan lampiran (mis. `[gambar-1.png]`) yang dirender sebagai chip dan dihapus utuh dengan satu Backspace/Delete.
+    pub chips: Vec<SharedString>,
 }
 
 /// Status animasi kursor halus.
@@ -284,6 +286,9 @@ impl TextInput {
     }
 
     fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_range.is_empty() && self.delete_chip(false, window, cx) {
+            return;
+        }
         if self.selected_range.is_empty() {
             let prev = self.previous_boundary(self.cursor_offset());
             if self.cursor_offset() == prev {
@@ -295,7 +300,22 @@ impl TextInput {
         self.replace_text_in_range(None, "", window, cx)
     }
 
+    /// Kursor tepat setelah (Backspace) / sebelum (Delete) chip: hapus chip utuh dan beri tahu pemilik.
+    fn delete_chip(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let c = self.cursor_offset();
+        let hit = chip_spans(&self.content, &self.chips).into_iter().find(|r| if forward { r.start == c } else { r.end == c });
+        let Some(r) = hit else { return false };
+        let chip: SharedString = self.content[r.clone()].to_string().into();
+        self.selected_range = r;
+        self.replace_text_in_range(None, "", window, cx);
+        cx.emit(InputChipRemoved(chip));
+        true
+    }
+
     fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_range.is_empty() && self.delete_chip(true, window, cx) {
+            return;
+        }
         if self.selected_range.is_empty() {
             let next = self.next_boundary(self.cursor_offset());
             if self.cursor_offset() == next {
@@ -1206,12 +1226,26 @@ impl Element for TextElement {
             let left = bounds.left();
             let (mut wlines, mut quads, mut start, mut y) = (vec![], vec![], 0usize, px(0.));
             let mut mcursor: Option<PaintQuad> = None;
+            let chip_bg = cx.global::<Theme>().colors.active;
             for l in display_text.split('\n') {
                 let end = start + l.len();
                 let run = TextRun { len: l.len(), font: style.font(), color: text_color, background_color: None, underline: None, strikethrough: None };
+                // chip lampiran: latar `active` pada rentang rujukan
+                let mut runs = vec![];
+                let mut pos = 0;
+                for r in chip_spans(l, &input.chips) {
+                    if r.start > pos {
+                        runs.push(TextRun { len: r.start - pos, ..run.clone() });
+                    }
+                    runs.push(TextRun { len: r.end - r.start, background_color: Some(chip_bg), ..run.clone() });
+                    pos = r.end;
+                }
+                if pos < l.len() || runs.is_empty() {
+                    runs.push(TextRun { len: l.len() - pos, ..run.clone() });
+                }
                 let wl = window
                     .text_system()
-                    .shape_text(SharedString::from(l.to_string()), font_size, &[run], Some(width), None)
+                    .shape_text(SharedString::from(l.to_string()), font_size, &runs, Some(width), None)
                     .ok()
                     .and_then(|v| v.into_iter().next());
                 let Some(wl) = wl else {
@@ -1599,6 +1633,28 @@ fn window_focus(s: &TextInput, w: &mut Window, cx: &mut Context<TextInput>) {
     w.focus(&s.focus_handle, cx);
 }
 
+/// Chip rujukan lampiran dihapus dari teks (Backspace/Delete): pemilik melepas lampirannya.
+pub struct InputChipRemoved(pub SharedString);
+impl gpui::EventEmitter<InputChipRemoved> for TextInput {}
+
+/// Rentang byte setiap kemunculan chip di `text`, urut dan tidak bertumpuk.
+pub fn chip_spans(text: &str, chips: &[SharedString]) -> Vec<Range<usize>> {
+    let mut out: Vec<Range<usize>> = vec![];
+    for c in chips.iter().filter(|c| !c.is_empty()) {
+        for (i, _) in text.match_indices(c.as_ref()) {
+            out.push(i..i + c.len());
+        }
+    }
+    out.sort_by_key(|r| r.start);
+    let mut res: Vec<Range<usize>> = vec![];
+    for r in out {
+        if res.last().is_none_or(|l| r.start >= l.end) {
+            res.push(r);
+        }
+    }
+    res
+}
+
 /// Hasil Enter di butir daftar Markdown.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ListEdit {
@@ -1696,6 +1752,7 @@ impl TextInput {
             ctx_menu: None,
             history_nav: false,
             list_continue: false,
+            chips: vec![],
         }
     }
     /// Rentang byte yang aman: dibatasi panjang isi dan batas karakter (rentang IME/seleksi bisa basi setelah set_text).
@@ -1797,6 +1854,13 @@ impl Focusable for TextInput {
 
 #[cfg(test)]
 mod paste_tests {
+    #[test]
+    fn rentang_chip() {
+        let chips = vec![super::SharedString::from("[a.png]"), super::SharedString::from("[b.txt]")];
+        assert_eq!(super::chip_spans("lihat [a.png] dan [b.txt] [a.png]", &chips), vec![6..13, 18..25, 26..33]);
+        assert!(super::chip_spans("tanpa", &chips).is_empty());
+    }
+
     #[test]
     fn daftar_otomatis() {
         use super::{list_edit, ListEdit::*};

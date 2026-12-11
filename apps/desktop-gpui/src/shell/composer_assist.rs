@@ -214,10 +214,7 @@ impl ChatPanel {
         let (next, caret) = replace_token(&text, &sug.token, &rep);
         self.input.update(cx, |inp, cx| inp.set_text_at(next, caret, cx));
         if let (SugPick::File(p), Some(root)) = (&e.pick, self.root_dir(cx)) {
-            let att = mention_attachment(&root, p);
-            if !self.assist.files.iter().any(|f| f.url == att.url) {
-                self.assist.files.push(att);
-            }
+            self.add_attachment(mention_attachment(&root, p), false, cx);
         }
         self.assist.active = 0;
         cx.notify();
@@ -322,10 +319,7 @@ impl ChatPanel {
             if let Ok(Ok(Some(paths))) = rx.await {
                 this.update(cx, |s, cx| {
                     for p in paths {
-                        let a = attachment_from_path(&p.to_string_lossy(), folder);
-                        if !s.assist.files.iter().any(|f| f.url == a.url) {
-                            s.assist.files.push(a);
-                        }
+                        s.add_attachment(attachment_from_path(&p.to_string_lossy(), folder), true, cx);
                     }
                     cx.notify();
                 })
@@ -338,10 +332,7 @@ impl ChatPanel {
     /// Berkas/folder yang diseret dari OS ke composer → lampiran (folder terdeteksi dari sistem berkas).
     pub(crate) fn attach_dropped(&mut self, paths: &[std::path::PathBuf], cx: &mut Context<Self>) {
         for p in paths {
-            let a = attachment_from_path(&p.to_string_lossy(), p.is_dir());
-            if !self.assist.files.iter().any(|f| f.url == a.url) {
-                self.assist.files.push(a);
-            }
+            self.add_attachment(attachment_from_path(&p.to_string_lossy(), p.is_dir()), true, cx);
         }
         cx.notify();
     }

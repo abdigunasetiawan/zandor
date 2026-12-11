@@ -19,6 +19,8 @@ use std::collections::HashSet;
 
 #[path = "composer_assist.rs"]
 mod composer_assist;
+#[path = "composer_draft.rs"]
+mod composer_draft;
 #[path = "rewind_dialog.rs"]
 mod rewind_dialog;
 #[path = "chat_clear.rs"]
@@ -119,6 +121,10 @@ pub struct ChatPanel {
     hist_draft: String,
     hist_applying: bool,
     sent_history: Vec<String>,
+    /// Draf composer per sesi (kunci = id sesi, atau `composer_draft::NEW` untuk halaman sesi baru).
+    drafts: std::collections::HashMap<String, composer_draft::Draft>,
+    draft_key: Option<String>,
+    draft_gen: u64,
     /// Konteks saran prompt per folder project (dibaca di latar: berkas akar + status git).
     sugg_ctx: Option<(String, chat_welcome::WelcomeCtx)>,
     sugg_loading: Option<String>,
@@ -244,11 +250,15 @@ impl ChatPanel {
             while this.assist.files.iter().any(|f| f.filename.as_deref() == Some(format!("teks-ditempel-{n}.txt").as_str())) {
                 n += 1;
             }
-            this.assist.files.push(crate::core::attachments::FileAttachment {
-                mime: "text/plain".into(),
-                url: format!("data:text/plain;charset=utf-8;base64,{}", crate::core::gradient::b64_encode(e.0.as_bytes())),
-                filename: Some(format!("teks-ditempel-{n}.txt")),
-            });
+            this.add_attachment(
+                crate::core::attachments::FileAttachment {
+                    mime: "text/plain".into(),
+                    url: format!("data:text/plain;charset=utf-8;base64,{}", crate::core::gradient::b64_encode(e.0.as_bytes())),
+                    filename: Some(format!("teks-ditempel-{n}.txt")),
+                },
+                true,
+                cx,
+            );
             let msg = cx.global::<I18n>().t("chat.pastedNotice");
             crate::ui::Toasts::show(crate::ui::ToastInput::new(msg), cx);
             cx.notify();
@@ -264,11 +274,15 @@ impl ChatPanel {
                 while this.assist.files.iter().any(|f| f.filename.as_deref() == Some(format!("gambar-{n}.{ext}").as_str())) {
                     n += 1;
                 }
-                this.assist.files.push(crate::core::attachments::FileAttachment {
-                    mime: mime.clone(),
-                    url: format!("data:{mime};base64,{}", crate::core::gradient::b64_encode(bytes)),
-                    filename: Some(format!("gambar-{n}.{ext}")),
-                });
+                this.add_attachment(
+                    crate::core::attachments::FileAttachment {
+                        mime: mime.clone(),
+                        url: format!("data:{mime};base64,{}", crate::core::gradient::b64_encode(bytes)),
+                        filename: Some(format!("gambar-{n}.{ext}")),
+                    },
+                    true,
+                    cx,
+                );
             }
             cx.notify();
         })
@@ -307,10 +321,12 @@ impl ChatPanel {
         cx.observe(&crate::core::pings::PingStore::global(cx), |_, _, cx| cx.notify()).detach();
         cx.subscribe(&input, |this, _, e: &crate::ui::InputNav, cx| this.on_nav(*e, cx)).detach();
         cx.subscribe(&input, |this, _, e: &crate::ui::InputHistory, cx| this.recall_history(e.0, cx)).detach();
+        cx.subscribe(&input, |this, _, e: &crate::ui::InputChipRemoved, cx| this.chip_removed(&e.0, cx)).detach();
         cx.subscribe(&input, |this, _, _: &crate::ui::InputChanged, cx| {
             if !this.hist_applying {
                 this.hist = None;
             }
+            this.draft_changed(cx);
             this.assist.active = 0;
             cx.notify();
         })
@@ -371,6 +387,9 @@ impl ChatPanel {
             hist_draft: String::new(),
             hist_applying: false,
             sent_history: Vec::new(),
+            drafts: composer_draft::load(),
+            draft_key: None,
+            draft_gen: 0,
             sugg_ctx: None,
             sugg_loading: None,
             scope_menu: None,
@@ -1375,6 +1394,8 @@ fn user_msg(t: &Theme, i: &I18n, m: &ChatMessage, dir: &str, id: SharedString, t
 impl Render for ChatPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _perf = crate::perf::Scope::new("chat.render");
+        self.swap_draft(cx);
+        self.sync_chips(cx);
         let t = cx.global::<Theme>().clone();
         let i_owned = cx.global::<I18n>().clone();
         let i = &i_owned;
@@ -1607,9 +1628,7 @@ impl Render for ChatPanel {
                                 .size(ControlSize::Sm)
                                 .variant(ButtonVariant::Ghost)
                                 .on_click(cx.listener(move |s, _, _, cx| {
-                                    if n < s.assist.files.len() {
-                                        s.assist.files.remove(n);
-                                    }
+                                    s.remove_attachment(n, cx);
                                     cx.notify();
                                 })),
                         ),
@@ -1621,7 +1640,9 @@ impl Render for ChatPanel {
                     .size(ControlSize::Sm)
                     .variant(ButtonVariant::Ghost)
                     .on_click(cx.listener(|s, _, _, cx| {
-                        s.assist.files.clear();
+                        while !s.assist.files.is_empty() {
+                            s.remove_attachment(0, cx);
+                        }
                         cx.notify();
                     })),
             )
