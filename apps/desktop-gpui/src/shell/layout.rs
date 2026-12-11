@@ -475,8 +475,16 @@ impl Render for ShellLayout {
                     // Latar & maskot dianimasikan di luar view chat agar view chat yang di-cache tak dirender ulang tiap frame.
                     Some(v) => {
                         let (scene, mascot) = super::chat_panel::chat_backdrop::layers(cx);
+                        // Jatuhkan berkas di mana saja di panel chat → lampiran. Dipasang di pembungkus (bukan di view
+                        // chat yang di-cache) agar area pesan juga menerima, tidak hanya composer.
+                        let chat_view = v.clone().downcast::<super::chat_panel::ChatPanel>().ok();
                         div()
                             .relative()
+                            .when_some(chat_view, |d, cv| {
+                                d.on_drop(move |paths: &gpui::ExternalPaths, _, cx| {
+                                    cv.update(cx, |s, cx| s.attach_dropped(paths.paths(), cx));
+                                })
+                            })
                             .flex()
                             .flex_col()
                             .size_full()

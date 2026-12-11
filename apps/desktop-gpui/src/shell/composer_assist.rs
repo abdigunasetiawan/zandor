@@ -336,7 +336,7 @@ impl ChatPanel {
     }
 
     /// Berkas/folder yang diseret dari OS ke composer → lampiran (folder terdeteksi dari sistem berkas).
-    pub(super) fn attach_dropped(&mut self, paths: &[std::path::PathBuf], cx: &mut Context<Self>) {
+    pub(crate) fn attach_dropped(&mut self, paths: &[std::path::PathBuf], cx: &mut Context<Self>) {
         for p in paths {
             let a = attachment_from_path(&p.to_string_lossy(), p.is_dir());
             if !self.assist.files.iter().any(|f| f.url == a.url) {
