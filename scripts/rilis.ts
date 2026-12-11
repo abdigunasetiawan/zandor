@@ -2,6 +2,7 @@
 //
 //   bun scripts/rilis.ts --keygen                  buat pasangan kunci penanda tangan (sekali saja)
 //   bun scripts/rilis.ts 0.1.0 --notes "Catatan"   build, buat installer, tanda tangani, unggah rilis v0.1.0
+//     (catatan = ringkasan; poin perubahan disusun otomatis dari commit sejak rilis sebelumnya, --notes-raw = apa adanya)
 //   bun scripts/rilis.ts 0.1.0 --dry-run           sama, tanpa mengunggah (hasil di dist/rilis/)
 //   Bawaan (keputusan pemilik 2026-12-10): build INSIDER (fitur `insider`, model gratis opencode tetap ada) dirilis
 //   sebagai rilis utama/Latest — tombol unduh README dan updater publik menerimanya; manifes juga ditaruh di tag
@@ -143,6 +144,45 @@ function releaseHistory(currentTag: string, insider: boolean): { version: string
     }));
 }
 
+/** Tag rilis sebelumnya (vX.Y.Z, bukan -insider) yang merupakan leluhur `head`. */
+function previousTag(currentTag: string, head: string): string | undefined {
+  const tags = (run(["git", "tag", "--list", "v*", "--sort=-v:refname"], { quiet: true, allowFail: true }) || "")
+    .split("\n").map((t) => t.trim()).filter((t) => /^v\d+\.\d+\.\d+$/.test(t) && t !== currentTag);
+  return tags.find((t) => Bun.spawnSync(["git", "merge-base", "--is-ancestor", t, head], { cwd: ROOT }).exitCode === 0);
+}
+
+/**
+ * Catatan rilis otomatis dari SEMUA commit sejak rilis sebelumnya (semua sesi agent wajib commit Conventional
+ * Commits), dikelompokkan jadi poin: Fitur baru (feat), Perbaikan (fix), Lebih cepat (perf). Commit internal
+ * (scope rilis/repo/ci, chore/docs/ci/test/refactor) dan pasangan Revert dibuang. `intro` = ringkasan opsional di atas.
+ */
+export function autoNotes(subjects: string[], intro = ""): string {
+  const reverted = new Set(subjects.map((s) => /^Revert "(.+)"$/.exec(s)?.[1]).filter(Boolean) as string[]);
+  const groups: Record<string, string[]> = { feat: [], fix: [], perf: [] };
+  for (const s of subjects) {
+    if (s.startsWith("Revert ") || reverted.has(s)) continue;
+    const m = /^(feat|fix|perf)(?:\(([^)]+)\))?!?:\s*(.+)$/.exec(s);
+    if (!m || ["rilis", "repo", "ci"].includes(m[2] ?? "")) continue;
+    const text = m[3].trim().replace(/\.$/, "");
+    const line = text.charAt(0).toUpperCase() + text.slice(1);
+    if (!groups[m[1]].includes(line)) groups[m[1]].push(line);
+  }
+  const titles: [string, string][] = [["feat", "Fitur baru"], ["fix", "Perbaikan"], ["perf", "Lebih cepat"]];
+  const body = titles
+    .filter(([k]) => groups[k].length)
+    .map(([k, t]) => `### ${t}\n${groups[k].map((l) => `- ${l}`).join("\n")}`)
+    .join("\n\n");
+  return [intro.trim(), body].filter(Boolean).join("\n\n");
+}
+
+function notesSince(currentTag: string, head: string, intro: string): string {
+  const prev = previousTag(currentTag, head);
+  const range = prev ? `${prev}..${head}` : head;
+  const subjects = (run(["git", "log", range, "--no-merges", "--format=%s"], { quiet: true, allowFail: true }) || "")
+    .split("\n").map((l) => l.trim()).filter(Boolean);
+  return autoNotes(subjects, intro) || intro;
+}
+
 const signedMessage = (version: string, sha256: string, size: number) => `zandor-update\n${version}\n${sha256.toLowerCase()}\n${size}`;
 
 function release(version: string) {
@@ -219,7 +259,11 @@ function release(version: string) {
   const size = statSync(installer).size;
   const signature = sign(null, Buffer.from(signedMessage(version, sha256, size)), key).toString("hex");
   const notesFile = opt("--notes-file");
-  const notes = notesFile ? readFileSync(notesFile, "utf8").trim() : (opt("--notes") ?? "");
+  // --notes / --notes-file = ringkasan di atas; daftar poin perubahan selalu disusun dari commit sejak rilis
+  // sebelumnya (jadi pekerjaan dari sesi lain ikut tercatat). --notes-raw = pakai catatan apa adanya.
+  const intro = notesFile ? readFileSync(notesFile, "utf8").trim() : (opt("--notes") ?? "");
+  const notes = flag("--notes-raw") ? intro : notesSince(tag, head, intro);
+  console.log(`• catatan rilis:\n${notes}\n`);
   // Pembaruan delta: daftar seluruh berkas terpasang (isi asli + aset gzip). Berkas yang sama dengan rilis
   // sebelumnya memakai ulang aset lamanya, jadi hanya berkas yang berubah diunggah (dan diunduh pengguna).
   step("menyusun berkas delta");
@@ -335,7 +379,9 @@ function logRelease(e: { version: string; profile: string; commit: string; build
   console.log(`✓ dicatat di ${LOG_FILE} — commit berkas ini.`);
 }
 
-if (flag("--keygen")) keygen();
+if (!import.meta.main) {
+  // diimpor (mis. uji autoNotes): jangan menjalankan rilis
+} else if (flag("--keygen")) keygen();
 else {
   const version = args.find((a) => !a.startsWith("--") && args[args.indexOf(a) - 1] !== "--notes" && args[args.indexOf(a) - 1] !== "--notes-file");
   if (!version) die("pakai: bun scripts/rilis.ts <X.Y.Z> [--notes teks | --notes-file berkas] [--dry-run]  |  --keygen");
