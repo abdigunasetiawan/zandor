@@ -52,6 +52,10 @@ pub(super) struct AssistState {
     dismissed: Option<String>,
     /// Token yang dipilih dari saran (`@berkas`, `/skill`), disorot sebagai chip berwarna di composer.
     pub picked: Vec<(String, PickKind)>,
+    /// Gulir daftar saran; dipakai agar butir aktif (navigasi panah) selalu terlihat.
+    pub scroll: gpui::ScrollHandle,
+    /// Gulir ke butir aktif pada render berikutnya (diset navigasi panah).
+    reveal: std::cell::Cell<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -256,6 +260,7 @@ impl ChatPanel {
             InputNav::Up | InputNav::Down if n > 0 => {
                 let cur = self.assist.active.min(n - 1);
                 self.assist.active = if nav == InputNav::Down { (cur + 1) % n } else { (cur + n - 1) % n };
+                self.assist.reveal.set(true);
             }
             InputNav::Enter | InputNav::Tab if n > 0 => {
                 let idx = self.assist.active.min(n - 1);
@@ -271,16 +276,22 @@ impl ChatPanel {
         let t = cx.global::<Theme>().clone();
         let i = cx.global::<I18n>().clone();
         let active = if sug.entries.is_empty() { 0 } else { self.assist.active.min(sug.entries.len() - 1) };
-        let mut list = div().id("csug-list").flex().flex_col().max_h(t.rem(18.)).overflow_y_scroll().p(t.space(1));
+        let mut list = div().id("csug-list").flex().flex_col().max_h(t.rem(18.)).overflow_y_scroll().track_scroll(&self.assist.scroll).p(t.space(1));
         let mut prev_group: Option<String> = None;
+        let mut child = 0usize;
         for (n, e) in sug.entries.iter().enumerate() {
             if e.group.is_some() && e.group != prev_group {
+                child += 1;
                 list = list.child(
                     div().px(t.space(2)).pt(t.space(2)).pb(t.space(1)).small(&t).font_weight(FontWeight::SEMIBOLD).text_color(t.colors.fg_subtle).child(e.group.clone().unwrap_or_default()),
                 );
             }
             prev_group = e.group.clone();
             let cur = n == active;
+            if cur && self.assist.reveal.take() {
+                self.assist.scroll.scroll_to_item(child);
+            }
+            child += 1;
             list = list.child(
                 div()
                     .id(SharedString::from(format!("csug-{n}")))
