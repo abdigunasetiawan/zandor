@@ -155,8 +155,10 @@ function release(version: string) {
   const insider = flag("--insider");
   const withInsiderFeature = !flag("--publik");
   const tag = insider ? `v${version}-insider` : `v${version}`;
-  if (!existsSync(KEY_FILE)) die(`kunci privat tidak ada (${KEY_FILE}). Jalankan --keygen dulu atau pulihkan cadangannya.`);
-  const key = createPrivateKey(readFileSync(KEY_FILE));
+  // Di GitHub Actions kunci datang dari secret ZANDOR_UPDATE_SIGNING_KEY (isi PEM); di mesin lokal dari berkas.
+  const keyPem = process.env.ZANDOR_UPDATE_SIGNING_KEY?.trim();
+  if (!keyPem && !existsSync(KEY_FILE)) die(`kunci privat tidak ada (${KEY_FILE}). Jalankan --keygen dulu atau pulihkan cadangannya.`);
+  const key = createPrivateKey(keyPem ? `${keyPem}\n` : readFileSync(KEY_FILE));
   const pub = readFileSync(PUB_FILE, "utf8").trim();
   const derived = (createPublicKey(key).export({ type: "spki", format: "der" }) as Buffer).subarray(-32).toString("hex");
   if (derived !== pub) die(`kunci privat tidak cocok dengan ${PUB_FILE}; instalasi yang ada akan menolak rilis ini.`);
@@ -178,7 +180,9 @@ function release(version: string) {
   const profile = flag("--fast") ? "release" : "dist";
   console.log(`• build ${version} (profil ${profile}, build ${withInsiderFeature ? "insider" : "publik"}${insider ? ", prerelease" : ", rilis utama"})`);
   const buildStart = Date.now();
-  run(["cargo", "build", "--profile", profile, "--offline", ...(withInsiderFeature ? ["--features", "insider"] : [])], { cwd: APP, env: { ZANDOR_RELEASE_VERSION: version, CARGO_INCREMENTAL: "0" } });
+  // CI tidak punya cache registry lokal: unduh dependensi (tetap terkunci oleh Cargo.lock).
+  const offline = process.env.CI ? [] : ["--offline"];
+  run(["cargo", "build", "--profile", profile, ...offline, ...(withInsiderFeature ? ["--features", "insider"] : [])], { cwd: APP, env: { ZANDOR_RELEASE_VERSION: version, CARGO_INCREMENTAL: "0" } });
   const buildMs = Date.now() - buildStart;
   console.log(`✓ build selesai dalam ${duration(buildMs)}`);
 

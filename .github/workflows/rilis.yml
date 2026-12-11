@@ -1,0 +1,104 @@
+name: Rilis
+
+# Build + tanda tangan + unggah rilis sepenuhnya di GitHub, supaya tidak ada unggahan ±150 MB dari koneksi lokal.
+# Jalankan dari tab Actions → Rilis → Run workflow, atau: gh workflow run rilis.yml -f version=0.2.7 -f notes="..."
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Versi (X.Y.Z)"
+        required: true
+      notes:
+        description: "Catatan rilis"
+        required: false
+        default: ""
+      channel:
+        description: "Saluran"
+        type: choice
+        default: utama-insider
+        options:
+          - utama-insider # bawaan: build insider sebagai rilis utama (keputusan pemilik 2026-12-10)
+          - publik
+          - insider
+      dry_run:
+        description: "Uji coba: build + installer saja, tanpa unggah/rilis"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: rilis
+  cancel-in-progress: false
+
+jobs:
+  rilis:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0 # nomor build & pengecekan "commit sudah di GitHub"
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+
+      - name: Rust toolchain (dipin di rust-toolchain.toml)
+        run: rustup show
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop-gpui
+          shared-key: rilis-dist
+
+      - name: Install dependensi JS
+        run: bun install --frozen-lockfile
+
+      - name: Siapkan engine & plugin
+        run: bun run prepare:engine
+
+      - name: Pastikan NSIS ada
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "C:/Program Files (x86)/NSIS/makensis.exe") -and -not (Test-Path "C:/Program Files/NSIS/makensis.exe")) {
+            choco install nsis -y --no-progress
+          }
+
+      - name: Build, tanda tangan, unggah
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ZANDOR_UPDATE_SIGNING_KEY: ${{ secrets.ZANDOR_UPDATE_SIGNING_KEY }}
+          VERSION: ${{ inputs.version }}
+          NOTES: ${{ inputs.notes }}
+          CHANNEL: ${{ inputs.channel }}
+          DRY: ${{ inputs.dry_run }}
+        run: |
+          $extra = @()
+          if ($env:CHANNEL -eq "publik") { $extra += "--publik" }
+          if ($env:CHANNEL -eq "insider") { $extra += "--insider" }
+          if ($env:DRY -eq "true") { $extra += "--dry-run" }
+          bun scripts/rilis.ts $env:VERSION --notes "$env:NOTES" @extra
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Simpan installer uji coba
+        if: ${{ inputs.dry_run }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: zandor-installer-uji
+          path: dist/rilis/*.exe
+          retention-days: 3
+
+      - name: Catat build di rilis-log.md
+        if: ${{ !inputs.dry_run }}
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add scripts/rilis-log.md
+          git commit -m "chore(rilis): catat build v${{ inputs.version }} (CI)"
+          git pull --rebase origin main
+          git push origin HEAD:main
