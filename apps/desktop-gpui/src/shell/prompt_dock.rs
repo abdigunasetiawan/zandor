@@ -68,10 +68,8 @@ fn answers(req: &QuestionRequest, qs: &QState, text_of: impl Fn(usize) -> String
 }
 
 /// Kartu dok menempel di atas composer (cermin bilah bawah composer): sudut bawah siku, tanpa garis bawah.
-fn dock_card(t: &Theme) -> gpui::Div {
-    surface(t, SurfaceKind::Composer)
-        .rounded_b_none()
-        .border_b_0()
+fn dock_card(t: &Theme, base: gpui::Div) -> gpui::Div {
+    base
         .flex()
         .flex_col()
         .gap(t.space(3))
@@ -79,19 +77,19 @@ fn dock_card(t: &Theme) -> gpui::Div {
 }
 
 impl ChatPanel {
-    pub(super) fn render_dock(&mut self, st: &ChatState, sid: &str, queue: Option<AnyElement>, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_dock(&mut self, st: &ChatState, sid: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
         // Pertanyaan agent tampil di dalam alur chat (`inline_question`), bukan di dok; dok untuk izin/tugas/antrean.
         let pending = st.permissions.len() + st.questions.len();
         // Izin milik sesi anak (orkestrator) ikut tampil di sesi induk, dijawab memakai id sesi anak.
         let child = if pending == 0 { self.child_pending(sid, cx).filter(|c| c.question.is_none()) } else { None };
-        if st.permissions.is_empty() && child.is_none() && st.todos.is_empty() && queue.is_none() {
-            return None;
+        let mut dock: Vec<AnyElement> = Vec::new();
+        if st.permissions.is_empty() && child.is_none() && st.todos.is_empty() {
+            return dock;
         }
         let t = cx.global::<Theme>().clone();
         let i = cx.global::<I18n>().clone();
         // Selebar bilah bawah composer (inset 1rem), menempel ke composer: `mb` negatif membatalkan jarak kolom composer.
         // Kartu-kartu bertumpuk tanpa jarak; garis atas tiap kartu menjadi pemisah.
-        let mut dock = div().id("prompt-dock").flex().flex_col().max_h(t.rem(28.)).overflow_y_scroll();
         let mut live: Vec<String> = st.questions.iter().map(|q| q.id.clone()).collect();
         if let Some(ChildPending { question: Some(q), .. }) = &child {
             live.push(q.id.clone());
@@ -101,7 +99,7 @@ impl ChatPanel {
         if !st.questions.is_empty() {
             // pertanyaan sedang ditampilkan di chat; izin berikutnya menunggu giliran
         } else if let Some(p) = st.permissions.first() {
-            dock = dock.child(self.permission_card(&t, &i, p, sid, pending > 0, None, cx));
+            dock.push(self.permission_card(&t, &i, p, sid, pending > 0, None, cx));
         } else if let Some(ch) = child {
             let who = i.tp("orch.childAsks", &[("role", &ch.role), ("title", &ch.title)]);
             match (&ch.question, &ch.permission) {
@@ -116,16 +114,16 @@ impl ChatPanel {
                         .child(icon("bot").size(IconSize::Sm).color(t.colors.fg_muted))
                         .child(div().min_w_0().truncate().child(who));
                     let card = self.question_card(&t, &i, q, &ch.sid, cx);
-                    dock = dock.child(div().flex().flex_col().gap(t.space(1)).child(label).child(card));
+                    dock.push(div().flex().flex_col().gap(t.space(1)).child(label).child(card).into_any_element());
                 }
-                (None, Some(p)) => dock = dock.child(self.permission_card(&t, &i, p, &ch.sid, true, Some(who), cx)),
+                (None, Some(p)) => dock.push(self.permission_card(&t, &i, p, &ch.sid, true, Some(who), cx)),
                 _ => {}
             }
         }
         if !st.todos.is_empty() {
-            dock = dock.child(self.todo_list(&t, &i, &st.todos, cx));
+            dock.push(self.todo_list(&t, &i, &st.todos, cx));
         }
-        Some(dock.children(queue).into_any_element())
+        dock
     }
 
     /// Permintaan pertama (pertanyaan didahulukan) dari sesi anak aktif milik sesi induk `sid`.
@@ -400,7 +398,7 @@ impl ChatPanel {
                     .child(div().min_w_0().truncate().child(w)),
             );
         }
-        let mut card = dock_card(t)
+        let mut card = dock_card(t, self.stack_card(t))
             .gap(t.space(2))
             .py(t.space(2))
             .px(t.space(3))
@@ -457,7 +455,7 @@ impl ChatPanel {
             .px(t.space(3))
             .py(t.space(2))
             .cursor_pointer()
-            .rounded_t(t.rem(rem::RADIUS_LG))
+            .rounded_t(self.stack_top_radius(t, rem::RADIUS_LG))
             .hover(|s| s.bg(t.colors.hover))
             .on_click(cx.listener(|s, _, _, cx| {
                 s.dock.todos_closed = !s.dock.todos_closed;
@@ -470,13 +468,12 @@ impl ChatPanel {
             .child(div().flex_none().text_color(t.colors.fg_muted).child(icon(if open { "chevron_up" } else { "chevron_down" }).size(IconSize::Sm)));
         let frac = if todos.is_empty() { 0. } else { done as f32 / todos.len() as f32 };
         let bar = div().mx(t.space(3)).mb(t.space(1)).child(progress_bar(t, frac));
-        let mut card = surface(t, SurfaceKind::Composer)
+        let top_r = self.stack_top_radius(t, rem::RADIUS_LG);
+        let mut card = self.stack_card(t)
             .flex()
             .flex_col()
             .overflow_hidden()
-            .rounded_t(t.rem(rem::RADIUS_LG))
-            .rounded_b_none()
-            .border_b_0()
+            .rounded_t(top_r)
             .child(head)
             .child(bar);
         if open {

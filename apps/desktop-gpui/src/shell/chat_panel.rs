@@ -127,6 +127,8 @@ pub struct ChatPanel {
     draft_gen: u64,
     /// Fokus awal composer sudah diberikan (autofokus saat Zandor dibuka).
     booted: bool,
+    /// Kartu tumpukan berikutnya di atas composer adalah yang teratas (bersudut bulat); lihat `stack_card`.
+    pub(super) stack_top: std::cell::Cell<bool>,
     /// Konteks saran prompt per folder project (dibaca di latar: berkas akar + status git).
     sugg_ctx: Option<(String, chat_welcome::WelcomeCtx)>,
     sugg_loading: Option<String>,
@@ -191,6 +193,21 @@ pub struct ChatPanel {
 }
 
 impl ChatPanel {
+    /// Kartu tumpukan di atas composer. Hanya kartu teratas yang bersudut atas bulat; kartu di bawahnya bersudut siku
+    /// dan garis atasnya menjadi pemisah, jadi berapa pun kartunya menyambung rapi tanpa memotong/menimpa isi.
+    /// Dipanggil berurutan dari atas ke bawah setelah `stack_top` disetel di `render`.
+    pub(super) fn stack_card(&self, t: &Theme) -> gpui::Div {
+        let first = self.stack_top.replace(false);
+        let s = surface(t, SurfaceKind::Composer).rounded_b_none().border_b_0();
+        if first { s } else { s.rounded_none() }
+    }
+
+    /// Radius sudut atas elemen di dalam kartu tumpukan yang akan dibuat (mis. latar hover kepala); panggil sebelum
+    /// `stack_card` untuk kartu itu.
+    pub(super) fn stack_top_radius(&self, t: &Theme, r: f32) -> gpui::Pixels {
+        if self.stack_top.get() { t.rem(r) } else { gpui::px(0.) }
+    }
+
     pub fn new(app: Entity<AppState>, cx: &mut Context<Self>) -> Self {
         cx.set_global(MessageFocus(None));
         cx.set_global(GreetShuffle::default());
@@ -405,6 +422,7 @@ impl ChatPanel {
             draft_key: None,
             draft_gen: 0,
             booted: false,
+            stack_top: std::cell::Cell::new(true),
             sugg_ctx: None,
             sugg_loading: None,
             scope_menu: None,
@@ -1781,21 +1799,22 @@ impl Render for ChatPanel {
             (Some(st), Some(c)) => (st.loaded || self.store.read(cx).is_empty_session(&c.0, &c.1)) && st.n_messages == 0 && st.error.is_none() && !self.sent_from_draft.contains(&c.1),
             _ => false,
         };
-        let qdock = cur.as_ref().and_then(|c| self.render_queue(&c.1.clone(), cx));
-        let qdock = match (&state, &cur) {
-            (Some(st), Some(c)) => self.render_dock(st, &c.1.clone(), qdock, cx),
-            _ => qdock,
-        };
+        // Tumpukan kartu di atas composer dibangun berurutan atas → bawah (lihat `stack_card`): popup saran, bila
+        // tampil, menjadi kartu teratas sehingga kartu pertama di bawahnya bersudut siku.
+        self.stack_top.set(sug_el.is_none());
+        let mode_follow = cur.as_ref().and_then(|c| self.work_mode_followup(&t, i, &c.1.clone(), cx));
         let psuggest = self.render_project_suggest(&t, i, cx);
         let child_banner = cur.as_ref().and_then(|c| self.render_child_banner(&c.1.clone(), cx));
         let agents_dock = cur.as_ref().and_then(|c| self.render_agents_dock(&c.1.clone(), cx));
+        let dock = match (&state, &cur) {
+            (Some(st), Some(c)) => self.render_dock(st, &c.1.clone(), cx),
+            _ => vec![],
+        };
+        let qdock = cur.as_ref().and_then(|c| self.render_queue(&c.1.clone(), cx));
+        // lampiran paling dekat ke input
+        let chips_card = chips.map(|ch| self.stack_card(&t).p(t.space(3)).child(ch).into_any_element());
         let tray = self.composer_tray(&t, i, cur.as_ref().map(|c| c.1.clone()), cx);
-        let mode_follow = cur.as_ref().and_then(|c| self.work_mode_followup(&t, i, &c.1.clone(), cx));
-        // Tumpukan kartu di atas composer (urut atas → bawah); lampiran paling dekat ke input. Berapa pun kartunya tetap
-        // menyambung rapi (lihat pemotongan sudut kartu ke-2 dst. di bawah).
-        let chips_card = chips.map(|ch| surface(&t, SurfaceKind::Composer).rounded_b_none().border_b_0().p(t.space(3)).child(ch).into_any_element());
-        let stack_items: Vec<AnyElement> = [mode_follow, psuggest, child_banner, agents_dock, qdock, chips_card].into_iter().flatten().collect();
-        let stack_r = t.space(3); // = padding kartu dok: menutup sudut tanpa menimpa isi
+        let stack_items: Vec<AnyElement> = [mode_follow, psuggest, child_banner, agents_dock].into_iter().flatten().chain(dock).chain([qdock, chips_card].into_iter().flatten()).collect();
         let has_stack = !stack_items.is_empty();
         let composer = div().relative().w_full().when(!welcome_layout, |d| d.px(t.space(3)).pb(t.space(3))).flex().flex_col().gap(t.space(2)).capture_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, _, cx| {
             if e.keystroke.key == "tab" && e.keystroke.modifiers.shift && !e.keystroke.modifiers.control && !e.keystroke.modifiers.alt {
@@ -1807,23 +1826,16 @@ impl Render for ChatPanel {
         // tumpukan: selebar bilah bawah composer (inset 1rem), di tengah, menempel ke composer (`mb` negatif
         // membatalkan jarak kolom), tanpa jarak antarkartu; tiap kartu bersudut bawah siku tanpa garis bawah.
         .when(has_stack, |d| {
-            let mut col = div().flex().flex_col().mx(t.rem(1.)).mb(-t.space(2));
-            for (k, el) in stack_items.into_iter().enumerate() {
-                // kartu ke-2 dst.: bagian atasnya (sudut membulat + garis atas) dipotong sehingga menyambung siku dengan kartu
-                // di atasnya, diberi garis pemisah tipis; isi kartu atas tidak tertutup
-                col = col.child(if k == 0 {
-                    div().child(el)
-                } else {
-                    div().overflow_hidden().border_t_1().border_color(t.colors.border_soft).child(div().mt(-stack_r).child(el))
-                });
+            let mut col = div().id("composer-stack").flex().flex_col().mx(t.rem(1.)).mb(-t.space(2)).max_h(t.rem(32.)).overflow_y_scroll();
+            for el in stack_items {
+                col = col.child(el);
             }
             d.child(col)
         })
         .when_some(sug_el, |d, s| {
             // melayang di atas composer (menimpa sapaan/pesan), tidak mendorong composer turun
             let inset = if welcome_layout { t.rem(1.) } else { t.space(3) + t.rem(1.) };
-            // di atas tumpukan: turun selebar radius agar menutup sudut kartu teratas
-            d.child(div().absolute().bottom_full().left(inset).right(inset).child(div().relative().when(has_stack, |d| d.top(stack_r)).occlude().child(s)))
+            d.child(div().absolute().bottom_full().left(inset).right(inset).child(div().occlude().child(s)))
         })
         .child(
             surface(&t, SurfaceKind::Composer)

@@ -538,8 +538,7 @@ impl ChatPanel {
         // prd.md hanya ada pada sesi lama (dari mode Grill me yang sudah dilebur ke Plan).
         let actions = div().flex().gap(t.space(2)).children(prd_btn).children(plan_btn).child(go("wm-run", i.t("workmode.runPlan"), "play", true, WorkMode::Build, Some(RUN_PLAN_PROMPT)));
         Some(
-            crate::ui::surface(t, crate::ui::SurfaceKind::Composer)
-                .rounded_b_none().border_b_0()
+            self.stack_card(t)
                 .flex()
                 .items_center()
                 .gap(t.space(3))

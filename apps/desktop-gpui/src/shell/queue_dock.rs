@@ -4,7 +4,7 @@
 use super::ChatPanel;
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
-use crate::ui::{button, icon, icon_button, surface, ButtonVariant, ControlSize, IconSize, InputSubmit, SurfaceKind, TextInput, TypeExt};
+use crate::ui::{button, icon, icon_button, ButtonVariant, ControlSize, IconSize, InputSubmit, TextInput, TypeExt};
 use gpui::{div, prelude::*, px, AnyElement, Context, Entity, Focusable, FontWeight, SharedString, Window};
 
 /// Nilai yang diseret: id item antrean.
@@ -184,9 +184,7 @@ impl ChatPanel {
             );
         }
         Some(
-            surface(&t, SurfaceKind::Composer)
-                .rounded_b_none()
-                .border_b_0()
+            self.stack_card(&t)
                 .flex()
                 .flex_col()
                 .gap(t.space(2))

@@ -11,7 +11,7 @@ use crate::core::project_intent::{self, Kind};
 use crate::core::projects::CHAT_KEY;
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
-use crate::ui::{button, icon, icon_button, surface, ButtonVariant, ControlSize, IconSize, SurfaceKind, TypeExt};
+use crate::ui::{button, icon, icon_button, ButtonVariant, ControlSize, IconSize, TypeExt};
 use gpui::{div, prelude::*, AnyElement, Context, FontWeight};
 use std::collections::HashSet;
 
@@ -133,8 +133,7 @@ impl ChatPanel {
         };
         let act_r = t.inner_radius(rem::RADIUS_XL, rem::SPACE[3]);
         Some(
-            surface(t, SurfaceKind::Composer)
-                .rounded_b_none().border_b_0()
+            self.stack_card(t)
                 .id("project-suggest")
                 .flex()
                 .flex_col()
