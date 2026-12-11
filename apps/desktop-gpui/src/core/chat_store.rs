@@ -34,6 +34,11 @@ pub struct ChatStore {
     api: Option<EngineApi>,
     pub sessions: HashMap<String, ChatState>,
     dirs: HashMap<String, String>,
+    /// Model terakhir yang dipakai tiap sesi (cache pref `zandor.sessionLastModels`) untuk logo indikator Sidebar
+    /// tanpa harus memuat riwayat pesan sesi.
+    last_models: HashMap<String, ModelRef>,
+    /// Sesi yang sedang/sudah dicoba diisi model terakhirnya di latar (agar tidak diulang tiap render).
+    model_probe: std::collections::HashSet<String>,
     subs: HashMap<String, Arc<AtomicBool>>,
     /// Aktivitas terakhir per direktori langganan (lihat `sweep_idle`).
     seen: HashMap<String, Instant>,
@@ -123,6 +128,21 @@ static PREFS: std::sync::Mutex<Option<serde_json::Value>> = std::sync::Mutex::ne
 /// Menserialkan penulisan ke disk agar snapshot terbaru selalu menang.
 static PREFS_DISK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+const LAST_MODELS_PREF: &str = "zandor.sessionLastModels";
+
+fn parse_last_models(raw: &str) -> HashMap<String, ModelRef> {
+    serde_json::from_str::<HashMap<String, String>>(raw)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(k, v)| v.split_once('/').map(|(p, m)| (k, ModelRef { provider_id: p.to_string(), model_id: m.to_string() })))
+        .collect()
+}
+
+fn last_models_json(m: &HashMap<String, ModelRef>) -> String {
+    let map: HashMap<&String, String> = m.iter().map(|(k, v)| (k, format!("{}/{}", v.provider_id, v.model_id))).collect();
+    serde_json::to_string(&map).unwrap_or_default()
+}
+
 fn with_prefs<R>(f: impl FnOnce(&mut serde_json::Value) -> R) -> R {
     let mut g = PREFS.lock().unwrap_or_else(|e| e.into_inner());
     let v = g.get_or_insert_with(|| std::fs::read_to_string(prefs_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(serde_json::json!({})));
@@ -206,7 +226,7 @@ impl Global for ChatHandle {}
 impl ChatStore {
     pub fn init(cx: &mut App) -> Entity<ChatStore> {
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<Msg>();
-        let e = cx.new(|_| ChatStore { delta_pending: false, api: None, sessions: HashMap::new(), dirs: HashMap::new(), subs: HashMap::new(), seen: HashMap::new(), released: Default::default(), tx, model: None, activity: Default::default(), permission_mode: read_pref("zandor.permissionMode").filter(|m| super::composer::PERMISSION_MODES.contains(&m.as_str())).unwrap_or_else(|| super::composer::DEFAULT_PERMISSION_MODE.into()), variant: read_pref("zandor.variant").filter(|v| !v.is_empty()), session_models: HashMap::new(), session_permission: HashMap::new(), work_modes: parse_work_modes(read_pref(WORK_MODES_PREF).as_deref()), draft_mode: Default::default(), work_prev_perm: HashMap::new(), turn_modes: HashMap::new(), model_extras: read_pref(MODEL_EXTRAS_PREF).and_then(|r| serde_json::from_str(&r).ok()).unwrap_or_default(), compact_tokens: read_pref(COMPACT_TOKENS_PREF).and_then(|r| serde_json::from_str(&r).ok()).unwrap_or_default(), queues: HashMap::new(), queue_paused: Default::default(), force_next: Default::default(), q_seq: 0, pinned_messages: parse_pinned(read_pref(PINNED_MSG_PREF).as_deref()), pinned_models: parse_keys(read_pref("zandor.pinnedModels").as_deref()), recent_models: parse_keys(read_pref("zandor.recentModels").as_deref()).into_iter().take(MAX_RECENT).collect(), retitled_at: HashMap::new(), next_steps: HashMap::new(), ns_for: HashMap::new(), ctx: ContextState::default() });
+        let e = cx.new(|_| ChatStore { delta_pending: false, api: None, sessions: HashMap::new(), dirs: HashMap::new(), subs: HashMap::new(), seen: HashMap::new(), released: Default::default(), tx, model: None, activity: Default::default(), permission_mode: read_pref("zandor.permissionMode").filter(|m| super::composer::PERMISSION_MODES.contains(&m.as_str())).unwrap_or_else(|| super::composer::DEFAULT_PERMISSION_MODE.into()), variant: read_pref("zandor.variant").filter(|v| !v.is_empty()), session_models: HashMap::new(), session_permission: HashMap::new(), work_modes: parse_work_modes(read_pref(WORK_MODES_PREF).as_deref()), draft_mode: Default::default(), work_prev_perm: HashMap::new(), turn_modes: HashMap::new(), model_extras: read_pref(MODEL_EXTRAS_PREF).and_then(|r| serde_json::from_str(&r).ok()).unwrap_or_default(), compact_tokens: read_pref(COMPACT_TOKENS_PREF).and_then(|r| serde_json::from_str(&r).ok()).unwrap_or_default(), queues: HashMap::new(), queue_paused: Default::default(), force_next: Default::default(), q_seq: 0, pinned_messages: parse_pinned(read_pref(PINNED_MSG_PREF).as_deref()), pinned_models: parse_keys(read_pref("zandor.pinnedModels").as_deref()), recent_models: parse_keys(read_pref("zandor.recentModels").as_deref()).into_iter().take(MAX_RECENT).collect(), retitled_at: HashMap::new(), next_steps: HashMap::new(), ns_for: HashMap::new(), ctx: ContextState::default(), last_models: read_pref(LAST_MODELS_PREF).map(|r| parse_last_models(&r)).unwrap_or_default(), model_probe: Default::default() });
         cx.set_global(ChatHandle(e.clone()));
         super::acp::host().set_permission_mode(&e.read(cx).permission_mode);
         super::acp::host().set_model_extras(e.read(cx).model_extras.clone());
@@ -635,6 +655,66 @@ impl ChatStore {
         }
     }
 
+    /// Model untuk logo indikator sesi: override sesi → pesan terakhir yang termuat → cache model terakhir.
+    /// `None` bila belum diketahui (tidak jatuh ke model global, agar logo tidak menyesatkan).
+    pub fn logo_model(&self, sid: &str) -> Option<ModelRef> {
+        if let Some((m, _)) = self.session_models.get(sid) {
+            return Some(m.clone());
+        }
+        self.sessions
+            .get(sid)
+            .and_then(|st| st.messages.iter().rev().find_map(|m| Some(ModelRef { provider_id: m.info.provider_id.clone()?, model_id: m.info.model_id.clone()? })))
+            .or_else(|| self.last_models.get(sid).cloned())
+    }
+
+    /// Catat model terakhir sesi ke cache (disimpan hanya bila berubah).
+    fn note_model(&mut self, sid: &str, m: Option<ModelRef>) {
+        let Some(m) = m else { return };
+        if self.last_models.get(sid) == Some(&m) {
+            return;
+        }
+        self.last_models.insert(sid.to_string(), m);
+        write_pref(LAST_MODELS_PREF, &last_models_json(&self.last_models));
+    }
+
+    /// Isi model terakhir sesi yang belum ada di cache, di latar, satu per satu. Hanya saat engine sudah menyala
+    /// (tidak membangunkan engine demi logo).
+    pub fn probe_models(&mut self, items: Vec<(String, String)>, cx: &mut Context<Self>) {
+        // Sesi lokal dibaca tanpa engine; sesi engine hanya bila engine sudah menyala.
+        let (engine, local) = (self.api.clone(), self.api_or_offline());
+        let todo: Vec<(EngineApi, String, String)> = items
+            .into_iter()
+            .filter(|(id, _)| !self.last_models.contains_key(id))
+            .filter_map(|(id, dir)| {
+                let api = if super::local_sessions::is_local(&id) { local.clone() } else { engine.clone()? };
+                self.model_probe.insert(id.clone()).then_some((api, id, dir))
+            })
+            .collect();
+        if todo.is_empty() {
+            return;
+        }
+        let task = cx.background_spawn(async move {
+            todo.into_iter()
+                .filter_map(|(api, id, dir)| {
+                    let msgs = api.list_messages(&dir, &id).ok()?;
+                    let m = msgs.iter().rev().find_map(|m| Some(ModelRef { provider_id: m.info.provider_id.clone()?, model_id: m.info.model_id.clone()? }))?;
+                    Some((id, m))
+                })
+                .collect::<Vec<_>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let found = task.await;
+            this.update(cx, |s, cx| {
+                for (id, m) in found {
+                    s.note_model(&id, Some(m));
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Setel atau hapus override mode izin khusus untuk satu sesi (diteruskan juga ke host ACP).
     pub fn set_session_permission(&mut self, sid: &str, mode: Option<String>, cx: &mut Context<Self>) {
         let valid = mode.filter(|m| super::composer::PERMISSION_MODES.contains(&m.as_str()));
@@ -752,6 +832,8 @@ impl ChatStore {
                         let perms = perms.into_iter().filter(|p| p.session_id == id).collect();
                         let qs = qs.into_iter().filter(|q| q.session_id == id).collect();
                         st.load(msgs, perms, revert, Some(qs), todos, live);
+                        let last = st.messages.iter().rev().find_map(|m| Some(ModelRef { provider_id: m.info.provider_id.clone()?, model_id: m.info.model_id.clone()? }));
+                        s.note_model(&id, last);
                     }
                     Err(e) => {
                         st.loaded = true;
@@ -1391,6 +1473,7 @@ impl ChatStore {
             self.touch_recent(&m);
         }
         let agent = self.work_mode(Some(id)).engine_agent();
+        self.note_model(id, model.clone());
         self.bg(id, cx, move |api, dir| {
             if !model.as_ref().is_some_and(|m| super::acp::is_acp_provider(&m.provider_id)) {
                 api.set_agent(dir, &sid, agent);
@@ -1421,6 +1504,7 @@ impl ChatStore {
         let chosen_variant = variant.or(eff_variant);
         let agent = self.work_mode(Some(id)).engine_agent();
         self.turn_modes.insert(id.to_string(), self.work_mode(Some(id)));
+        self.note_model(id, chosen_model.clone());
         self.bg(id, cx, move |api, dir| {
             if !chosen_model.as_ref().is_some_and(|m| super::acp::is_acp_provider(&m.provider_id)) {
                 api.set_agent(dir, &sid, agent);

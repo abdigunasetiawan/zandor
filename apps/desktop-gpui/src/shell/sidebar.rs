@@ -983,7 +983,6 @@ impl Render for Sidebar {
             self.dialog_modal = self.dialog.is_some().then(crate::ui::ModalGuard::new);
         }
         let t = cx.global::<Theme>().clone();
-        let i = cx.global::<I18n>();
         let c = t.colors.clone();
         let me = Self::weak(cx);
         // Sesi dan folder yang diarsipkan (Pengaturan → Sesi dan folder) tidak tampil di sidebar.
@@ -1008,17 +1007,25 @@ impl Render for Sidebar {
             .collect();
         let mut logos = std::collections::HashMap::new();
         if crate::core::settings::SettingsStore::global(cx).read(cx).bool("sessionDotModelLogo") {
-            let chat = crate::core::chat_store::ChatStore::global(cx).read(cx);
+            let chat_e = crate::core::chat_store::ChatStore::global(cx);
+            let chat = chat_e.read(cx);
             let prefs = crate::core::model_prefs::ModelPrefsStore::global(cx).map(|p| p.read(cx));
+            let mut unknown = Vec::new();
             for s in sessions.values().flat_map(|g| g.items.iter()) {
-                let (m, _) = chat.resume_model(&s.id);
-                let Some(m) = m else { continue };
+                let Some(m) = chat.logo_model(&s.id) else {
+                    unknown.push((s.id.clone(), s.directory.clone()));
+                    continue;
+                };
                 let custom = prefs.and_then(|p| p.override_for(Some(&m.provider_id), Some(&m.model_id))).and_then(|u| crate::core::gradient::image_of(&u));
                 if let Some(img) = custom.or_else(|| crate::core::model_logo::auto_logo(Some(&m.provider_id), Some(&m.model_id), None, t.colors.fg)) {
                     logos.insert(s.id.clone(), img);
                 }
             }
+            if !unknown.is_empty() {
+                cx.defer(move |cx| chat_e.update(cx, |c, cx| c.probe_models(unknown, cx)));
+            }
         }
+        let i = cx.global::<I18n>();
         let mut orch = OrchView { nest: self.nest.clone(), ..Default::default() };
         let mut orch_projects: HashSet<String> = HashSet::new();
         if let Some(o) = crate::core::orchestrator::OrchestratorStore::try_global(cx) {
