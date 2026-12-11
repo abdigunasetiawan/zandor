@@ -100,6 +100,11 @@ pub fn zandor_tool(name: &str) -> Option<&'static str> {
     // Judul bisa berupa "Tool: zandor/job_start" atau "Run mcp_zandor_job_start": coba tiap kata.
     name.split(|c: char| c.is_whitespace() || c == '(' || c == ')').filter(|w| !w.is_empty()).find_map(|w| {
         let w = w.trim_end_matches(':');
+        // Nama polos berawalan khas `zandor_` (mis. judul Antigravity "MCP Tool zandor_suggest_project") juga dikenali;
+        // nama generik seperti `job_start` tanpa awalan server tetap ditolak (bisa milik server lain).
+        if let Some(t) = super::zandor::TOOL_NAMES.iter().find(|t| t.starts_with("zandor_") && **t == w) {
+            return Some(*t);
+        }
         let base = ["mcp__zandor__", "mcp_zandor_", "zandor__", "zandor/", "zandor.", "zandor:"].iter().find_map(|p| w.strip_prefix(p))?;
         super::zandor::TOOL_NAMES.iter().find(|t| **t == base).copied()
     })
@@ -855,5 +860,13 @@ mod tests {
         msgs3.push(mk("d0", "assistant", None, text("d0", &format!("{SUMMARY_TITLE}\n\nringkas"))));
         let refs3: Vec<&ChatMessage> = msgs3.iter().collect();
         assert_eq!(summary_start(&refs3), msgs.len());
+    }
+
+    #[test]
+    fn judul_mcp_polos_dikenali_sebagai_tool_zandor() {
+        assert_eq!(zandor_tool("MCP Tool zandor_suggest_project"), Some("zandor_suggest_project"));
+        assert_eq!(zandor_tool("Run mcp_zandor_job_start"), Some("job_start"));
+        assert_eq!(zandor_tool("job_start"), None);
+        assert_eq!(zandor_tool("ls -la"), None);
     }
 }
