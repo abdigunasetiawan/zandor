@@ -2455,11 +2455,11 @@ pub fn permission_dialog(t: &crate::theme::Theme, cx: &mut gpui::Context<super::
                         p2.answer(Decision::Deny);
                         cx.set_global(PermAsk(None));
                     }))
-                    .child(button("bperm-session").label(i.t("bperm.session")).variant(ButtonVariant::Outline).on_click(move |_, _, cx| {
+                    .child(button("bperm-session").label(i.t("bperm.session")).variant(ButtonVariant::Success).on_click(move |_, _, cx| {
                         p3.answer(Decision::Session);
                         cx.set_global(PermAsk(None));
                     }))
-                    .child(button("bperm-always").label(i.t("bperm.always")).on_click(move |_, _, cx| {
+                    .child(button("bperm-always").label(i.t("bperm.always")).variant(ButtonVariant::Warning).on_click(move |_, _, cx| {
                         p4.answer(Decision::Always);
                         cx.set_global(PermAsk(None));
                     })),

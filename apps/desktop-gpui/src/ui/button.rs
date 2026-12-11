@@ -14,6 +14,10 @@ pub enum ButtonVariant {
     Outline,
     Ghost,
     Danger,
+    /// Aksi aman/disarankan: hijau lembut (mis. "Izinkan sesi ini").
+    Success,
+    /// Aksi berisiko tapi sah: kuning lembut (mis. "Selalu izinkan").
+    Warning,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -245,16 +249,20 @@ impl RenderOnce for Button {
             ButtonVariant::Ghost => (gpui::transparent_black(), gpui::transparent_black(), c.fg),
             // v2: destructive = merah lembut + teks merah (bentuk tombol jelas, bukan teks merah telanjang).
             ButtonVariant::Danger => (c.danger.opacity(0.1), gpui::transparent_black(), c.danger),
+            ButtonVariant::Success => (c.success.opacity(0.1), gpui::transparent_black(), c.success),
+            ButtonVariant::Warning => (c.warning.opacity(0.1), gpui::transparent_black(), c.warning),
         };
         let (hover_bg, active_bg) = match self.variant {
             ButtonVariant::Solid => (c.accent, c.accent),
             ButtonVariant::Ghost => (c.hover, c.active),
             ButtonVariant::Danger => (c.danger.opacity(0.16), c.danger.opacity(0.22)),
+            ButtonVariant::Success => (c.success.opacity(0.16), c.success.opacity(0.22)),
+            ButtonVariant::Warning => (c.warning.opacity(0.16), c.warning.opacity(0.22)),
             _ => (c.hover, c.active),
         };
         let solid = self.variant == ButtonVariant::Solid;
         let bg = if self.pressed && !solid { c.active } else { bg };
-        let (bg, border) = if self.soft_border && !solid && self.variant != ButtonVariant::Danger {
+        let (bg, border) = if self.soft_border && !solid && !matches!(self.variant, ButtonVariant::Danger | ButtonVariant::Success | ButtonVariant::Warning) {
             (if self.pressed { c.active } else { gpui::transparent_black() }, c.border_soft)
         } else {
             (bg, border)
