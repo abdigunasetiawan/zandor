@@ -1593,15 +1593,55 @@ impl Render for ChatPanel {
             let gap = rem::SPACE[1];
             let card_r = t.inner_radius(rem::RADIUS_XL, rem::SPACE[2]);
             let thumb_r = t.inner_radius(rem::RADIUS_MD, rem::SPACE[1]);
-            let mut row = div().id("chips-grid").grid().grid_cols(3).flex_1().min_w_0().gap(t.rem(gap)).max_h(t.rem(card_h * 2. + gap)).overflow_y_scroll();
+            let mut row = div().id("chips-grid").flex().flex_wrap().flex_1().min_w_0().gap(t.rem(gap)).max_h(t.rem(4. * 2. + gap)).overflow_y_scroll();
             for (n, f) in self.assist.files.iter().enumerate().filter(|(n, _)| card_files.contains(n)) {
                 let name = f.filename.clone().unwrap_or_else(|| f.url.clone());
+                // gambar: cukup thumbnail persegi dengan tombol hapus melayang (tanpa nama & ekstensi)
+                if composer_draft::is_image(f) {
+                    let img = if f.url.starts_with("data:") {
+                        crate::core::gradient::image_of(&f.url).map(|im| gpui::img(im))
+                    } else {
+                        crate::core::attachments::path_from_file_url(&f.url).map(|p| gpui::img(std::path::PathBuf::from(p)))
+                    };
+                    let fc = f.clone();
+                    let side = t.rem(4.);
+                    row = row.child(
+                        div()
+                            .id(SharedString::from(format!("chip-img-{n}")))
+                            .relative()
+                            .flex_none()
+                            .size(side)
+                            .rounded(card_r)
+                            .overflow_hidden()
+                            .border_1()
+                            .border_color(t.colors.border)
+                            .bg(t.colors.hover)
+                            .cursor_pointer()
+                            .tooltip(crate::ui::tooltip::text_tooltip(i.tp("chat.previewFile", &[("name", &name)]).into()))
+                            .on_click(cx.listener(move |s, _, _, cx| s.open_preview(&fc, cx)))
+                            .children(img.map(|im| im.size_full().object_fit(gpui::ObjectFit::Cover)))
+                            .child(
+                                div().absolute().top(t.space(1)).right(t.space(1)).child(
+                                    icon_button(SharedString::from(format!("chip-x-{n}")), "close", i.tp("chat.removeAttachment", &[("name", &name)]))
+                                        .size(ControlSize::Sm)
+                                        .variant(ButtonVariant::Outline)
+                                        .on_click(cx.listener(move |s, _, _, cx| {
+                                            cx.stop_propagation();
+                                            s.remove_attachment(n, cx);
+                                            cx.notify();
+                                        })),
+                                ),
+                            ),
+                    );
+                    continue;
+                }
                 let ext = if f.mime == crate::core::attachments::DIRECTORY_MIME { i.t("chat.attachFolderKind") } else { name.rsplit_once('.').map(|(_, e)| e.to_uppercase()).unwrap_or_default() };
                 row = row.child(
                     card(&t, SurfaceKind::Inset)
                         .flex()
                         .items_center()
                         .gap(t.space(2))
+                        .w(t.rem(14.))
                         .min_w_0()
                         .h(t.rem(card_h))
                         .px(t.space(1))
