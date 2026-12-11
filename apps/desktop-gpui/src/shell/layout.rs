@@ -236,6 +236,9 @@ impl ShellLayout {
                     crate::jobs::list(&dir)
                         .iter()
                         .filter(|j| matches!(j["status"].as_str(), Some("running" | "starting")))
+                        // Berkas job dari sesi Zandor sebelumnya bisa masih bertulis "running" walau prosesnya sudah
+                        // mati (Zandor ditutup): hanya hitung job yang prosesnya benar-benar hidup.
+                        .filter(|j| j["pid"].as_u64().is_some_and(|p| crate::core::acp::host::pid_alive(p as u32)))
                         .map(|j| j["sessionID"].as_str().map(String::from))
                         .collect()
                 })
