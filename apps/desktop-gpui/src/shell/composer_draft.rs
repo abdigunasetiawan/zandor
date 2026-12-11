@@ -44,6 +44,26 @@ pub fn is_image(f: &FileAttachment) -> bool {
     f.mime.starts_with("image/")
 }
 
+/// Gambar lampiran (data: atau file:) untuk thumbnail badge.
+fn image_thumb(f: &FileAttachment) -> Option<std::sync::Arc<gpui::Image>> {
+    let bytes = if let Some(rest) = f.url.strip_prefix("data:") {
+        rest.split_once(',').and_then(|(_, b)| crate::core::gradient::b64_decode(b))?
+    } else {
+        let p = crate::core::attachments::path_from_file_url(&f.url)?;
+        crate::files::read_limited(std::path::Path::new(&p), 20 * 1024 * 1024).ok()?
+    };
+    let fmt = match f.mime.as_str() {
+        "image/png" => gpui::ImageFormat::Png,
+        "image/jpeg" | "image/jpg" => gpui::ImageFormat::Jpeg,
+        "image/gif" => gpui::ImageFormat::Gif,
+        "image/webp" => gpui::ImageFormat::Webp,
+        "image/svg+xml" => gpui::ImageFormat::Svg,
+        "image/bmp" => gpui::ImageFormat::Bmp,
+        _ => return None,
+    };
+    Some(std::sync::Arc::new(gpui::Image::from_bytes(fmt, bytes)))
+}
+
 pub fn citation(f: &FileAttachment) -> String {
     format!("@{}", short_name(&att_name(f)))
 }
@@ -201,8 +221,6 @@ impl ChatPanel {
             return;
         }
         let c = citation(&a);
-        // gambar tampil sebagai kartu bergambar kecil di atas composer, bukan badge di teks
-        let cite = cite && !is_image(&a);
         self.assist.files.push(a);
         if cite {
             let (text, caret) = {
@@ -260,15 +278,17 @@ impl ChatPanel {
         }
         // badge lampiran hilang dari teks (mis. Ctrl+A lalu hapus): lampirannya ikut dilepas
         let mentioned: Vec<String> = self.assist.mentions.iter().map(|(_, u, _)| u.clone()).collect();
-        self.assist.files.retain(|f| is_image(f) || mentioned.contains(&f.url) || text.contains(&citation(f)));
+        self.assist.files.retain(|f| mentioned.contains(&f.url) || text.contains(&citation(f)));
         let c = cx.global::<crate::theme::Theme>().colors.clone();
-        let mut chips: Vec<SharedString> = self.assist.files.iter().filter(|f| !is_image(f)).map(|f| citation(f).into()).collect();
+        let mut chips: Vec<SharedString> = self.assist.files.iter().map(|f| citation(f).into()).collect();
         let mut tint = std::collections::HashMap::new();
         let mut icons = std::collections::HashMap::new();
         // lampiran: badge biru berikon tipe berkas
-        for f in self.assist.files.iter().filter(|f| !is_image(f)) {
+        for f in self.assist.files.clone().iter() {
             let c_ = SharedString::from(citation(f));
-            let ic = crate::shell::file_icons::file_icon_image(&att_name(f)).map(crate::ui::text_input::ChipIcon::Image).unwrap_or_else(|| crate::ui::text_input::ChipIcon::Svg("icons/file.svg".into()));
+            // gambar: thumbnail gambar itu sendiri sebagai ikon badge (seperti T3 Code)
+            let thumb = if is_image(f) { self.assist.thumbs.entry(f.url.clone()).or_insert_with(|| image_thumb(f)).clone() } else { None };
+            let ic = thumb.map(crate::ui::text_input::ChipIcon::Image).or_else(|| crate::shell::file_icons::file_icon_image(&att_name(f)).map(crate::ui::text_input::ChipIcon::Image)).unwrap_or_else(|| crate::ui::text_input::ChipIcon::Svg("icons/file.svg".into()));
             tint.insert(c_.clone(), c.focus);
             icons.insert(c_, ic);
         }

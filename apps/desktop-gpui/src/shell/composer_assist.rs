@@ -57,6 +57,8 @@ pub(super) struct AssistState {
     pub picked: Vec<(String, PickKind)>,
     /// Berkas yang disebut lewat `@` (token, url lampiran, path absolut): tampil sebagai badge, bukan kartu.
     pub mentions: Vec<(String, String, String)>,
+    /// Cache thumbnail badge gambar per url lampiran.
+    pub thumbs: std::collections::HashMap<String, Option<std::sync::Arc<gpui::Image>>>,
     /// Gulir daftar saran; dipakai agar butir aktif (navigasi panah) selalu terlihat.
     pub scroll: gpui::ScrollHandle,
     /// Gulir ke butir aktif pada render berikutnya (diset navigasi panah).

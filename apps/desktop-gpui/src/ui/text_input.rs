@@ -1683,7 +1683,7 @@ impl Element for TextElement {
                 match ic {
                     IconPaint::Image(b, img) => {
                         if let Some(ri) = img.use_render_image(window, cx) {
-                            let _ = window.paint_image(b, b, gpui::Corners::default(), ri, 0, false);
+                            let _ = window.paint_image(b, b, gpui::Corners::all(px(2.)), ri, 0, false);
                         }
                     }
                     IconPaint::Svg(b, p, c) => {
