@@ -252,6 +252,9 @@ impl ChatPanel {
             self.assist.mentions.retain(|(t, _, _)| text.contains(t.as_str()));
             self.assist.files.retain(|f| !gone.contains(&f.url));
         }
+        // badge lampiran hilang dari teks (mis. Ctrl+A lalu hapus): lampirannya ikut dilepas
+        let mentioned: Vec<String> = self.assist.mentions.iter().map(|(_, u, _)| u.clone()).collect();
+        self.assist.files.retain(|f| mentioned.contains(&f.url) || text.contains(&citation(f)));
         let c = cx.global::<crate::theme::Theme>().colors.clone();
         let mut chips: Vec<SharedString> = self.assist.files.iter().map(|f| citation(f).into()).collect();
         let mut tint = std::collections::HashMap::new();

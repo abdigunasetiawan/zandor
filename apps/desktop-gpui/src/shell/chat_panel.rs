@@ -1768,7 +1768,7 @@ impl Render for ChatPanel {
             let inset = if welcome_layout { t.rem(1.) } else { t.space(3) + t.rem(1.) };
             d.child(div().absolute().bottom_full().left(inset).right(inset).occlude().child(s))
         })
-        .children(chips).child(
+        .when_some(chips, |d, ch| d.child(div().mx(t.rem(1.)).mb(-t.space(2)).child(ch))).child(
             surface(&t, SurfaceKind::Composer)
                 .relative()
                 .flex()
