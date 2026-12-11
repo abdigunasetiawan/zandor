@@ -112,12 +112,19 @@ fn method_instruction(method: &str, base: &str, read_skill: impl Fn(&str) -> Opt
 
 const PLAN: &str = "[Mode Zandor: PLAN] Susun rencana kerja, jangan mengerjakannya. Jangan mengubah, membuat, atau \
 menghapus berkas dan jangan menjalankan perintah yang mengubah apa pun; membaca dan mencari berkas boleh. Bila ada \
-keputusan yang belum jelas, tanyakan dulu satu per satu (pakai tool pertanyaan bila tersedia) dan sertakan rekomendasi \
-Anda. Lalu tulis rencana bernomor yang konkret (berkas yang disentuh, langkah, risiko, cara verifikasi). \
+keputusan yang belum jelas, tanyakan dulu lewat tool pertanyaan (question) bila tersedia, bukan sebagai teks di \
+jawaban: kumpulkan pertanyaan satu ronde dalam satu panggilan, opsi pertama = rekomendasi Anda (beri label \
+\"(Rekomendasi)\"), lalu tunggu jawabannya. Tanpa tool itu, tanyakan sebagai teks. Lalu tulis rencana bernomor yang konkret (berkas yang disentuh, langkah, risiko, cara verifikasi). \
 Periksa skill yang tersedia, lalu tambahkan bagian \"Skill yang dipakai\" berisi skill relevan per langkah; bila ada \
 beberapa skill yang mirip, tanyakan pilihan pengguna beserta rekomendasi Anda, dan bila tidak ada yang relevan tulis \
 \"tidak ada\". Akhiri dengan \
 rencana lalu berhenti dan tunggu persetujuan pengguna.";
+
+/// Format pertanyaan di skill (mis. teks ❓/➡) dialihkan ke tool pertanyaan agar tampil sebagai kartu yang bisa diklik.
+const QUESTION_TOOL: &str = "Catatan Zandor (mengalahkan format pertanyaan di skill): bila tool pertanyaan (question) \
+tersedia, JANGAN menulis pertanyaan sebagai teks di jawaban. Ajukan semua pertanyaan satu ronde lewat satu panggilan \
+tool itu: satu entri per pertanyaan (judul singkat + isi), pilihan jawaban sebagai opsi, dan opsi pertama = jawaban \
+yang Anda rekomendasikan dengan label diakhiri \"(Rekomendasi)\". Tunggu jawaban sebelum ronde berikutnya.";
 
 /// Instruksi metode Plan berbasis skill: isi skill diikuti, aturan Plan Zandor tetap berlaku.
 pub fn with_skill(name: &str, body: &str) -> String {
@@ -126,7 +133,7 @@ pub fn with_skill(name: &str, body: &str) -> String {
 atau menghapus berkas dan jangan menjalankan perintah yang mengubah apa pun; membaca berkas boleh. Setelah pemahaman \
 bersama tercapai, tulis rencana kerja bernomor (berkas yang disentuh, langkah, risiko, cara verifikasi) plus bagian \
 \"Skill yang dipakai\" (periksa skill yang tersedia, cantumkan skill relevan per langkah, tanyakan bila ada beberapa \
-yang mirip) lalu berhenti. Jangan mulai mengerjakan sebelum pengguna menyetujui.\n\n<skill name=\"{name}\">\n{}\n</skill>",
+yang mirip) lalu berhenti. Jangan mulai mengerjakan sebelum pengguna menyetujui.\n\n<skill name=\"{name}\">\n{}\n</skill>\n\n{QUESTION_TOOL}",
         body.trim()
     )
 }
