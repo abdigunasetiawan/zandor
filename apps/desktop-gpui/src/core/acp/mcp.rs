@@ -196,8 +196,20 @@ impl Server {
             }
             "zandor_question" => {
                 let qs = a.get("questions").and_then(Value::as_array).cloned().filter(|q| !q.is_empty()).ok_or("questions wajib (minimal satu)")?;
-                // Pengguna bisa butuh waktu lama untuk menjawab (sama dengan tool question OpenCode yang menunggu).
-                match request_control(&self.paths.control(), "question", json!({ "questions": qs }), session, dir, Duration::from_secs(30 * 60)) {
+                // Agent seperti Gemini memutus tool MCP yang menunggu terlalu lama. Setelah DETACH_AFTER kartu dilepas:
+                // tetap tampil, dan jawaban pengguna nanti dikirim sebagai pesan baru (lihat `ChatStore::reply_question`).
+                let ctl = self.paths.control();
+                let (id, answer) = submit_control(&ctl, "question", json!({ "questions": qs }), session, dir)?;
+                let mut got = wait_answer(&answer, Duration::from_secs(DETACH_AFTER));
+                if got.is_none() {
+                    let _ = submit_control(&ctl, "question_detach", json!({ "id": id }), session, dir);
+                    // Jawaban yang masuk bersamaan dengan pelepasan tetap dipakai.
+                    got = wait_answer(&answer, Duration::from_secs(2));
+                }
+                let Some(got) = got else {
+                    return Ok("Kartu pertanyaan tetap tampil untuk pengguna, tetapi tool ini tidak menunggu lebih lama. Akhiri giliran sekarang dengan satu kalimat singkat (jangan ulangi pertanyaan sebagai teks dan jangan menyusun rencana dulu). Jawaban pengguna akan datang sebagai pesan berikutnya.".into());
+                };
+                match got {
                     Ok(Value::Array(answers)) => {
                         let rows: Vec<String> = qs
                             .iter()
@@ -313,8 +325,11 @@ fn not_found(id: &str) -> String {
     format!("Job \"{id}\" tidak ditemukan. Pakai job_list untuk melihat job yang ada.")
 }
 
-/// Kirim permintaan ke aplikasi lewat `<control>/requests` lalu tunggu jawaban (sama dengan `requestControl` plugin).
-pub fn request_control(dir: &Path, action: &str, args: Value, session: &str, directory: &str, timeout: Duration) -> Result<Value, String> {
+/// Batas tunggu `zandor_question` sebelum kartunya dilepas (di bawah batas waktu tool MCP agent).
+const DETACH_AFTER: u64 = 120;
+
+/// Tulis satu permintaan kontrol; kembalikan id dan berkas jawabannya.
+fn submit_control(dir: &Path, action: &str, args: Value, session: &str, directory: &str) -> Result<(String, PathBuf), String> {
     let raw = format!("{:x}{:04x}", zandor::now_ms(), zandor::rand_u16());
     let id = format!("ctl-{}", raw.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_lowercase());
     let (req, res) = (dir.join("requests"), dir.join("responses"));
@@ -324,18 +339,33 @@ pub fn request_control(dir: &Path, action: &str, args: Value, session: &str, dir
     let tmp = req.join(format!("{id}.json.tmp"));
     let body = json!({ "id": id, "action": action, "args": args, "sessionID": session, "directory": directory, "at": zandor::now_ms() });
     std::fs::write(&tmp, body.to_string()).and_then(|_| std::fs::rename(&tmp, &file)).map_err(|e| e.to_string())?;
-    let answer = res.join(format!("{id}.json"));
+    Ok((id.clone(), res.join(format!("{id}.json"))))
+}
+
+/// Tunggu berkas jawaban kontrol; `None` bila batas waktu habis.
+fn wait_answer(answer: &Path, timeout: Duration) -> Option<Result<Value, String>> {
     let deadline = Instant::now() + timeout;
-    while Instant::now() < deadline {
-        if let Ok(t) = std::fs::read_to_string(&answer) {
+    loop {
+        if let Ok(t) = std::fs::read_to_string(answer) {
             if let Ok(v) = serde_json::from_str::<Value>(&t) {
-                let _ = std::fs::remove_file(&answer);
-                return if v.get("ok").and_then(Value::as_bool) == Some(true) { Ok(v.get("result").cloned().unwrap_or(Value::Null)) } else { Err(v.get("error").and_then(Value::as_str).unwrap_or("tidak diketahui").to_string()) };
+                let _ = std::fs::remove_file(answer);
+                return Some(if v.get("ok").and_then(Value::as_bool) == Some(true) { Ok(v.get("result").cloned().unwrap_or(Value::Null)) } else { Err(v.get("error").and_then(Value::as_str).unwrap_or("tidak diketahui").to_string()) });
             }
+        }
+        if Instant::now() >= deadline {
+            return None;
         }
         std::thread::sleep(Duration::from_millis(200));
     }
-    let _ = std::fs::remove_file(&file);
+}
+
+/// Kirim permintaan ke aplikasi lewat `<control>/requests` lalu tunggu jawaban (sama dengan `requestControl` plugin).
+pub fn request_control(dir: &Path, action: &str, args: Value, session: &str, directory: &str, timeout: Duration) -> Result<Value, String> {
+    let (id, answer) = submit_control(dir, action, args, session, directory)?;
+    if let Some(r) = wait_answer(&answer, timeout) {
+        return r;
+    }
+    let _ = std::fs::remove_file(dir.join("requests").join(format!("{id}.json")));
     Err("Aplikasi Zandor tidak merespons (jendela tertutup, sedang sibuk, atau kontrol agent dimatikan di Pengaturan → Umum).".into())
 }
 

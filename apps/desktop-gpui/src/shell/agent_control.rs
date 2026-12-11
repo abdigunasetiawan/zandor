@@ -240,6 +240,11 @@ pub fn execute(req: &ControlRequest, window: &mut Window, cx: &mut App, run: &mu
             None => fail("questions tidak valid: tiap pertanyaan wajib punya teks `question`."),
         };
     }
+    if req.action == "question_detach" {
+        let id = req.args.get("id").and_then(Value::as_str).unwrap_or("");
+        crate::core::acp::host().detach_question(&format!("{QUESTION_PREFIX}{id}"));
+        return ok("ok");
+    }
     // Aksi Mode Orkestrator (ADR-086): tidak bergantung setelan `agentControl`; gerbangnya mode project + peran sesi.
     if ORCHESTRATOR_ACTIONS.contains(&req.action.as_str()) {
         return execute_orchestrator(req, cx);

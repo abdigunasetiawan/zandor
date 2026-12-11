@@ -218,6 +218,8 @@ struct State {
     verified: HashMap<String, bool>,
     /// Kartu pertanyaan `zandor_question` yang menunggu (id → permintaan).
     questions: HashMap<String, QuestionRequest>,
+    /// Kartu pertanyaan yang tool-nya sudah berhenti menunggu (lihat `detach_question`).
+    detached_questions: std::collections::HashSet<String>,
     /// Perintah garis miring per agent (`available_commands_update`), di-cache di `acp/commands.json`.
     commands: BTreeMap<String, Vec<Value>>,
     /// Pilihan opsi tambahan pengguna per model (`provider/model` → id opsi → nilai), dari ChatStore.
@@ -1124,7 +1126,7 @@ impl AcpHost {
     fn close_questions(&self, zsid: &str, dir: &str) {
         let ids: Vec<String> = {
             let mut st = lock(&self.0.st);
-            let ids: Vec<String> = st.questions.iter().filter(|(_, q)| q.session_id == zsid).map(|(k, _)| k.clone()).collect();
+            let ids: Vec<String> = st.questions.iter().filter(|(k, q)| q.session_id == zsid && !st.detached_questions.contains(*k)).map(|(k, _)| k.clone()).collect();
             for k in &ids {
                 st.questions.remove(k);
             }
@@ -1142,7 +1144,17 @@ impl AcpHost {
 
     /// Pertanyaan sudah dijawab/dilewati pengguna.
     pub fn question_done(&self, id: &str) {
-        lock(&self.0.st).questions.remove(id);
+        let mut st = lock(&self.0.st);
+        st.questions.remove(id);
+        st.detached_questions.remove(id);
+    }
+
+    /// Tool pertanyaan berhenti menunggu, tetapi kartunya tetap tampil; jawabannya nanti dikirim sebagai pesan baru.
+    pub fn detach_question(&self, id: &str) {
+        lock(&self.0.st).detached_questions.insert(id.to_string());
+    }
+    pub fn is_detached_question(&self, id: &str) -> bool {
+        lock(&self.0.st).detached_questions.contains(id)
     }
 
     /// Perintah garis miring yang diiklankan agent ini (kosong sampai agent pernah mengirimnya).

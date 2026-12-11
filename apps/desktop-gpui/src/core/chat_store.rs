@@ -1548,8 +1548,20 @@ impl ChatStore {
     }
 
     pub fn reply_question(&mut self, id: &str, req: &str, answers: Option<Vec<Vec<String>>>, cx: &mut Context<Self>) {
+        let mut asked = None;
         if let Some(st) = self.sessions.get_mut(id) {
+            asked = st.questions.iter().find(|q| q.id == req).cloned();
             st.questions.retain(|q| q.id != req);
+        }
+        // Tool pertanyaan agent sudah berhenti menunggu: jawaban dikirim sebagai pesan baru.
+        let host = super::acp::host();
+        if host.is_detached_question(req) {
+            host.question_done(req);
+            if let (Some(q), Some(a)) = (asked, answers) {
+                self.send(id, detached_answer_text(&q, &a), cx);
+            }
+            cx.notify();
+            return;
         }
         let req = req.to_string();
         self.bg(id, cx, move |api, dir| match &answers {
@@ -1558,6 +1570,20 @@ impl ChatStore {
         });
         cx.notify();
     }
+}
+
+/// Pesan jawaban untuk kartu pertanyaan yang tool-nya sudah berhenti menunggu.
+fn detached_answer_text(q: &super::types::QuestionRequest, answers: &[Vec<String>]) -> String {
+    let rows: Vec<String> = q
+        .questions
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            let a = answers.get(i).filter(|a| !a.is_empty()).map(|a| a.join(", ")).unwrap_or_else(|| "(tidak dijawab)".into());
+            format!("{}. {}\n   Jawaban: {a}", i + 1, item.question)
+        })
+        .collect();
+    format!("Jawaban saya untuk pertanyaan Anda:\n{}", rows.join("\n"))
 }
 
 /// Resolusi model & varian efektif per sesi: override sesi menang atas global.
