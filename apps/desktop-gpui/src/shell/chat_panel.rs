@@ -996,7 +996,10 @@ impl ChatPanel {
         }
         let k = ix - off;
         if k >= c.turns.len() {
-            let mut inner = div().flex().flex_col().gap(gap).pb(t.space(3));
+            // Saat maskot tampil, daftar chat memanjang ke bawah pita maskot (lihat `body`): beri ruang ekstra agar pesan
+            // terakhir tidak tertutup maskot saat digulir ke dasar.
+            let peek = if chat_backdrop::mascot_visible(cx) { t.rem(chat_backdrop::MASCOT_PEEK_REM) } else { gpui::px(0.) };
+            let mut inner = div().flex().flex_col().gap(gap).pb(t.space(3) + peek);
             if !c.loaded {
                 inner = inner.child(div().text_color(t.colors.fg_muted).child(i.t("chat.loading")));
             } else if c.turns.is_empty() {
@@ -2009,12 +2012,16 @@ impl Render for ChatPanel {
             }),
         });
         let me_list = cx.entity();
+        // Pita maskot di atas composer bukan latar solid: daftar chat diteruskan ke bawahnya (margin negatif) sehingga
+        // teks tetap terlihat di belakang maskot saat digulir.
+        let mascot_peek = chat_backdrop::mascot_visible(cx).then(|| t.rem(chat_backdrop::MASCOT_PEEK_REM));
         let body = div()
             .relative()
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
+            .when_some(mascot_peek, |d, p| d.mb(-p))
             .child(
                 gpui::list(ml, move |ix, _w, cx| {
                     let ictx = ictx.clone();
