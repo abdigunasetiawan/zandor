@@ -14,3 +14,4 @@ Ditulis otomatis oleh `bun scripts/rilis.ts` setelah rilis terunggah. Commit ber
 | 2026-12-10 22:00 | v0.2.5 (insider) | dist | `6aab692` | 10m 41s | 26m 50s | 115.7 MB |
 | 2026-12-11 01:15 | v0.2.6 (insider) | dist | `22853b7` | 11m 28s | 34m 28s | 115.8 MB |
 | 2026-12-12 00:19 | v0.2.7 (insider) | dist | `e178583` | 13m 33s | 48m 31s | 115.8 MB |
+| 2026-12-12 03:49 | v0.2.8 (insider) | dist | `f36abe6` | 13m 32s | 16m 51s | 115.9 MB |
