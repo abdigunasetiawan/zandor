@@ -127,6 +127,8 @@ pub struct TextInput {
     pub chip_tint: std::collections::HashMap<SharedString, gpui::Hsla>,
     /// Ikon sebaris per chip token: digambar menggantikan karakter pertamanya (`@`/`/`), tanpa latar chip.
     pub chip_icons: std::collections::HashMap<SharedString, ChipIcon>,
+    /// Badge yang sedang ditekan (diklik saat mouse-up).
+    chip_press: Option<SharedString>,
 }
 
 /// Status animasi kursor halus.
@@ -363,7 +365,8 @@ impl TextInput {
                 let chip: SharedString = self.content[r.clone()].to_string().into();
                 self.is_selecting = false;
                 self.move_to(r.end, window, cx);
-                cx.emit(InputChipClicked(chip));
+                // dikirim saat mouse-up: dialog yang dibuka saat mouse-down langsung tertutup oleh klik yang sama
+                self.chip_press = Some(chip);
                 return;
             }
         }
@@ -374,8 +377,11 @@ impl TextInput {
         }
     }
 
-    fn on_mouse_up(&mut self, _: &MouseUpEvent, _window: &mut Window, _: &mut Context<Self>) {
+    fn on_mouse_up(&mut self, _: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
         self.is_selecting = false;
+        if let Some(chip) = self.chip_press.take() {
+            cx.emit(InputChipClicked(chip));
+        }
     }
 
     fn on_mouse_move(
@@ -1347,10 +1353,13 @@ impl Element for TextElement {
                     if let (Some(a), Some(e)) = (wl.position_for_index(r.start, lh), wl.position_for_index(r.end, lh))
                         && a.y == e.y
                     {
-                        let pad = font_size * 0.3;
+                        let pad = font_size * 0.12;
                         let top = bounds.top() + y + a.y + lh * 0.04;
                         let bb = Bounds::from_corners(point(left + a.x - pad, top), point(left + e.x + pad, top + lh * 0.92));
-                        quads.push(fill(bb, chip_bg).corner_radii(px(6.)));
+                        // latar = warna badge tipis, agar tetap terlihat di tema gelap
+                        let mut bg = *col;
+                        bg.a = 0.16;
+                        quads.push(fill(bb, bg).corner_radii(px(6.)));
                         badges.push(bb);
                     }
                     if let Some(a) = wl.position_for_index(r.start, lh) {
@@ -1898,6 +1907,7 @@ impl TextInput {
             chips: vec![],
             chip_tint: Default::default(),
             chip_icons: Default::default(),
+            chip_press: None,
         }
     }
     /// Rentang byte yang aman: dibatasi panjang isi dan batas karakter (rentang IME/seleksi bisa basi setelah set_text).

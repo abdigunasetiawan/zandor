@@ -137,6 +137,10 @@ impl ChatPanel {
             self.assist.dismissed = None;
             return None;
         };
+        // kursor tepat di ujung badge (`@berkas`, `/skill`): bukan token yang sedang diketik
+        if self.input.read(cx).chips.iter().any(|c| text.get(token.start..token.end) == Some(c.as_ref())) {
+            return None;
+        }
         let key = format!("{:?}:{}", token.kind, token.start);
         if self.assist.dismissed.as_deref() == Some(&key) {
             return None;

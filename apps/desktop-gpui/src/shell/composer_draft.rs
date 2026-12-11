@@ -39,8 +39,20 @@ pub fn att_name(f: &FileAttachment) -> String {
 }
 
 /// Rujukan lampiran di teks prompt.
+/// Badge lampiran di composer: `@` (digambar sebagai ikon) + nama berkas, dipendekkan bila panjang.
 pub fn citation(f: &FileAttachment) -> String {
-    format!("[{}]", att_name(f))
+    format!("@{}", short_name(&att_name(f)))
+}
+
+/// Pendekkan nama panjang: awal nama + `…` + akhir (ekstensi tetap terlihat).
+fn short_name(n: &str) -> String {
+    let ch: Vec<char> = n.chars().collect();
+    if ch.len() <= 28 {
+        return n.to_string();
+    }
+    let head: String = ch[..18].iter().collect();
+    let tail: String = ch[ch.len() - 8..].iter().collect();
+    format!("{head}…{tail}")
 }
 
 /// Sisipkan `cite` di `caret` dengan spasi pemisah seperlunya; hasil (teks baru, kursor baru).
@@ -244,6 +256,13 @@ impl ChatPanel {
         let mut chips: Vec<SharedString> = self.assist.files.iter().map(|f| citation(f).into()).collect();
         let mut tint = std::collections::HashMap::new();
         let mut icons = std::collections::HashMap::new();
+        // lampiran: badge biru berikon tipe berkas
+        for f in &self.assist.files {
+            let c_ = SharedString::from(citation(f));
+            let ic = crate::shell::file_icons::file_icon_image(&att_name(f)).map(crate::ui::text_input::ChipIcon::Image).unwrap_or_else(|| crate::ui::text_input::ChipIcon::Svg("icons/file.svg".into()));
+            tint.insert(c_.clone(), c.focus);
+            icons.insert(c_, ic);
+        }
         for (tok, kind) in &self.assist.picked {
             chips.push(tok.clone().into());
             use crate::ui::text_input::ChipIcon;
@@ -293,7 +312,8 @@ mod tests {
         assert_eq!(remove_citation("lihat [a.png] ini", "[a.png]"), Some("lihat ini".into()));
         assert_eq!(remove_citation("lihat [a.png]", "[a.png]"), Some("lihat".into()));
         assert_eq!(remove_citation("tanpa", "[a.png]"), None);
-        assert_eq!(citation(&att("a.png")), "[a.png]");
+        assert_eq!(citation(&att("a.png")), "@a.png");
+        assert_eq!(citation(&att("Soal_dan_Jawaban_Model_dan_Simulasi.pdf")), "@Soal_dan_Jawaban_M…lasi.pdf");
     }
 
     #[test]
