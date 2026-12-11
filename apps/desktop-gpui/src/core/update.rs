@@ -351,7 +351,10 @@ Log "delta ${Version}: menunggu Zandor (pid $AppPid) keluar"
 try { Wait-Process -Id $AppPid -Timeout 120 -ErrorAction Stop } catch {}
 $engine = Join-Path $InstallDir 'opencode.exe'
 Get-Process -Name opencode -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $engine } | Stop-Process -Force -ErrorAction SilentlyContinue
-$items = @(Get-Content -Raw -LiteralPath $List | ConvertFrom-Json)
+# PowerShell 5.1: `@(... | ConvertFrom-Json)` membungkus seluruh array JSON menjadi SATU elemen (delta >1 berkas gagal
+# dengan "Path is null"); pernyataan foreach menguraikannya per butir.
+$raw = Get-Content -Raw -LiteralPath $List | ConvertFrom-Json
+$items = @(foreach ($x in $raw) { $x })
 $targets = @($items | ForEach-Object { Join-Path $InstallDir $_.path })
 for ($i = 0; $i -lt 120; $i++) {
   $locked = $false
