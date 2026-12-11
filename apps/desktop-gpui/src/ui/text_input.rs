@@ -91,7 +91,8 @@ pub struct TextInput {
     /// Bungkus lunak: kata turun baris saat melebihi lebar kolom. Hanya berlaku bila `multiline` dan tanpa `lang`
     /// (editor kode tetap tanpa bungkus). Isi: (offset awal baris keras, baris terbungkus) hasil lukis terakhir.
     pub wrap: bool,
-    last_wrapped: Vec<(usize, WrappedLine)>,
+    /// (offset awal, baris terbungkus, indentasi visual butir daftar)
+    last_wrapped: Vec<(usize, WrappedLine, Pixels)>,
     /// Bila true, ↑ ↓ Enter Tab Esc dipancarkan sebagai `InputNav` (mis. popup saran terbuka).
     pub intercept: bool,
     /// Tanpa border/latar/padding/ring fokus (port `.composer__input`): dipakai di dalam kartu composer.
@@ -497,10 +498,10 @@ impl TextInput {
     fn wrapped_index_at(&self, local: Point<Pixels>, lh: Pixels) -> usize {
         let mut y = px(0.);
         let n = self.last_wrapped.len();
-        for (i, (start, wl)) in self.last_wrapped.iter().enumerate() {
+        for (i, (start, wl, ind)) in self.last_wrapped.iter().enumerate() {
             let h = wl.size(lh).height.max(lh);
             if local.y < y + h || i + 1 == n {
-                let idx = match wl.closest_index_for_position(point(local.x, (local.y - y).max(px(0.))), lh) {
+                let idx = match wl.closest_index_for_position(point((local.x - *ind).max(px(0.)), (local.y - y).max(px(0.))), lh) {
                     Ok(i) | Err(i) => i,
                 };
                 return start + idx.min(wl.len());
@@ -513,11 +514,11 @@ impl TextInput {
     /// Posisi kursor (relatif kolom) pada tata letak terbungkus.
     fn wrapped_cursor(&self, offset: usize, lh: Pixels) -> Option<Point<Pixels>> {
         let mut y = px(0.);
-        for (start, wl) in &self.last_wrapped {
+        for (start, wl, ind) in &self.last_wrapped {
             let h = wl.size(lh).height.max(lh);
             if offset >= *start && offset <= start + wl.len() {
                 let p = wl.position_for_index(offset - start, lh)?;
-                return Some(point(p.x, y + p.y));
+                return Some(point(p.x + *ind, y + p.y));
             }
             y += h;
         }
@@ -531,7 +532,7 @@ impl TextInput {
             return self.cursor_offset();
         };
         let ty = p.y + lh * dir as f32 + lh * 0.5;
-        let total: Pixels = self.last_wrapped.iter().map(|(_, w)| w.size(lh).height.max(lh)).fold(px(0.), |a, b| a + b);
+        let total: Pixels = self.last_wrapped.iter().map(|(_, w, _)| w.size(lh).height.max(lh)).fold(px(0.), |a, b| a + b);
         if ty < px(0.) {
             return 0;
         }
@@ -1014,7 +1015,7 @@ struct TextElement {
 
 struct PrepaintState {
     lines: Vec<(usize, ShapedLine)>,
-    wlines: Vec<(usize, WrappedLine)>,
+    wlines: Vec<(usize, WrappedLine, Pixels)>,
     quads: Vec<PaintQuad>,
     line: Option<ShapedLine>,
     cursor: Option<PaintQuad>,
@@ -1227,8 +1228,17 @@ impl Element for TextElement {
             let (mut wlines, mut quads, mut start, mut y) = (vec![], vec![], 0usize, px(0.));
             let mut mcursor: Option<PaintQuad> = None;
             let chip_bg = cx.global::<Theme>().colors.active;
+            let fg_muted = cx.global::<Theme>().colors.fg_muted;
             for l in display_text.split('\n') {
                 let end = start + l.len();
+                // butir daftar: baris digeser ke dalam; penanda `-`/`*`/`+` digambar sebagai titik bulat (teksnya transparan
+                // agar offset tetap cocok), penanda angka diredupkan
+                let marker = if input.list_continue { list_marker(l) } else { None };
+                let lead = l.len() - l.trim_start_matches(' ').len();
+                let bullet = marker.as_ref().is_some_and(|(len, _)| *len == lead + 2 && matches!(l.as_bytes()[lead], b'-' | b'*' | b'+'));
+                let ind = if marker.is_some() { font_size * 1.1 } else { px(0.) };
+                let left = bounds.left() + ind;
+                let width = (bounds.size.width - ind).max(px(1.));
                 let run = TextRun { len: l.len(), font: style.font(), color: text_color, background_color: None, underline: None, strikethrough: None };
                 // chip lampiran: latar `active` pada rentang rujukan
                 let mut runs = vec![];
@@ -1243,6 +1253,25 @@ impl Element for TextElement {
                 if pos < l.len() || runs.is_empty() {
                     runs.push(TextRun { len: l.len() - pos, ..run.clone() });
                 }
+                if let Some((mlen, _)) = &marker {
+                    // ganti warna rentang penanda (lead..mlen) tanpa mengubah panjang run
+                    let mut out = vec![];
+                    let mut at = 0usize;
+                    for r in runs {
+                        let (a, b) = (at, at + r.len);
+                        at = b;
+                        let cuts = [a, b, lead.clamp(a, b), (*mlen).clamp(a, b)];
+                        let mut pts: Vec<usize> = cuts.to_vec();
+                        pts.sort();
+                        pts.dedup();
+                        for w in pts.windows(2) {
+                            let in_mark = w[0] >= lead && w[1] <= *mlen;
+                            let color = if !in_mark { r.color } else if bullet { gpui::transparent_black() } else { fg_muted };
+                            out.push(TextRun { len: w[1] - w[0], color, ..r.clone() });
+                        }
+                    }
+                    runs = out;
+                }
                 let wl = window
                     .text_system()
                     .shape_text(SharedString::from(l.to_string()), font_size, &runs, Some(width), None)
@@ -1254,6 +1283,14 @@ impl Element for TextElement {
                     continue;
                 };
                 let h = wl.size(lh).height.max(lh);
+                if bullet {
+                    if let Some(p) = wl.position_for_index(lead, lh) {
+                        let d = font_size * 0.32;
+                        let cx0 = left + p.x + font_size * 0.18;
+                        let cy0 = bounds.top() + y + p.y + lh / 2. - d / 2.;
+                        quads.push(fill(Bounds::new(point(cx0, cy0), size(d, d)), fg).corner_radii(d / 2.));
+                    }
+                }
                 if selected_range.is_empty() {
                     if cursor >= start && cursor <= end && mcursor.is_none() {
                         if let Some(p) = wl.position_for_index(cursor - start, lh) {
@@ -1279,7 +1316,7 @@ impl Element for TextElement {
                         }
                     }
                 }
-                wlines.push((start, wl));
+                wlines.push((start, wl, ind));
                 start = end + 1;
                 y += h;
             }
@@ -1448,8 +1485,8 @@ impl Element for TextElement {
                 let _ = l.paint(point(bounds.left(), bounds.top() + lh * row as f32), lh, gpui::TextAlign::Left, None, window, cx);
             }
             let mut wy = px(0.);
-            for (_, wl) in prepaint.wlines.iter() {
-                let _ = wl.paint(point(bounds.left(), bounds.top() + wy), lh, gpui::TextAlign::Left, None, window, cx);
+            for (_, wl, ind) in prepaint.wlines.iter() {
+                let _ = wl.paint(point(bounds.left() + *ind, bounds.top() + wy), lh, gpui::TextAlign::Left, None, window, cx);
                 wy += wl.size(lh).height.max(lh);
             }
             let lines = std::mem::take(&mut prepaint.lines);

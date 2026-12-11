@@ -119,7 +119,7 @@ pub struct ChatPanel {
     /// Riwayat prompt (↑/↓ di tepi composer): posisi dari yang terbaru, draf yang ditinggalkan, prompt terkirim sesi ini.
     hist: Option<usize>,
     hist_draft: String,
-    hist_applying: bool,
+    hist_text: Option<String>,
     sent_history: Vec<String>,
     /// Draf composer per sesi (kunci = id sesi, atau `composer_draft::NEW` untuk halaman sesi baru).
     drafts: std::collections::HashMap<String, composer_draft::Draft>,
@@ -322,9 +322,11 @@ impl ChatPanel {
         cx.subscribe(&input, |this, _, e: &crate::ui::InputNav, cx| this.on_nav(*e, cx)).detach();
         cx.subscribe(&input, |this, _, e: &crate::ui::InputHistory, cx| this.recall_history(e.0, cx)).detach();
         cx.subscribe(&input, |this, _, e: &crate::ui::InputChipRemoved, cx| this.chip_removed(&e.0, cx)).detach();
-        cx.subscribe(&input, |this, _, _: &crate::ui::InputChanged, cx| {
-            if !this.hist_applying {
+        cx.subscribe(&input, |this, _, e: &crate::ui::InputChanged, cx| {
+            // event dikirim setelah update selesai: bandingkan dengan teks riwayat yang baru dipasang
+            if this.hist_text.as_deref() != Some(e.0.as_ref()) {
                 this.hist = None;
+                this.hist_text = None;
             }
             this.draft_changed(cx);
             this.assist.active = 0;
@@ -385,7 +387,7 @@ impl ChatPanel {
             sent_from_draft: HashSet::new(),
             hist: None,
             hist_draft: String::new(),
-            hist_applying: false,
+            hist_text: None,
             sent_history: Vec::new(),
             drafts: composer_draft::load(),
             draft_key: None,
@@ -846,11 +848,10 @@ impl ChatPanel {
             None => std::mem::take(&mut self.hist_draft),
         };
         self.hist = next;
-        self.hist_applying = true;
+        self.hist_text = Some(text.clone());
         // ↑ menaruh kursor di awal (↑ lagi = lebih lama), ↓ di akhir (↓ lagi = lebih baru)
         let caret = if dir < 0 { 0 } else { text.len() };
         self.input.update(cx, |i, cx| i.set_text_at(text, caret, cx));
-        self.hist_applying = false;
         cx.notify();
     }
 
@@ -1329,7 +1330,7 @@ fn user_msg(t: &Theme, i: &I18n, m: &ChatMessage, dir: &str, id: SharedString, t
                     .rounded(t.rem(rem::RADIUS_LG))
                     .overflow_hidden()
                     .hover(|s| s.opacity(0.9))
-                    .child(gpui::img(std::path::PathBuf::from(p)).h_full().object_fit(gpui::ObjectFit::Contain)),
+                    .child(gpui::img(std::path::PathBuf::from(p)).h_full().rounded(t.rem(rem::RADIUS_LG)).object_fit(gpui::ObjectFit::Contain)),
             );
             has_images = true;
             continue;
