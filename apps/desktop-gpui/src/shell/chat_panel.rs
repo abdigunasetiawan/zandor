@@ -1791,6 +1791,12 @@ impl Render for ChatPanel {
         let agents_dock = cur.as_ref().and_then(|c| self.render_agents_dock(&c.1.clone(), cx));
         let tray = self.composer_tray(&t, i, cur.as_ref().map(|c| c.1.clone()), cx);
         let mode_follow = cur.as_ref().and_then(|c| self.work_mode_followup(&t, i, &c.1.clone(), cx));
+        // Tumpukan kartu di atas composer (urut atas → bawah); lampiran paling dekat ke input. Kartu ke-2 dst. naik
+        // selebar radius sehingga menutup sudut bawah siku kartu di atasnya: tumpukan berapa pun tetap rapi.
+        let chips_card = chips.map(|ch| surface(&t, SurfaceKind::Composer).rounded_b_none().border_b_0().p(t.space(3)).child(ch).into_any_element());
+        let stack_items: Vec<AnyElement> = [mode_follow, psuggest, child_banner, agents_dock, qdock, chips_card].into_iter().flatten().collect();
+        let stack_r = t.space(3); // = padding kartu dok: menutup sudut tanpa menimpa isi
+        let has_stack = !stack_items.is_empty();
         let composer = div().relative().w_full().when(!welcome_layout, |d| d.px(t.space(3)).pb(t.space(3))).flex().flex_col().gap(t.space(2)).capture_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, _, cx| {
             if e.keystroke.key == "tab" && e.keystroke.modifiers.shift && !e.keystroke.modifiers.control && !e.keystroke.modifiers.alt {
                 s.cycle_work_mode(cx);
@@ -1800,15 +1806,20 @@ impl Render for ChatPanel {
         // Semua kartu di atas composer (mode kerja, saran project, sub-agent, izin/pertanyaan/tugas/antrean) satu
         // tumpukan: selebar bilah bawah composer (inset 1rem), di tengah, menempel ke composer (`mb` negatif
         // membatalkan jarak kolom), tanpa jarak antarkartu; tiap kartu bersudut bawah siku tanpa garis bawah.
-        .when(mode_follow.is_some() || psuggest.is_some() || child_banner.is_some() || agents_dock.is_some() || qdock.is_some(), |d| {
-            d.child(div().flex().flex_col().mx(t.rem(1.)).mb(-t.space(2)).children(mode_follow).children(psuggest).children(child_banner).children(agents_dock).children(qdock))
+        .when(has_stack, |d| {
+            let mut col = div().flex().flex_col().mx(t.rem(1.)).mb(-t.space(2));
+            for (k, el) in stack_items.into_iter().enumerate() {
+                col = col.child(div().when(k > 0, |d| d.mt(-stack_r)).child(el));
+            }
+            d.child(col)
         })
         .when_some(sug_el, |d, s| {
             // melayang di atas composer (menimpa sapaan/pesan), tidak mendorong composer turun
             let inset = if welcome_layout { t.rem(1.) } else { t.space(3) + t.rem(1.) };
-            d.child(div().absolute().bottom_full().left(inset).right(inset).occlude().child(s))
+            // di atas tumpukan: turun selebar radius agar menutup sudut kartu teratas
+            d.child(div().absolute().bottom_full().left(inset).right(inset).child(div().relative().when(has_stack, |d| d.top(stack_r)).occlude().child(s)))
         })
-        .when_some(chips, |d, ch| d.child(div().mx(t.rem(1.)).mb(-t.space(2)).child(ch))).child(
+        .child(
             surface(&t, SurfaceKind::Composer)
                 .relative()
                 .flex()
