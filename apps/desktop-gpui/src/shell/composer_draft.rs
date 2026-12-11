@@ -40,6 +40,10 @@ pub fn att_name(f: &FileAttachment) -> String {
 
 /// Rujukan lampiran di teks prompt.
 /// Badge lampiran di composer: `@` (digambar sebagai ikon) + nama berkas, dipendekkan bila panjang.
+pub fn is_image(f: &FileAttachment) -> bool {
+    f.mime.starts_with("image/")
+}
+
 pub fn citation(f: &FileAttachment) -> String {
     format!("@{}", short_name(&att_name(f)))
 }
@@ -197,6 +201,8 @@ impl ChatPanel {
             return;
         }
         let c = citation(&a);
+        // gambar tampil sebagai kartu bergambar kecil di atas composer, bukan badge di teks
+        let cite = cite && !is_image(&a);
         self.assist.files.push(a);
         if cite {
             let (text, caret) = {
@@ -254,13 +260,13 @@ impl ChatPanel {
         }
         // badge lampiran hilang dari teks (mis. Ctrl+A lalu hapus): lampirannya ikut dilepas
         let mentioned: Vec<String> = self.assist.mentions.iter().map(|(_, u, _)| u.clone()).collect();
-        self.assist.files.retain(|f| mentioned.contains(&f.url) || text.contains(&citation(f)));
+        self.assist.files.retain(|f| is_image(f) || mentioned.contains(&f.url) || text.contains(&citation(f)));
         let c = cx.global::<crate::theme::Theme>().colors.clone();
-        let mut chips: Vec<SharedString> = self.assist.files.iter().map(|f| citation(f).into()).collect();
+        let mut chips: Vec<SharedString> = self.assist.files.iter().filter(|f| !is_image(f)).map(|f| citation(f).into()).collect();
         let mut tint = std::collections::HashMap::new();
         let mut icons = std::collections::HashMap::new();
         // lampiran: badge biru berikon tipe berkas
-        for f in &self.assist.files {
+        for f in self.assist.files.iter().filter(|f| !is_image(f)) {
             let c_ = SharedString::from(citation(f));
             let ic = crate::shell::file_icons::file_icon_image(&att_name(f)).map(crate::ui::text_input::ChipIcon::Image).unwrap_or_else(|| crate::ui::text_input::ChipIcon::Svg("icons/file.svg".into()));
             tint.insert(c_.clone(), c.focus);

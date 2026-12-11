@@ -1335,7 +1335,7 @@ impl Element for TextElement {
                             }
                         }
                         for g in gap_spaces(l, &spans) {
-                            shown.replace_range(g..g + 1, "n");
+                            shown.replace_range(g..g + 1, "W");
                         }
                         let base = vec![TextRun { len: l.len(), font: style.font(), color: text_color, background_color: None, underline: None, strikethrough: None }];
                         let runs = with_gap(base, &gap_spaces(l, &spans));
@@ -1384,7 +1384,7 @@ impl Element for TextElement {
                     }
                 }
                 for g in gap_spaces(l, &spans_ic) {
-                    shown.replace_range(g..g + 1, "n");
+                    shown.replace_range(g..g + 1, "W");
                 }
                 // chip lampiran: latar `active` pada rentang rujukan
                 let mut runs = vec![];
@@ -1441,10 +1441,10 @@ impl Element for TextElement {
                     if let (Some(a), Some(e)) = (wl.position_for_index(r.start, lh), wl.position_for_index(r.end, lh))
                         && a.y == e.y
                     {
-                        let pad = font_size * 0.22;
+                        let pad = font_size * 0.3;
                         let top = bounds.top() + y + a.y + lh * 0.04;
                         // padding kiri ada di dalam ruang ikon `W`; hanya kanan yang memakan spasi (mono) agar jarak antarbadge tetap ada
-                        let bb = Bounds::from_corners(point(left + a.x - font_size * 0.04, top), point(left + e.x + pad, top + lh * 0.92));
+                        let bb = Bounds::from_corners(point(left + a.x - pad, top), point(left + e.x + pad, top + lh * 0.92));
                         // latar = warna badge tipis, agar tetap terlihat di tema gelap
                         let mut bg = *col;
                         bg.a = 0.16;
