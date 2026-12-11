@@ -582,7 +582,7 @@ impl ModelPicker {
                     .match_input()
                     .variant(ButtonVariant::Solid)
                     .disabled(pending > 0 || all.is_empty())
-                    .child(icon("ping").size(IconSize::Sm))
+                    .child(icon("ping").size(IconSize::Sm).color(t.colors.on_accent))
                     .label(i.tp("mp.ping.all", &[("n", &all.len().to_string())]))
                     .tooltip_text(i.t("mp.ping.cost"))
                     .on_click(run(all.clone())),
