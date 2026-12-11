@@ -186,10 +186,10 @@ function release(version: string) {
   const stage = join(OUT, "stage");
   rmSync(stage, { recursive: true, force: true });
   mkdirSync(join(stage, "resources"), { recursive: true });
-  const tauri = join(ROOT, "apps", "desktop", "src-tauri");
+  const appDir = APP; // binaries/ dan resources/ (diisi prepare-engine)
   const files: [string, string][] = [
     [join(APP, "target", profile, "zandor-gpui.exe"), join(stage, "Zandor.exe")],
-    [join(tauri, "binaries", "opencode-x86_64-pc-windows-msvc.exe"), join(stage, "opencode.exe")],
+    [join(appDir, "binaries", "opencode-x86_64-pc-windows-msvc.exe"), join(stage, "opencode.exe")],
   ];
   for (const [from, to] of files) {
     if (!existsSync(from)) die(`berkas tidak ada: ${from} (jalankan bun run prepare:engine untuk engine)`);
@@ -202,7 +202,7 @@ function release(version: string) {
   for (const n of dlls) copyFileSync(join(vcrt, n), join(stage, "vcrt", n));
   console.log(`✓ runtime Visual C++: ${dlls.length} DLL dari ${vcrt}`);
   // opencode v2: plugin Zandor berupa folder (server.js + package.json), tanpa dependensi npm.
-  const plugin = join(tauri, "resources", "zandor-plugin");
+  const plugin = join(appDir, "resources", "zandor-plugin");
   if (!existsSync(join(plugin, "server.js"))) die(`plugin tidak ada: ${plugin} (jalankan bun scripts/prepare-engine.ts --plugin)`);
   cpSync(plugin, join(stage, "resources", "zandor-plugin"), { recursive: true });
 

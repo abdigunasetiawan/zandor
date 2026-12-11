@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["apps/desktop/src-tauri", "crates/engine-supervisor"]
+members = ["crates/engine-supervisor"]
 exclude = ["spikes", "reference", "apps/desktop-gpui"]
 
 [workspace.package]

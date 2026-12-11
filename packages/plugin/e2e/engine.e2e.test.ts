@@ -12,7 +12,7 @@ import { projectKey } from "../src/keys";
 import { readQueue, skillMarkdown } from "../src/skills";
 
 const pkg = resolve(import.meta.dir, "..");
-const bin = resolve(pkg, "..", "..", "apps", "desktop", "src-tauri", "binaries", "opencode-x86_64-pc-windows-msvc.exe");
+const bin = resolve(pkg, "..", "..", "apps", "desktop-gpui", "binaries", "opencode-x86_64-pc-windows-msvc.exe");
 const tmp = (tag: string) => realpathSync.native(mkdtempSync(join(tmpdir(), `zandor-p9-${tag}-`)));
 
 type Req = { system: string; tools: string[]; text: string };

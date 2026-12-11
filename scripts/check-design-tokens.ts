@@ -4,7 +4,7 @@ import { join, relative } from "node:path";
 import { findViolations, type Violation } from "./design-token-rules";
 
 const root = join(import.meta.dir, "..");
-const ROOTS = ["packages/ui/src", "apps/desktop/src"];
+const ROOTS = ["packages/ui/src"];
 const EXT = /\.(css|tsx?|html)$/;
 // model-logos.generated.ts: aset logo merek pihak ketiga (warna merek), bukan gaya UI kita.
 const SKIP = /(\.test\.tsx?$|[\\/]test-utils\.tsx$|\.d\.ts$|model-logos\.generated\.ts$|demo-assets\.ts$)/;

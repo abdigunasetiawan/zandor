@@ -17,7 +17,7 @@
       "!**/test-results",
       "!**/playwright-report",
       "!docs/manual/settings.md",
-      "!apps/desktop/src-tauri/bundled-skills/**/*.md",
+      "!apps/desktop-gpui/bundled-skills/**/*.md",
       "!docs/manual/settings.schema.json"
     ]
   },
@@ -52,7 +52,7 @@
   },
   "overrides": [
     {
-      "includes": ["scripts/**", "apps/desktop/e2e-native/**", ".claude/skills/**/scripts/**"],
+      "includes": ["scripts/**", ".claude/skills/**/scripts/**"],
       "linter": {
         "rules": {
           "suspicious": {

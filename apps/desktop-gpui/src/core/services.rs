@@ -133,25 +133,26 @@ pub fn legacy_data_dir() -> Option<PathBuf> {
     data_dirs().legacy.clone()
 }
 
-fn repo_tauri_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../desktop/src-tauri")
+/// Folder aplikasi di repo (dev): `binaries/` (engine) dan `resources/` (plugin), diisi `bun run prepare:engine`.
+fn repo_app_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// Binary engine: di samping exe (rilis) atau binaries/ milik Tauri (dev).
+/// Binary engine: di samping exe (rilis) atau binaries/ di repo (dev).
 pub(crate) fn sidecar_path() -> PathBuf {
     let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)).unwrap_or_default();
     let beside = exe_dir.join(if cfg!(windows) { "opencode.exe" } else { "opencode" });
     if beside.exists() {
         return beside;
     }
-    repo_tauri_dir().join("binaries").join(if cfg!(windows) { "opencode-x86_64-pc-windows-msvc.exe" } else { "opencode" })
+    repo_app_dir().join("binaries").join(if cfg!(windows) { "opencode-x86_64-pc-windows-msvc.exe" } else { "opencode" })
 }
 
 fn plugin_path() -> PathBuf {
     let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)).unwrap_or_default();
     // opencode v2: plugin berupa folder berisi `server.js` (disiapkan `prepare-engine.ts --plugin`).
     let beside = exe_dir.join("resources").join("zandor-plugin");
-    if beside.exists() { beside } else { repo_tauri_dir().join("resources").join("zandor-plugin") }
+    if beside.exists() { beside } else { repo_app_dir().join("resources").join("zandor-plugin") }
 }
 
 fn to_state(s: &EngineSnapshot) -> EngineState {

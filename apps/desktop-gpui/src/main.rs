@@ -10,60 +10,60 @@ mod shell;
 mod theme;
 mod ui;
 
-// ---- Backend bersama dengan Tauri: sumber tunggal di apps/desktop/src-tauri/src ----
+// ---- Backend (dipindah dari aplikasi Tauri lama): apps/desktop-gpui/backend ----
 #[allow(dead_code, unused_imports)]
-#[path = "../../desktop/src-tauri/src/bundled_skills.rs"]
+#[path = "../backend/bundled_skills.rs"]
 mod bundled_skills;
 #[allow(dead_code, unused_imports)]
-#[path = "../../desktop/src-tauri/src/files.rs"]
+#[path = "../backend/files.rs"]
 mod files;
 #[allow(dead_code, unused_imports)]
-#[path = "../../desktop/src-tauri/src/git.rs"]
+#[path = "../backend/git.rs"]
 mod git;
 #[allow(dead_code, unused_imports)]
-#[path = "../../desktop/src-tauri/src/jobs.rs"]
+#[path = "../backend/jobs.rs"]
 mod jobs;
 #[allow(dead_code, unused_imports)]
-#[path = "../../desktop/src-tauri/src/memory.rs"]
+#[path = "../backend/memory.rs"]
 mod memory;
 #[allow(dead_code, unused_imports)]
-#[path = "../../desktop/src-tauri/src/providers.rs"]
+#[path = "../backend/providers.rs"]
 mod providers;
 #[allow(dead_code, unused_imports)]
-#[path = "../../desktop/src-tauri/src/registry.rs"]
+#[path = "../backend/registry.rs"]
 mod registry;
 #[allow(dead_code, unused_imports)]
-#[path = "../../desktop/src-tauri/src/secrets.rs"]
+#[path = "../backend/secrets.rs"]
 mod secrets;
 #[allow(dead_code, unused_imports)]
-#[path = "../../desktop/src-tauri/src/shells.rs"]
+#[path = "../backend/shells.rs"]
 mod shells;
 #[allow(dead_code, unused_imports)]
-#[path = "../../desktop/src-tauri/src/syscheck.rs"]
+#[path = "../backend/syscheck.rs"]
 mod syscheck;
 #[allow(dead_code, unused_imports)]
-#[path = "../../desktop/src-tauri/src/fonts.rs"]
+#[path = "../backend/fonts.rs"]
 mod fonts;
 #[allow(dead_code, unused_imports)]
-#[path = "../../desktop/src-tauri/src/images.rs"]
+#[path = "../backend/images.rs"]
 mod images;
 #[allow(dead_code, unused_imports)]
-#[path = "../../desktop/src-tauri/src/office_check.rs"]
+#[path = "../backend/office_check.rs"]
 mod office_check;
 #[allow(dead_code, unused_imports)]
-#[path = "../../desktop/src-tauri/src/openvsx.rs"]
+#[path = "../backend/openvsx.rs"]
 mod openvsx;
 #[allow(dead_code, unused_imports)]
-#[path = "../../desktop/src-tauri/src/openwith.rs"]
+#[path = "../backend/openwith.rs"]
 mod openwith;
 #[allow(dead_code, unused_imports)]
-#[path = "../../desktop/src-tauri/src/control.rs"]
+#[path = "../backend/control.rs"]
 mod control;
 #[allow(dead_code, unused_imports)]
-#[path = "../../desktop/src-tauri/src/netprobe.rs"]
+#[path = "../backend/netprobe.rs"]
 mod netprobe;
 #[allow(dead_code)]
-#[path = "../../desktop/src-tauri/src/liveserver.rs"]
+#[path = "../backend/liveserver.rs"]
 mod liveserver;
 #[allow(dead_code)]
 #[path = "host/engine.rs"]

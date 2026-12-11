@@ -10,7 +10,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const pkg = resolve(import.meta.dir, "..");
-const bin = resolve(pkg, "..", "..", "apps", "desktop", "src-tauri", "binaries", "opencode-x86_64-pc-windows-msvc.exe");
+const bin = resolve(pkg, "..", "..", "apps", "desktop-gpui", "binaries", "opencode-x86_64-pc-windows-msvc.exe");
 const tmp = (tag: string) => realpathSync.native(mkdtempSync(join(tmpdir(), `zandor-jobs-${tag}-`)));
 
 const ws = tmp("ws");

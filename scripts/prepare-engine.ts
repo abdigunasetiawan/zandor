@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const root = join(import.meta.dir, "..");
-const tauri = join(root, "apps", "desktop", "src-tauri");
+const tauri = join(root, "apps", "desktop-gpui"); // binaries/ + resources/ aplikasi GPUI
 const args = new Set(process.argv.slice(2));
 const both = !args.has("--fetch") && !args.has("--plugin") && !args.has("--deps");
 

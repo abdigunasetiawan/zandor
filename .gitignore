@@ -30,7 +30,7 @@ playwright-report/
 *.tsbuildinfo
 
 # Artefak engine (diunduh/dibundel oleh scripts/prepare-engine.ts)
-apps/desktop/src-tauri/resources/
+apps/desktop-gpui/resources/
 
 /apps/desktop-gpui/target/
 # Penanda versi build lokal saat development (tidak ikut di-commit/rilis)

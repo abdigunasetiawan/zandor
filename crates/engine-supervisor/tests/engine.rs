@@ -18,7 +18,7 @@ fn opencode_bin() -> Option<PathBuf> {
         .map(PathBuf::from)
         .unwrap_or_else(|_| {
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../apps/desktop/src-tauri/binaries/opencode-x86_64-pc-windows-msvc.exe")
+                .join("../../apps/desktop-gpui/binaries/opencode-x86_64-pc-windows-msvc.exe")
         });
     if p.exists() {
         return Some(p);
