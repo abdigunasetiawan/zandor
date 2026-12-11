@@ -500,6 +500,10 @@ impl ChatPanel {
             return None;
         }
         let last_id = last.info.id.clone();
+        // Masih wawancara (belum ada rencana jadi): jangan tampilkan "Rencana siap".
+        if mode == WorkMode::Plan && !crate::core::work_mode::looks_like_plan(&crate::core::work_mode::last_turn_text(&st.visible().collect::<Vec<_>>())) {
+            return None;
+        }
         let plan = (mode == WorkMode::Plan).then(|| self.ensure_plan_doc(i, sid, &last_id, cx)).flatten();
         let prd = Some(doc_path(sid, PRD_FILE)).filter(|p| mode == WorkMode::Plan && p.exists()).map(|p| p.to_string_lossy().into_owned());
         let (title, desc) = (i.t("workmode.followPlan"), i.t(if plan.is_some() { "workmode.followPlanDescSaved" } else { "workmode.followPlanDesc" }));

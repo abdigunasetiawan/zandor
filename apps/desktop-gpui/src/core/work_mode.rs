@@ -138,6 +138,13 @@ yang mirip) lalu berhenti. Jangan mulai mengerjakan sebelum pengguna menyetujui.
     )
 }
 
+/// Giliran Plan berisi rencana jadi (bukan masih wawancara/bertanya)? Instruksi Plan mewajibkan bagian
+/// "Skill yang dipakai" di rencana akhir, jadi bagian itu dipakai sebagai penanda.
+pub fn looks_like_plan(text: &str) -> bool {
+    let low = text.to_lowercase();
+    ["skill yang dipakai", "skill yang digunakan", "skills used", "skills to use"].iter().any(|k| low.contains(k))
+}
+
 /// Mode dari penanda instruksi sintetis (`[Mode Zandor: …]`) di pesan pengguna terakhir; tanpa penanda = Build.
 pub fn mode_from_user(msgs: &[&super::types::ChatMessage]) -> WorkMode {
     let Some(u) = msgs.iter().rev().find(|m| m.info.role == super::types::Role::User) else { return WorkMode::Build };
@@ -218,6 +225,11 @@ mod tests {
         assert!(p.starts_with("[Mode Zandor: PLAN]") && p.contains("design tree"));
         assert_eq!(method_instruction("hilang", PLAN, none), PLAN);
         assert!(method_instruction("x", PLAN, |_| Some("isi".into())).contains("<skill name=\"x\">\nisi\n</skill>"));
+    }
+    #[test]
+    fn deteksi_rencana_jadi() {
+        assert!(looks_like_plan("1. Buat index.html\n\n## Skill yang dipakai\n- tidak ada"));
+        assert!(!looks_like_plan("Pertanyaan 1 — Bidang?\n1. Developer (Rekomendasi)\n2. Desainer"));
     }
     #[test]
     fn markdown_rencana() {
