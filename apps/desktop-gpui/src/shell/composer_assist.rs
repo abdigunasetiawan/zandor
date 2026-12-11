@@ -99,10 +99,22 @@ impl ChatPanel {
             return;
         }
         self.assist.commands_req = Some(root.to_string());
-        let task = self.chat.read(cx).list_commands(root, cx);
+        // tanpa project tidak membangunkan engine: hanya skill Zandor
+        let task = if root.is_empty() { gpui::Task::ready(vec![]) } else { self.chat.read(cx).list_commands(root, cx) };
         let r = root.to_string();
+        // Skill Zandor (global, project, sumber luar) ikut ditawarkan lewat `/`, walau engine tidak melaporkannya.
+        let dir = root.to_string();
+        let zskills = cx.background_spawn(async move {
+            let paths = crate::core::acp::zandor::Paths::new(crate::core::services::app_data_dir());
+            crate::core::acp::zandor::skills(&paths, &dir)
+        });
         cx.spawn(async move |this, cx| {
-            let list = task.await;
+            let mut list = task.await;
+            for sk in zskills.await {
+                if !list.iter().any(|c| c.name == sk.name) {
+                    list.push(crate::core::engine::EngineCommand { name: sk.name, description: (!sk.description.is_empty()).then_some(sk.description), source: Some("skill".into()), hints: vec![] });
+                }
+            }
             this.update(cx, |s, cx| {
                 if s.assist.commands_req.as_deref() == Some(&r) {
                     s.assist.commands = Some((r, list));
@@ -133,9 +145,9 @@ impl ChatPanel {
         let root = self.root_dir(cx);
         match token.kind {
             TokenKind::Slash => {
-                if let Some(r) = &root {
-                    self.load_commands(r, cx);
-                }
+                // tanpa project: kunci "" (hanya skill global Zandor)
+                let ckey = root.clone().unwrap_or_default();
+                self.load_commands(&ckey, cx);
                 let builtin: Vec<SugEntry> = BUILTIN_COMMANDS
                     .iter()
                     .map(|n| SugEntry {
@@ -152,7 +164,7 @@ impl ChatPanel {
                     .assist
                     .commands
                     .as_ref()
-                    .filter(|(r, _)| Some(r) == root.as_ref())
+                    .filter(|(r, _)| *r == ckey)
                     .map(|(_, l)| l.clone())
                     .unwrap_or_default()
                     .into_iter()

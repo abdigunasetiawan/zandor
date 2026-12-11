@@ -1045,6 +1045,8 @@ enum IconPaint {
 
 struct PrepaintState {
     icons: Vec<IconPaint>,
+    /// Area badge berikon (kursor tangan saat dihover).
+    badges: Vec<gpui::Hitbox>,
     lines: Vec<(usize, ShapedLine)>,
     wlines: Vec<(usize, WrappedLine, Pixels)>,
     quads: Vec<PaintQuad>,
@@ -1258,6 +1260,8 @@ impl Element for TextElement {
             let left = bounds.left();
             let (mut wlines, mut quads, mut start, mut y) = (vec![], vec![], 0usize, px(0.));
             let mut icons: Vec<IconPaint> = vec![];
+            let mut badges: Vec<Bounds<Pixels>> = vec![];
+            let mut badge_hb: Vec<gpui::Hitbox> = vec![];
             let icon_spans = |l: &str| -> Vec<(Range<usize>, ChipIcon, gpui::Hsla)> {
                 chip_spans(l, &input.chips)
                     .into_iter()
@@ -1343,9 +1347,11 @@ impl Element for TextElement {
                     if let (Some(a), Some(e)) = (wl.position_for_index(r.start, lh), wl.position_for_index(r.end, lh))
                         && a.y == e.y
                     {
-                        let pad = font_size * 0.2;
-                        let top = bounds.top() + y + a.y + lh * 0.08;
-                        quads.push(fill(Bounds::from_corners(point(left + a.x - pad, top), point(left + e.x + pad, top + lh * 0.84)), chip_bg).corner_radii(font_size * 0.3));
+                        let pad = font_size * 0.3;
+                        let top = bounds.top() + y + a.y + lh * 0.04;
+                        let bb = Bounds::from_corners(point(left + a.x - pad, top), point(left + e.x + pad, top + lh * 0.92));
+                        quads.push(fill(bb, chip_bg).corner_radii(px(6.)));
+                        badges.push(bb);
                     }
                     if let Some(a) = wl.position_for_index(r.start, lh) {
                         // ikon di kiri ruang `W`; sisa lebarnya jadi jarak ke nama
@@ -1397,7 +1403,10 @@ impl Element for TextElement {
                 start = end + 1;
                 y += h;
             }
-            return PrepaintState { icons, lines: vec![], wlines, quads, line: None, cursor: mcursor, selection: None };
+            for b in badges {
+                badge_hb.push(window.insert_hitbox(b, gpui::HitboxBehavior::Normal));
+            }
+            return PrepaintState { icons, badges: badge_hb, lines: vec![], wlines, quads, line: None, cursor: mcursor, selection: None };
         }
         if input.multiline && !input.content.is_empty() {
             let lh = window.line_height();
@@ -1485,7 +1494,7 @@ impl Element for TextElement {
                 lines.push((start, shaped));
                 start = end + 1;
             }
-            return PrepaintState { icons: vec![], lines, wlines: vec![], quads, line: None, cursor: mcursor, selection: None };
+            return PrepaintState { icons: vec![], badges: vec![], lines, wlines: vec![], quads, line: None, cursor: mcursor, selection: None };
         }
         let line = window
             .text_system()
@@ -1525,6 +1534,7 @@ impl Element for TextElement {
             lines: vec![],
             wlines: vec![],
             icons: vec![],
+            badges: vec![],
             quads: vec![],
             line: Some(line),
             cursor,
@@ -1568,6 +1578,9 @@ impl Element for TextElement {
                 wy += wl.size(lh).height.max(lh);
             }
             let lines = std::mem::take(&mut prepaint.lines);
+            for hb in prepaint.badges.drain(..) {
+                window.set_cursor_style(CursorStyle::PointingHand, &hb);
+            }
             for ic in prepaint.icons.drain(..) {
                 match ic {
                     IconPaint::Image(b, img) => {
