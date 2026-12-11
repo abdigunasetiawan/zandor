@@ -1585,7 +1585,7 @@ impl Render for ChatPanel {
         let sug_el = sug.as_ref().map(|s| self.render_suggest(s, cx));
         // berkas yang disebut lewat `@` tampil sebagai badge di input, bukan kartu
         let ctext = self.input.read(cx).text().to_string();
-        let card_files: Vec<usize> = self.assist.files.iter().enumerate().filter(|(_, f)| !self.assist.mentions.iter().any(|(_, u, _)| *u == f.url) && !ctext.contains(&composer_draft::citation(f))).map(|(n, _)| n).collect();
+        let card_files: Vec<usize> = self.assist.files.iter().enumerate().filter(|(_, f)| composer_draft::is_image(f) || !self.assist.mentions.iter().any(|(_, u, _)| *u == f.url) && !ctext.contains(&composer_draft::citation(f))).map(|(n, _)| n).collect();
         let chips = (!card_files.is_empty()).then(|| {
             // Kartu lampiran: 3 kolom, maksimal 2 baris terlihat; selebihnya digulir.
             let thumb_side = rem::SPACE[6];

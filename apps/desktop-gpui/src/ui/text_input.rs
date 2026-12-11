@@ -1444,7 +1444,8 @@ impl Element for TextElement {
                         let pad = font_size * 0.3;
                         let top = bounds.top() + y + a.y + lh * 0.04;
                         // padding kiri ada di dalam ruang ikon `W`; hanya kanan yang memakan spasi (mono) agar jarak antarbadge tetap ada
-                        let bb = Bounds::from_corners(point(left + a.x - pad, top), point(left + e.x + pad, top + lh * 0.92));
+                        // dijepit ke tepi area teks: di luar itu terpotong (sudut membulat hilang di awal/akhir baris)
+                        let bb = Bounds::from_corners(point((left + a.x - pad).max(bounds.left()), top), point((left + e.x + pad).min(bounds.right()), top + lh * 0.92));
                         // latar = warna badge tipis, agar tetap terlihat di tema gelap
                         let mut bg = *col;
                         bg.a = 0.16;

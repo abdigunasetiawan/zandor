@@ -221,6 +221,8 @@ impl ChatPanel {
             return;
         }
         let c = citation(&a);
+        // gambar (pola T3 Code): kartu thumbnail selalu tampil; badge sebaris hanya bila composer sudah berisi teks
+        let cite = cite && (!is_image(&a) || !self.input.read(cx).text().trim().is_empty());
         self.assist.files.push(a);
         if cite {
             let (text, caret) = {
@@ -278,7 +280,7 @@ impl ChatPanel {
         }
         // badge lampiran hilang dari teks (mis. Ctrl+A lalu hapus): lampirannya ikut dilepas
         let mentioned: Vec<String> = self.assist.mentions.iter().map(|(_, u, _)| u.clone()).collect();
-        self.assist.files.retain(|f| mentioned.contains(&f.url) || text.contains(&citation(f)));
+        self.assist.files.retain(|f| is_image(f) || mentioned.contains(&f.url) || text.contains(&citation(f)));
         let c = cx.global::<crate::theme::Theme>().colors.clone();
         let mut chips: Vec<SharedString> = self.assist.files.iter().map(|f| citation(f).into()).collect();
         let mut tint = std::collections::HashMap::new();
