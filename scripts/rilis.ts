@@ -178,7 +178,7 @@ function release(version: string) {
 
   // Profil `dist` (fat LTO, strip) untuk rilis; --fast memakai profil release (thin LTO) untuk uji installer.
   const profile = flag("--fast") ? "release" : "dist";
-  console.log(`• build ${version} (profil ${profile}, build ${withInsiderFeature ? "insider" : "publik"}${insider ? ", prerelease" : ", rilis utama"})`);
+  step(`build ${version} (profil ${profile}, build ${withInsiderFeature ? "insider" : "publik"}${insider ? ", prerelease" : ", rilis utama"})`);
   const buildStart = Date.now();
   // CI tidak punya cache registry lokal: unduh dependensi (tetap terkunci oleh Cargo.lock).
   const offline = process.env.CI ? [] : ["--offline"];
@@ -186,7 +186,7 @@ function release(version: string) {
   const buildMs = Date.now() - buildStart;
   console.log(`✓ build selesai dalam ${duration(buildMs)}`);
 
-  console.log("• menyusun berkas");
+  step("menyusun berkas");
   const stage = join(OUT, "stage");
   rmSync(stage, { recursive: true, force: true });
   mkdirSync(join(stage, "resources"), { recursive: true });
@@ -210,7 +210,7 @@ function release(version: string) {
   if (!existsSync(join(plugin, "server.js"))) die(`plugin tidak ada: ${plugin} (jalankan bun scripts/prepare-engine.ts --plugin)`);
   cpSync(plugin, join(stage, "resources", "zandor-plugin"), { recursive: true });
 
-  console.log("• membuat installer");
+  step("membuat installer");
   const installer = join(OUT, `Zandor-Setup-${version}.exe`);
   run([makensis, "/V2", `/DVERSION=${version}`, `/DSTAGE=${stage}`, `/DOUTFILE=${installer}`, join(APP, "installer", "zandor.nsi")]);
 
@@ -222,7 +222,7 @@ function release(version: string) {
   const notes = notesFile ? readFileSync(notesFile, "utf8").trim() : (opt("--notes") ?? "");
   // Pembaruan delta: daftar seluruh berkas terpasang (isi asli + aset gzip). Berkas yang sama dengan rilis
   // sebelumnya memakai ulang aset lamanya, jadi hanya berkas yang berubah diunggah (dan diunduh pengguna).
-  console.log("• menyusun berkas delta");
+  step("menyusun berkas delta");
   const prev = previousManifest(insider);
   const deltaDir = join(OUT, "delta");
   rmSync(deltaDir, { recursive: true, force: true });
@@ -264,13 +264,14 @@ function release(version: string) {
   console.log(`✓ ${manifestPath}`);
 
   if (dry) {
+    step("");
     console.log("• --dry-run: tidak diunggah.");
     return;
   }
   if (insider) {
     // Prerelease tidak pernah menjadi "latest", jadi pengguna publik tidak menerimanya. Manifes insider ditaruh di
     // rilis bertag tetap `insider` (dibuat sekali) agar updater build insider punya alamat yang tidak berubah.
-    console.log(`• mengunggah rilis insider ${tag}`);
+    step(`mengunggah rilis insider ${tag}`);
     run(["gh", "release", "create", tag, installer, ...deltaAssets, "--repo", REPO, "--target", head, "--prerelease",
       "--title", `Zandor ${version} (insider)`, "--notes", notes || `Zandor ${version} (insider).`]);
     if (!run(["gh", "release", "view", "insider", "--repo", REPO, "--json", "tagName"], { quiet: true, allowFail: true })) {
@@ -278,6 +279,7 @@ function release(version: string) {
         "--title", "Zandor insider (manifes pembaruan)", "--notes", "Manifes pembaruan saluran insider. Jangan dihapus."]);
     }
     run(["gh", "release", "upload", "insider", manifestPath, "--repo", REPO, "--clobber"]);
+    step("");
     console.log(`✓ https://github.com/${REPO}/releases/tag/${tag}`);
     logRelease({ version: `${version}-insider`, profile, commit: head, buildMs, totalMs: Date.now() - startedAt, sizeMb: size / 1048576 });
     return;
@@ -285,7 +287,7 @@ function release(version: string) {
   // Salinan bernama tetap: tombol unduh README memakai releases/latest/download/Zandor-Setup.exe.
   const stable = join(OUT, "Zandor-Setup.exe");
   copyFileSync(installer, stable);
-  console.log(`• mengunggah rilis ${tag}`);
+  step(`mengunggah rilis ${tag}`);
   run([
     // Hanya satu salinan installer (±120 MB) yang diunggah: unggahan adalah tahap terlama rilis.
     "gh", "release", "create", tag, stable, manifestPath, ...deltaAssets,
@@ -299,11 +301,21 @@ function release(version: string) {
     }
     run(["gh", "release", "upload", "insider", manifestPath, "--repo", REPO, "--clobber"]);
   }
+  step("");
   console.log(`✓ https://github.com/${REPO}/releases/tag/${tag}`);
   logRelease({ version: withInsiderFeature ? `${version} (insider)` : version, profile, commit: head, buildMs, totalMs: Date.now() - startedAt, sizeMb: size / 1048576 });
 }
 
 const startedAt = Date.now();
+let stepName = "";
+let stepAt = Date.now();
+/** Tandai awal langkah rilis dan cetak durasi langkah sebelumnya (mencari tahap yang lambat). */
+function step(name: string) {
+  if (stepName) console.log(`  ⏱ ${stepName}: ${duration(Date.now() - stepAt)}`);
+  stepName = name;
+  stepAt = Date.now();
+  if (name) console.log(`• ${name}`);
+}
 const LOG_FILE = join(ROOT, "scripts", "rilis-log.md");
 
 /** `12m 05s` dari milidetik. */
