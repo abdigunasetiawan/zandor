@@ -1750,7 +1750,7 @@ impl Render for ChatPanel {
         .when(mode_follow.is_some() || psuggest.is_some() || child_banner.is_some() || agents_dock.is_some() || qdock.is_some(), |d| {
             d.child(div().flex().flex_col().mx(t.rem(1.)).mb(-t.space(2)).children(mode_follow).children(psuggest).children(child_banner).children(agents_dock).children(qdock))
         })
-        .children(sug_el).children(chips).child(
+        .children(sug_el.map(|s| div().mx(t.rem(1.)).mb(-t.space(2)).child(s))).children(chips).child(
             surface(&t, SurfaceKind::Composer)
                 .relative()
                 .flex()
