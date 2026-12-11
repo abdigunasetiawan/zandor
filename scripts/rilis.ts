@@ -244,7 +244,9 @@ function release(version: string) {
     version,
     notes,
     pub_date: new Date().toISOString(),
-    url: `https://github.com/${REPO}/releases/download/${tag}/Zandor-Setup-${version}.exe`,
+    // Rilis utama mengunggah installer SEKALI dengan nama tetap (dipakai juga tombol README lewat releases/latest);
+    // URL tetap unik per versi karena tag ada di jalurnya. Prerelease insider tetap bernama berversi.
+    url: `https://github.com/${REPO}/releases/download/${tag}/${insider ? `Zandor-Setup-${version}.exe` : "Zandor-Setup.exe"}`,
     sha256,
     size,
     signature,
@@ -281,7 +283,8 @@ function release(version: string) {
   copyFileSync(installer, stable);
   console.log(`• mengunggah rilis ${tag}`);
   run([
-    "gh", "release", "create", tag, installer, stable, manifestPath, ...deltaAssets,
+    // Hanya satu salinan installer (±120 MB) yang diunggah: unggahan adalah tahap terlama rilis.
+    "gh", "release", "create", tag, stable, manifestPath, ...deltaAssets,
     "--repo", REPO, "--target", head, "--title", `Zandor ${version} (beta)`, "--notes", notes || `Zandor ${version} (beta).`,
   ]);
   if (withInsiderFeature) {
