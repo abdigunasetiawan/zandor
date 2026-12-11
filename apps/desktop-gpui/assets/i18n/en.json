@@ -1994,6 +1994,7 @@
   "cmd.restart.failed": "Failed to restart: {error}",
   "cmd.goHome": "Go home",
   "cmd.designSystem": "Open Design System",
+  "cmd.showUpdate": "Show update card",
   "cmd.screens": "Open Screens",
   "cmd.labs": "Open Labs",
   "cmd.fullscreen": "Toggle full screen (hide taskbar)",

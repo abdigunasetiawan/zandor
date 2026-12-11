@@ -1994,6 +1994,7 @@
   "cmd.restart.failed": "Gagal memulai ulang: {error}",
   "cmd.goHome": "Ke beranda",
   "cmd.designSystem": "Buka Design System",
+  "cmd.showUpdate": "Tampilkan kartu pembaruan",
   "cmd.screens": "Buka Screens",
   "cmd.labs": "Buka Labs",
   "cmd.fullscreen": "Layar penuh (sembunyikan taskbar)",

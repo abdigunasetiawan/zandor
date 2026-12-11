@@ -462,6 +462,7 @@ pub const COMMANDS: &[CommandDef] = &[
     c("dev.deleteChats", "cmd.deleteChats", Group::Dev, None),
     c("help.about", "cmd.about", Group::Help, None),
     c("help.tour", "cmd.tour", Group::Help, None),
+    CommandDef { id: "help.showUpdate", title_key: "cmd.showUpdate", group: Group::Help, shortcut: None, keywords: &["update", "pembaruan", "versi", "rilis", "kartu", "apa yang baru"] },
     CommandDef {
         id: "image.generate",
         title_key: "cmd.generateImage",

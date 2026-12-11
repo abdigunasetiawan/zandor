@@ -372,6 +372,14 @@ impl Root {
             }
             "app.goHome" => app.update(cx, |a, cx| a.push("/", cx)),
             "help.tour" => app.update(cx, |a, cx| a.push("/welcome", cx)),
+            "help.showUpdate" => {
+                if let Some(u) = crate::core::update::Updater::global(cx) {
+                    if let Some(key) = u.update(cx, |u, cx| u.reveal(cx)) {
+                        let title = cx.global::<I18n>().t(key);
+                        Toasts::show(crate::ui::ToastInput::new(title), cx);
+                    }
+                }
+            }
             "dev.designSystem" => app.update(cx, |a, cx| a.push("/design-system", cx)),
             "dev.screens" => app.update(cx, |a, cx| a.push("/screens", cx)),
             "dev.labs" => app.update(cx, |a, cx| a.push("/labs", cx)),

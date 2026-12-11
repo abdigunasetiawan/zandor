@@ -438,6 +438,8 @@ pub struct Updater {
     applied: bool,
     /// Pasang begitu unduhan selesai (tombol "Update sekarang" saat installer belum terunduh).
     install_after: bool,
+    /// Cek dipicu perintah palet: beri tahu hasilnya lewat toast bila tidak ada versi baru / gagal.
+    announce: bool,
 }
 
 struct UpdaterHandle(Entity<Updater>);
@@ -462,7 +464,7 @@ impl Updater {
             (None, Some(p)) => Phase::Ready { version: p.version.clone(), notes: String::new() },
             _ => Phase::Idle,
         };
-        let e = cx.new(|_| Updater { phase, last_check: None, dismissed: None, preview, manifest: None, pending, applied: false, install_after: false });
+        let e = cx.new(|_| Updater { phase, last_check: None, dismissed: None, preview, manifest: None, pending, applied: false, install_after: false, announce: false });
         cx.set_global(UpdaterHandle(e.clone()));
         if reason.is_some() {
             return;
@@ -511,6 +513,31 @@ impl Updater {
     /// Ukuran unduhan versi yang ditawarkan (bita): delta bila bisa dipakai, selain itu installer penuh.
     pub fn size(&self) -> Option<u64> {
         self.manifest.as_ref().map(|m| m.delta_size.filter(|d| *d > 0).unwrap_or(m.size)).filter(|s| *s > 0)
+    }
+
+    /// Perintah palet "Tampilkan kartu pembaruan": munculkan lagi kartu yang sudah ditutup, atau cek dulu bila belum ada
+    /// versi yang ditawarkan. Di build pengembangan menyalakan pratinjau (manifes rilis sungguhan, unduh/pasang tidak
+    /// tersedia) agar kartunya bisa dilihat. Hasil = kunci i18n pesan untuk pengguna (None = kartu langsung tampil).
+    pub fn reveal(&mut self, cx: &mut Context<Self>) -> Option<&'static str> {
+        self.dismissed = None;
+        if self.offered_version().is_some() {
+            cx.notify();
+            return None;
+        }
+        if release_version().is_none() && !self.preview {
+            self.preview = true;
+            self.phase = Phase::Idle;
+        }
+        if let Phase::Disabled(r) = &self.phase {
+            return Some(match r {
+                Disabled::DevBuild => "update.disabled.dev",
+                Disabled::NotInstalled => "update.disabled.notInstalled",
+                Disabled::Store => "update.disabled.store",
+            });
+        }
+        self.announce = true;
+        self.check(cx);
+        Some("update.checking")
     }
 
     pub fn dismiss(&mut self, cx: &mut Context<Self>) {
@@ -587,6 +614,17 @@ impl Updater {
         match ev {
             Event::Checked(res) => {
                 self.last_check = Some(chrono::Local::now());
+                if std::mem::take(&mut self.announce) {
+                    let i = cx.global::<crate::i18n::I18n>().clone();
+                    let msg = match &res {
+                        Ok(None) if self.pending.is_none() => Some(i.t("update.upToDate")),
+                        Err(e) => Some(i.tp("update.error", &[("error", e)])),
+                        _ => None,
+                    };
+                    if let Some(m) = msg {
+                        crate::ui::Toasts::show(crate::ui::ToastInput::new(m), cx);
+                    }
+                }
                 match res {
                     Ok(Some(m)) => {
                         self.phase = Phase::Available { version: m.version.clone(), notes: m.notes.clone(), size: m.size };
