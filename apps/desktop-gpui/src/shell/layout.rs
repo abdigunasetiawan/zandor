@@ -478,19 +478,43 @@ impl Render for ShellLayout {
                         // Jatuhkan berkas di mana saja di panel chat → lampiran. Dipasang di pembungkus (bukan di view
                         // chat yang di-cache) agar area pesan juga menerima, tidak hanya composer.
                         let chat_view = v.clone().downcast::<super::chat_panel::ChatPanel>().ok();
-                        div()
-                            .relative()
+                        // Lapisan teratas: tak terlihat dan tak menghalangi klik, muncul (ikon + judul di tengah) hanya saat
+                        // berkas dari OS diseret di atas panel. Sudut mengikuti gaya panel (pulau = membulat, rapat = siku).
+                        let (accent, drop_bg) = (c.accent, c.accent.opacity(0.08));
+                        let drop_title = cx.global::<crate::i18n::I18n>().t("chat.dropTitle");
+                        let drop_hint = cx.global::<crate::i18n::I18n>().t("chat.dropHint");
+                        let drop_layer = div()
+                            .id("chat-drop-layer")
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .justify_center()
+                            .gap(t.space(2))
+                            .border_2()
+                            .border_dashed()
+                            .border_color(gpui::transparent_black())
+                            .when(!flush, |d| d.rounded(t.rem(rem::RADIUS_LG)))
+                            .opacity(0.)
+                            .drag_over::<gpui::ExternalPaths>(move |st, _, _, _| st.opacity(1.).bg(drop_bg).border_color(accent))
+                            .child(icon("upload").size(crate::ui::IconSize::Lg).color(accent))
+                            .child(div().text_size(t.rem(t.ty(crate::theme::LABEL).size)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(c.fg).child(drop_title))
+                            .child(crate::ui::TypeExt::small(div(), &t).text_color(c.fg_muted).child(drop_hint))
                             .when_some(chat_view, |d, cv| {
                                 d.on_drop(move |paths: &gpui::ExternalPaths, _, cx| {
                                     cv.update(cx, |s, cx| s.attach_dropped(paths.paths(), cx));
                                 })
-                            })
+                            });
+                        div()
+                            .relative()
                             .flex()
                             .flex_col()
                             .size_full()
                             .child(scene)
                             .child(v.clone().cached(gpui::StyleRefinement::default().flex().flex_col().size_full()))
                             .child(mascot)
+                            .child(drop_layer)
                             .into_any_element()
                     }
                     None => div().into_any_element(),

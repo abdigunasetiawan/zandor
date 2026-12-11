@@ -865,6 +865,8 @@
   "mention.error": "File search failed: {error}",
   "composer.suggestHint": "↑↓ select · Enter/Tab apply · Esc close",
   "chat.send": "Send",
+  "chat.dropTitle": "Drop files to attach",
+  "chat.dropHint": "Images, documents, or folders will be added to your message",
   "chat.stop": "Stop",
   "chat.model": "Model",
   "chat.noModel": "No models yet. Add a provider connection first.",

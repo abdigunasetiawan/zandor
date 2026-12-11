@@ -865,6 +865,8 @@
   "mention.error": "Gagal mencari berkas: {error}",
   "composer.suggestHint": "↑↓ pilih · Enter/Tab pakai · Esc tutup",
   "chat.send": "Kirim",
+  "chat.dropTitle": "Jatuhkan berkas untuk dilampirkan",
+  "chat.dropHint": "Gambar, dokumen, atau folder akan ditambahkan ke pesan",
   "chat.stop": "Hentikan",
   "chat.model": "Model",
   "chat.noModel": "Belum ada model. Tambahkan koneksi provider terlebih dahulu.",
