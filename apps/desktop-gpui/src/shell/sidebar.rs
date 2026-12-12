@@ -1142,7 +1142,8 @@ impl Render for Sidebar {
             .child(div().typo(&t, H4).child("Zandor"))
             // Lencana hanya di build dev (pembeda dari Zandor terpasang); build rilis tanpa lencana.
             .when(cfg!(debug_assertions), |d| d.child(badge("Dev").tone(BadgeTone::Neutral)))
-            .child(div().flex_1())
+            // Titlebar menyatu dengan panel: ruang kosong kepala sidebar = area seret jendela.
+            .child(div().flex_1().self_stretch().window_control_area(gpui::WindowControlArea::Drag))
             .child(
                 icon_button("sb-search", "search", i.t("sb.searchToggle")).muted(true)
                     .variant(ButtonVariant::Ghost)
@@ -1156,7 +1157,8 @@ impl Render for Sidebar {
                         }
                         cx.notify();
                     })),
-            );
+            )
+            .child(div().flex_none().w(crate::ui::header_reserve("sidebar", cx)));
 
         let search = self.show_search.then(|| {
             div().px(t.space(3)).pb(t.space(2)).child(

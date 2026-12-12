@@ -78,6 +78,21 @@ pub fn v_divider(t: &Theme) -> Div {
 
 // ---------- PanelHeader ----------
 
+/// Ruang kanan yang dicadangkan di kepala panel paling kanan untuk klaster titlebar yang melayang
+/// (titlebar menyatu dengan panel: tombol jendela, toggle panel, dll. berada di atas kepala panel).
+/// Diisi `ShellLayout`; dibaca `PanelHeader` (lewat `slot`) dan kepala khusus seperti tab Dokumen.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct HeaderReserve {
+    pub slot: Option<&'static str>,
+    pub right: gpui::Pixels,
+}
+impl gpui::Global for HeaderReserve {}
+
+/// Lebar cadangan untuk kepala panel `slot` (0 bila panel itu bukan yang paling kanan).
+pub fn header_reserve(slot: &str, cx: &App) -> gpui::Pixels {
+    cx.try_global::<HeaderReserve>().filter(|r| r.slot == Some(slot)).map(|r| r.right).unwrap_or(px(0.))
+}
+
 /// Bilah kepala panel seragam (tinggi `PANEL_HEADER_HEIGHT`, pemisah penuh tepi-ke-tepi).
 #[derive(IntoElement)]
 pub struct PanelHeader {
@@ -86,10 +101,11 @@ pub struct PanelHeader {
     border: bool,
     bg: Option<Hsla>,
     keep_actions: bool,
+    slot: Option<&'static str>,
 }
 
 pub fn panel_header() -> PanelHeader {
-    PanelHeader { left: None, right: None, border: true, bg: None, keep_actions: false }
+    PanelHeader { left: None, right: None, border: true, bg: None, keep_actions: false, slot: None }
 }
 
 impl PanelHeader {
@@ -109,6 +125,11 @@ impl PanelHeader {
         self.bg = Some(c);
         self
     }
+    /// Nama panel pemilik kepala ini; dipakai untuk mencadangkan ruang klaster titlebar ([`HeaderReserve`]).
+    pub fn slot(mut self, slot: &'static str) -> Self {
+        self.slot = Some(slot);
+        self
+    }
     /// Aksi kanan tetap terlihat walau kepala tidak di-hover.
     pub fn keep_actions(mut self, v: bool) -> Self {
         self.keep_actions = v;
@@ -118,6 +139,7 @@ impl PanelHeader {
 
 impl RenderOnce for PanelHeader {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let reserve = self.slot.map(|s| header_reserve(s, cx)).unwrap_or(px(0.));
         let t = cx.global::<Theme>();
         let mut d = div()
             .flex()
@@ -141,7 +163,9 @@ impl RenderOnce for PanelHeader {
                 .h_full()
                 .items_center()
                 .gap(t.space(2))
-                .children(self.left),
+                .children(self.left)
+                // Ruang kosong kepala panel = area seret jendela (titlebar menyatu dengan panel).
+                .child(div().flex_1().h_full().window_control_area(gpui::WindowControlArea::Drag)),
         )
         // Aksi kanan (kustomisasi, tutup) hanya tampil saat kepala panel di-hover, atau tetap tampil bila `keep_actions`
         // (mis. popover kustomisasi sedang terbuka).
@@ -159,6 +183,7 @@ impl RenderOnce for PanelHeader {
                     .child(r),
             )
         })
+        .when(reserve > px(0.), |d| d.child(div().flex_none().w(reserve).h_full().window_control_area(gpui::WindowControlArea::Drag)))
     }
 }
 

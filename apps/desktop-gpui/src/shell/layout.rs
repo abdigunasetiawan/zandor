@@ -539,6 +539,7 @@ impl Render for ShellLayout {
                         .min_h_0()
                         .child(
                             panel_header()
+                                .slot("tools")
                                 .left(
                                     div()
                                         .flex()
@@ -638,14 +639,37 @@ impl Render for ShellLayout {
             }
         }
 
+        // Titlebar menyatu dengan panel: klaster tombol (menu, navigasi, cari, pemakaian, toggle panel, pengaturan,
+        // kontrol jendela) melayang di pojok kanan atas. Kepala panel paling kanan mencadangkan ruang selebar bagian
+        // klaster yang menumpang di atasnya; rel alat dimulai di bawah klaster.
+        {
+            let cluster_w = cx.try_global::<super::titlebar::TitleCluster>().map(|c| c.0).unwrap_or(px(0.));
+            let rail_w = if rail_hidden { px(0.) } else { t.rem(rem::RAIL_WIDTH) + gap };
+            let slot = open.last().map(|i| match RESIZABLE[*i] {
+                PanelId::Sidebar => "sidebar",
+                PanelId::Chat => "chat",
+                PanelId::Docs => "docs",
+                _ => "tools",
+            });
+            let right = if cluster_w > px(0.) { (cluster_w - rail_w - gap + t.space(1)).max(px(0.)) } else { px(0.) };
+            let next = crate::ui::HeaderReserve { slot, right };
+            if cx.try_global::<crate::ui::HeaderReserve>().copied() != Some(next) {
+                cx.set_global(next);
+                // View panel di-cache: render ulang agar kepalanya membaca cadangan baru.
+                let ids: Vec<gpui::EntityId> =
+                    [&self.content.sidebar, &self.content.chat, &self.content.docs].into_iter().flatten().map(|v| v.entity_id()).collect();
+                cx.defer(move |cx| ids.into_iter().for_each(|id| cx.notify(id)));
+            }
+        }
+
         let open_for_move = open.clone();
         let mut body = div()
             .flex()
             .size_full()
             .min_h_0()
             .px(gap)
+            .pt(gap)
             .pb(gap)
-            .when(flush, |d| d.border_t_1().border_color(c.border_soft))
             .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, _, cx| {
                 if let Some(sep) = s.dragging {
                     if e.dragging() {
@@ -674,6 +698,7 @@ impl Render for ShellLayout {
                 .gap(t.space(1))
                 .w(t.rem(rem::RAIL_WIDTH))
                 .ml(gap)
+                .mt(t.rem(rem::PANEL_HEADER_HEIGHT))
                 .when(flush, |d| d.rounded_none().border_0().border_l_1().border_color(c.border_soft))
                 .py(t.space(2))
                 .capture_any_mouse_down({

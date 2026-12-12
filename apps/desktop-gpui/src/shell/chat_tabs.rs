@@ -151,6 +151,6 @@ impl ChatPanel {
                     .on_click(move |_, _, cx| app.update(cx, |a, cx| a.toggle(super::super::state::PanelId::Chat, cx))),
             );
 
-        panel_header().left(info).right(right).keep_actions(self.tabs_ui.customize.is_some()).into_any_element()
+        panel_header().slot("chat").left(info).right(right).keep_actions(self.tabs_ui.customize.is_some()).into_any_element()
     }
 }

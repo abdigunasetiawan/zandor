@@ -2,7 +2,7 @@
 use super::state::{format_combo, AppState, PANEL_IDS, SMART_RESIZE_SHORTCUT};
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
-use crate::ui::{icon, icon_button, kbd, menu_item, popup, separator, v_divider, ControlSize, IconSize};
+use crate::ui::{icon, icon_button, menu_item, popup, separator, v_divider, ControlSize, IconSize};
 use gpui::{
     anchored, div, prelude::*, px, App, Context, Anchor, Entity, IntoElement, MouseButton,
     SharedString, Window, WindowControlArea,
@@ -254,6 +254,18 @@ impl TitleBar {
     }
 }
 
+/// Lebar klaster titlebar yang melayang di pojok kanan atas (diukur saat paint), dibaca `ShellLayout`
+/// untuk mencadangkan ruang di kepala panel paling kanan.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TitleCluster(pub gpui::Pixels);
+impl gpui::Global for TitleCluster {}
+
+/// Titlebar menyatu dengan panel (tanpa baris sendiri) di ruang kerja dan modal Pengaturan (ruang kerja tetap
+/// tampil di belakangnya); halaman lain (Design System, Pemakaian, onboarding, dll.) tetap memakai baris titlebar.
+pub(crate) fn is_merged(route: &str) -> bool {
+    route.is_empty() || route == "/" || is_settings_modal(route)
+}
+
 /// Rute yang tampil sebagai modal Pengaturan di atas ruang kerja.
 pub(crate) fn is_settings_modal(route: &str) -> bool {
     matches!(route, "/settings" | "/appearance" | "/shortcuts" | "/memory" | "/automation") || route.starts_with("/settings/")
@@ -317,54 +329,18 @@ impl Render for TitleBar {
                 move |_, _, cx| app.update(cx, |a, cx| a.forward(cx))
             }));
 
-        let (hover, border, border_soft, muted) = (t.colors.hover, t.colors.border, t.colors.border_soft, t.colors.fg_muted);
-        // Area seret mengisi sisa ruang; kotak pencarian dipusatkan terhadap lebar jendela (lapisan absolut),
-        // bukan terhadap sisa ruang di antara kiri/kanan yang lebarnya berbeda.
         let drag = div().flex_1().min_w_0().h_full().window_control_area(WindowControlArea::Drag);
-        let mut center = div()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .left_0()
-            .right_0()
-            .flex()
-            .justify_center()
-            .items_center();
-        {
+        // Kotak Command Palette dihapus (titlebar ringkas); fiturnya tetap lewat tombol cari dan Ctrl+K.
+        let palette_btn = icon_button("palette", "search", format!("{palette_l} (Ctrl+K)")).muted(true).size(ControlSize::Sm).on_click({
             let cb = self.on_command.clone();
-            // Jendela sempit: kolom tengah lebih kecil dari ikon + chip pintasan, sehingga chip meluap ke toolbar.
-            // Di bawah ambang ini chip disembunyikan (label sudah menyusut habis).
-            let show_kbd = window.viewport_size().width >= t.rem(rem::SPACE[7] * 18.);
-            center = center.child(
-                div()
-                    .id("omnibox")
-                    .flex()
-                    .items_center()
-                    .gap(t.space(2))
-                    .w(gpui::relative(0.34))
-                    .max_w(t.rem(rem::SPACE[7] * 9.))
-                    .overflow_hidden()
-                    .h(t.rem(rem::CONTROL_MD))
-                    .px(t.space(3))
-                    .border_1()
-                    .border_color(border_soft)
-                    .rounded(t.rem(rem::RADIUS_MD))
-                    .text_color(muted)
-                    .text_size(t.rem(t.ty(crate::theme::BUTTON).size))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover).border_color(border))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(move |_, w, cx| {
-                        if let Some(f) = cb.clone() {
-                            f("app.palette", w, cx);
-                        }
-                    })
-                    .child(icon("search").size(IconSize::Sm).color(muted))
-                    .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(palette_l))
-                    .when(show_kbd, |d| d.child(kbd("Ctrl+K"))),
-            );
-        }
+            move |_, w, cx| {
+                if let Some(f) = cb.clone() {
+                    f("app.palette", w, cx);
+                }
+            }
+        });
 
+        let merged = is_merged(&route);
         let sysmon = self.sysmon(&t, cx);
         let mut toggles = div().flex().flex_none().items_center().gap(t.space(1)).child(sysmon).child(
             icon_button("smart", "smart_layout", smart_l).muted(true).size(ControlSize::Sm).on_click({
@@ -406,7 +382,52 @@ impl Render for TitleBar {
 
         // Peredup tanpa `occlude`, jadi tombol jendela dan area seret tetap berfungsi.
         let dim = modal.then(|| div().absolute().inset_0().bg(t.colors.backdrop));
-        bar.relative().child(nav).child(menus).child(drag).child(tools).child(controls).child(center).children(dim).into_any_element()
+        if merged {
+            // Titlebar menyatu dengan panel: tanpa baris dan tanpa kotak Command Palette. Fitur palette tetap lewat
+            // tombol cari (Ctrl+K). Klaster melayang di pojok kanan atas, tombol sejajar tengah kepala panel.
+            let flush = crate::core::settings::SettingsStore::try_global(cx).is_some_and(|s| s.read(cx).str("panelStyle") == "flush");
+            let gap = if flush { px(0.) } else { t.rem(rem::SEPARATOR) };
+            let left = div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(t.space(1))
+                .h_full()
+                .pt(gap)
+                .pr(t.space(1))
+                .child(menus)
+                .child(nav)
+                .child(palette_btn)
+                .child(v_divider(&t).h(t.rem(rem::CONTROL_SM) * 0.75))
+                .child(tools);
+            let measure = gpui::canvas(
+                |b, window, cx| {
+                    let w = b.size.width;
+                    if cx.try_global::<TitleCluster>().map(|c| c.0) != Some(w) {
+                        cx.set_global(TitleCluster(w));
+                        window.refresh();
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full();
+            return div()
+                .id("titlebar-cluster")
+                .absolute()
+                .top_0()
+                .right_0()
+                .flex()
+                .items_stretch()
+                .h(gap + t.rem(rem::PANEL_HEADER_HEIGHT))
+                .text_color(t.colors.fg)
+                .child(measure)
+                .child(left)
+                .child(controls)
+                .children(dim)
+                .into_any_element();
+        }
+        bar.relative().child(nav).child(menus).child(palette_btn).child(drag).child(tools).child(controls).children(dim).into_any_element()
     }
 }
 

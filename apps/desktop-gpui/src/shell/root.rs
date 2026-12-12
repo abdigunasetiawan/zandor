@@ -813,6 +813,7 @@ impl Render for Root {
         let t = cx.global::<Theme>().clone();
         let route = self.app.read(cx).current().to_string();
         let settings_open = is_settings_modal(&route);
+        let merged = super::titlebar::is_merged(&route);
         if settings_open && !self.settings_was_open && !self.settings_focus.contains_focused(window, cx) {
             window.focus(&self.settings_focus, cx);
         }
@@ -881,8 +882,11 @@ impl Render for Root {
             .text_color(t.colors.fg)
             .font_family(t.font_ui.clone())
             .text_size(t.rem(t.ty(crate::theme::P).size))
-            .child(self.titlebar.clone())
+            // Titlebar menyatu: klaster melayang digambar setelah isi agar berada di atas kepala panel.
+            .relative()
+            .when(!merged, |d| d.child(self.titlebar.clone()))
             .child(div().flex().flex_1().min_h_0().child(content))
+            .when(merged, |d| d.child(self.titlebar.clone()))
             .children(self.palette.clone())
             .children(self.gsearch.clone())
             .children(self.imagegen.clone())
