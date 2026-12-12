@@ -1208,7 +1208,27 @@ impl Render for Sidebar {
             .gap(t.space(1))
             .mx(t.space(3))
             .mt(t.space(2))
-            .child(
+            // Tab Projects (mode pisah): aksi utama = Project baru, bukan Chat baru.
+            .when(tab == "projects", |d| d.child(
+                button("sb-newproject")
+                    .full_width(true)
+                    .align_start(true)
+                    .variant(ButtonVariant::Outline)
+                    .soft(true)
+                    .leading_icon("folder_plus")
+                    .radius(act_r)
+                    .child(div().flex_1().truncate().child(i.t("sb.newProject")))
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        if s.store.read(cx).remotes.is_empty() {
+                            s.pick_folder(cx);
+                        } else {
+                            s.rename.update(cx, |r, cx| r.set_text("", cx));
+                            s.dialog = Some(SbDialog::AddWithEngine("local".into()));
+                            cx.notify();
+                        }
+                    })),
+            ))
+            .when(tab != "projects", |d| d.child(
                 button("sb-newchat")
                     .full_width(true)
                     .align_start(true)
@@ -1223,7 +1243,7 @@ impl Render for Sidebar {
                         s.store.update(cx, |st, cx| st.select(Some(CHAT_KEY.into()), None, cx));
                         s.app.update(cx, |a, cx| a.push("/", cx));
                     })),
-            )
+            ))
             .child(
                 button("sb-auto")
                     .full_width(true)

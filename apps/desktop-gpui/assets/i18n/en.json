@@ -391,6 +391,7 @@
   "empty.p3.title": "Documents",
   "empty.p3.body": "Select a file from the sidebar or chat to view it.",
   "sb.projects": "Projects",
+  "sb.newProject": "New project",
   "sb.addProject": "Add project (choose folder)",
   "settings.profile": "Profile",
   "profile.manage": "Profile…",
