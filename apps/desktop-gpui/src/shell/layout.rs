@@ -588,7 +588,8 @@ impl Render for ShellLayout {
                     .w_0()
                     // fase capture: panel tercatat aktif walau anaknya menelan klik; klik tidak dihentikan
                     .capture_any_mouse_down(move |_, _, cx| app_for_focus.update(cx, |a, cx| a.set_active_panel(pid, cx)))
-                    .child(frame(pid, inner)),
+                    // Pulau: panel paling kanan menyatu dengan Rel menjadi satu kartu (sisi kanannya siku, tanpa border).
+                    .child(frame(pid, inner).when(!flush && !rail_hidden && k + 1 == open.len(), |d| d.rounded_r_none().border_r_0())),
             );
 
             if k + 1 < open.len() {
@@ -651,21 +652,15 @@ impl Render for ShellLayout {
         // klaster yang menumpang di atasnya; rel alat dimulai di bawah klaster.
         {
             let cluster_w = cx.try_global::<super::titlebar::TitleCluster>().map(|c| c.0).unwrap_or(px(0.));
-            let rail_w = if rail_hidden { px(0.) } else { t.rem(rem::RAIL_WIDTH) + gap };
+            let rail_w = if rail_hidden { px(0.) } else { t.rem(rem::RAIL_WIDTH) };
             let slot = open.last().map(|i| match RESIZABLE[*i] {
                 PanelId::Sidebar => "sidebar",
                 PanelId::Chat => "chat",
                 PanelId::Docs => "docs",
                 _ => "tools",
             });
-            let right = if cluster_w <= px(0.) {
-                px(0.)
-            } else if flush {
-                (cluster_w - rail_w + t.space(1)).max(px(0.))
-            } else {
-                // Pulau: klaster seluruhnya di dalam kepala panel paling kanan.
-                cluster_w + t.space(1)
-            };
+            // Rel menempel pada panel paling kanan (tanpa jarak), klaster menempel tepi kanan jendela.
+            let right = if cluster_w <= px(0.) { px(0.) } else { (cluster_w - rail_w - gap + t.space(1)).max(px(0.)) };
             let next = crate::ui::HeaderReserve { slot, right };
             if cx.try_global::<crate::ui::HeaderReserve>().copied() != Some(next) {
                 cx.set_global(next);
@@ -704,23 +699,18 @@ impl Render for ShellLayout {
 
         if !rail_hidden {
             let tools_open = !self.app.read(cx).is_collapsed(PanelId::Tools);
-            let mut rail = surface(&t, SurfaceKind::SidePanel)
+            // Rel = bagian kanan panel paling kanan: kepala panel membentang di atas kolom Rel (tempat tombol jendela),
+            // garis bawah kepala menyambung, lalu ikon Rel di bawahnya dipisah garis kiri.
+            let mut rail = div()
                 .flex()
-                .flex_none()
+                .flex_1()
+                .min_h_0()
+                .w_full()
                 .flex_col()
                 .items_center()
                 .gap(t.space(1))
-                .w(t.rem(rem::RAIL_WIDTH))
-                .ml(gap)
-                // Rel dimulai di bawah tombol jendela (tidak bersentuhan dengan klaster titlebar).
-                // Rapat: border rel menyambung tepat dengan garis bawah kepala panel. Pulau: kartu rel berjarak.
-                .when(flush, |d| d.mt(t.rem(rem::PANEL_HEADER_HEIGHT) - px(1.)))
-                .when(flush, |d| d.rounded_none().border_0().border_l_1().border_t_1().border_color(c.border_soft))
                 .py(t.space(2))
-                .capture_any_mouse_down({
-                    let app = self.app.clone();
-                    move |_, _, cx| app.update(cx, |a, cx| a.set_active_panel(PanelId::Rail, cx))
-                });
+                .when(!open.is_empty(), |d| d.border_l_1().border_color(c.border_soft));
             let btn_radius = t.inner_radius(rem::RADIUS_LG, rem::SPACE[1]);
             let rc = cx.try_global::<RailCounts>().copied().unwrap_or_default();
             for (n, tool) in TOOL_IDS.iter().enumerate() {
@@ -761,6 +751,21 @@ impl Render for ShellLayout {
             if let Some(list) = super::sub_rail::list(&t, &self.app, &self.subs, cx) {
                 rail = rail.child(div().flex_1()).child(list);
             }
+            let joined = !flush && !open.is_empty();
+            let rail = surface(&t, SurfaceKind::SidePanel)
+                .flex()
+                .flex_none()
+                .flex_col()
+                .w(t.rem(rem::RAIL_WIDTH))
+                .overflow_hidden()
+                .when(flush, |d| d.rounded_none().border_0())
+                .when(joined, |d| d.rounded_l_none().border_l_0())
+                .capture_any_mouse_down({
+                    let app = self.app.clone();
+                    move |_, _, cx| app.update(cx, |a, cx| a.set_active_panel(PanelId::Rail, cx))
+                })
+                .child(div().flex_none().w_full().h(t.rem(rem::PANEL_HEADER_HEIGHT)).border_b_1().border_color(c.border_soft))
+                .child(rail);
             body = body.child(rail);
         }
         body

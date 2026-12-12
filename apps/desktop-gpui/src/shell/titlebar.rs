@@ -79,7 +79,7 @@ impl TitleBar {
         let (btn_w_rem, close_w_rem, close_pr_rem) = window_control_metrics_for(if flush { 0. } else { rem::SEPARATOR });
         let w = t.rem(btn_w_rem);
         let _ = close_w_rem;
-        let radius = t.rem(rem::RADIUS_MD);
+        let radius = t.rem(rem::RADIUS_LG) - px(1.);
         let close_pr = t.rem(close_pr_rem);
         let (hover, danger, on_accent, fg, muted) = (t.colors.hover, t.colors.danger, t.colors.on_accent, t.colors.fg, t.colors.fg_muted);
         let ctl = |id: &'static str, glyph: &'static str, label: String, close: bool| {
@@ -92,7 +92,8 @@ impl TitleBar {
                 // Semua tombol selebar Rel; Tutup tepat di atas kolom Rel (jarak tepi kanan lewat padding wadah),
                 // jadi latar hover-nya sama lebar dan segaris dengan kartu Rel. Gaya pulau: sudut membulat seperti kartu.
                 .w(w)
-                .when(!flush, |d| d.rounded(radius))
+                // Pulau: Tutup mengisi sudut kanan atas kartu, jadi sudut kanan atasnya ikut membulat.
+                .when(!flush && close, |d| d.rounded_tr(radius))
                 // Redup seperti ikon titlebar lain; terang saat di-hover.
                 .text_color(muted)
                 .tooltip(crate::ui::tooltip::text_tooltip(label.into()))
@@ -429,12 +430,8 @@ impl Render for TitleBar {
                 .id("titlebar-cluster")
                 .absolute()
                 .top_0()
-                // Rapat: menempel tepi kanan jendela (Tutup segaris Rel). Pulau: seluruh klaster berada di dalam kepala
-                // panel paling kanan (di kiri kartu Rel), jadi tidak ada tombol yang separuh di panel separuh di luar.
-                .right({
-                    let rail = !self.app.read(cx).is_collapsed(super::state::PanelId::Rail);
-                    if flush { px(0.) } else { gap + if rail { t.rem(rem::RAIL_WIDTH) + gap } else { px(0.) } }
-                })
+                // Menempel tepi kanan jendela: Tutup tepat di atas kolom Rel, di dalam kartu panel paling kanan.
+                .right_0()
                 .flex()
                 .items_stretch()
                 .h(gap + t.rem(rem::PANEL_HEADER_HEIGHT))
