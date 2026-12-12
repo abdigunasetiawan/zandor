@@ -374,7 +374,8 @@ impl Render for TitleBar {
                 .size(ControlSize::Sm)
                 .on_click(move |_, _, cx| app.update(cx, |a, cx| a.toggle(p, cx)));
             let open = !collapsed[n];
-            toggles = toggles.child(div().rounded(t.rem(rem::RADIUS_MD)).when(open, |d| d.bg(t.colors.hover)).child(b));
+            // Obsidian Pro: panel terbuka = tombol aktif berupa pelat beveled timbul.
+            toggles = toggles.child(b.pressed(open));
         }
 
         let tools = div()

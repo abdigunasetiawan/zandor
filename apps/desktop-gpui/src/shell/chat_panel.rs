@@ -1961,6 +1961,9 @@ impl Render for ChatPanel {
                                 .border_1()
                                 .border_color(t.colors.border_soft)
                                 .rounded_full()
+                                // Obsidian Pro: pil composer = pelat timbul (sorot atas).
+                                .bg(t.raised_plate().0)
+                                .shadow(t.raised_plate().1)
                                 .children(model_sel),
                         )
                         .children(voice_level)
@@ -1972,6 +1975,9 @@ impl Render for ChatPanel {
                                 .border_1()
                                 .border_color(t.colors.border_soft)
                                 .rounded_full()
+                                // Obsidian Pro: pil composer = pelat timbul (sorot atas).
+                                .bg(t.raised_plate().0)
+                                .shadow(t.raised_plate().1)
                                 .child(voice_btn)
                                 .when(!hide_secondary, |d| d.child(div().h(t.rem(rem::CONTROL_SM)).border_l_1().border_color(t.colors.border_soft).child(voice_dev))),
                         )

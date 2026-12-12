@@ -52,11 +52,12 @@ pub fn surface(t: &Theme, kind: SurfaceKind) -> Div {
     let base = div().border_1().rounded(r);
     match kind {
         SurfaceKind::Panel => base.border_color(c.border_soft).bg(c.bg),
-        SurfaceKind::Chrome => base.border_color(c.border_soft).bg(c.raised),
+        // Obsidian Pro: kartu/composer menangkap cahaya dari atas; wadah bersarang terasa cekung.
+        SurfaceKind::Chrome => base.border_color(c.border_soft).bg(c.raised).shadow(t.raised_highlight()),
         SurfaceKind::SidePanel => base.border_color(c.border_soft).bg(t.side_panel_bg()),
-        SurfaceKind::Card => base.border_color(c.border_soft).bg(c.raised),
-        SurfaceKind::Inset => base.border_color(c.border_soft).bg(c.surface),
-        SurfaceKind::Composer => base.border_color(if t.dark { c.border_soft } else { c.border }).bg(c.composer),
+        SurfaceKind::Card => base.border_color(c.border_soft).bg(c.raised).shadow(t.elev_card()),
+        SurfaceKind::Inset => base.border_color(c.border_soft).bg(t.input_bg()).shadow(t.well_shadow()),
+        SurfaceKind::Composer => base.border_color(if t.dark { c.border_soft } else { c.border }).bg(c.composer).shadow(t.raised_highlight()),
         SurfaceKind::Dashed => base.border_dashed().border_color(c.border),
     }
 }

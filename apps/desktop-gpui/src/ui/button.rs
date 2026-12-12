@@ -304,16 +304,28 @@ impl RenderOnce for Button {
         if solid && !inert && self.on_surface.is_none() && !self.success_on {
             let (g, sh) = t.solid_surface();
             el = el.bg(g).shadow(sh);
-        } else if self.variant == ButtonVariant::Outline && !self.soft_border && self.on_surface.is_none() {
-            el = el.shadow(t.raised_highlight());
+        } else if self.on_surface.is_none() && !inert {
+            match self.variant {
+                // Tombol ikon/ghost yang aktif (toggle panel, tab) = pelat beveled timbul.
+                ButtonVariant::Ghost if self.pressed => {
+                    let (g, sh) = t.tab_plate();
+                    el = el.bg(g).shadow(sh);
+                }
+                ButtonVariant::Ghost => {}
+                // Sekunder/outline/status: sorot atas tipis khas Raycast.
+                _ => el = el.shadow(t.raised_highlight()),
+            }
         }
 
+        // Ghost di-hover: muncul pelat halus dengan sorot atas.
+        let ghost_plate = self.variant == ButtonVariant::Ghost && self.on_surface.is_none() && !self.pressed;
+        let hover_sh = t.raised_highlight();
         if inert {
             el = if solid { el.cursor_not_allowed() } else { el.opacity(0.42).cursor_not_allowed() };
         } else {
             el = el
                 .cursor_pointer()
-                .hover(move |s| if solid { s.opacity(0.88) } else { s.bg(hover_bg) })
+                .hover(move |s| if solid { s.opacity(0.92) } else if ghost_plate { s.bg(hover_bg).shadow(hover_sh.clone()) } else { s.bg(hover_bg) })
                 .active(move |s| if solid { s.opacity(0.9) } else { s.bg(active_bg) });
             if let Some(f) = self.on_click {
                 el = el.on_click(f);

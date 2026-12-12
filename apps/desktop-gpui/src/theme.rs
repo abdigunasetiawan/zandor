@@ -427,6 +427,14 @@ impl Theme {
     pub fn raised_highlight(&self) -> Vec<gpui::BoxShadow> {
         if self.dark { vec![self.sh(0., 1., 0., 0., 0xffffff, 0.07, true)] } else { vec![self.sh(0., 1., 0., 0., 0xffffff, 0.9, true)] }
     }
+    /// Pelat timbul kontrol sekunder (pil composer, Select, badge netral): latar `secondary` + sorot atas + bayangan kecil.
+    pub fn raised_plate(&self) -> (Hsla, Vec<gpui::BoxShadow>) {
+        if self.dark {
+            (self.colors.segment_active, vec![self.sh(0., 1., 0., 0., 0xffffff, 0.1, true), self.sh(0., 1., 2., 0., 0, 0.48, false)])
+        } else {
+            (mix(self.colors.fg, 0.05, c(0xffffff)), vec![self.sh(0., 1., 0., 0., 0xffffff, 0.9, true), self.sh(0., 1., 2., 0., 0, 0.08, false)])
+        }
+    }
     /// Latar sumur cekung (input): sedikit lebih dalam dari kartu.
     pub fn input_bg(&self) -> Hsla {
         let c = &self.colors;
