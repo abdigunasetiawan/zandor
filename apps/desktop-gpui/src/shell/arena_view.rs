@@ -62,6 +62,10 @@ pub struct ArenaView {
     /// Sisa memori fisik (byte) bila di bawah ambang kritis.
     low_memory: Option<u64>,
     scroll: gpui::ScrollHandle,
+    /// Skill untuk prompt berikutnya (kosong = tanpa skill).
+    skill: SharedString,
+    /// Skill yang tersedia untuk project Arena: (nama, deskripsi).
+    skills: Vec<(String, String)>,
 }
 
 fn now_ms() -> f64 {
@@ -156,8 +160,11 @@ impl ArenaView {
             servers: HashMap::new(),
             low_memory: None,
             scroll: gpui::ScrollHandle::new(),
+            skill: "".into(),
+            skills: vec![],
         };
         me.start_poll(cx);
+        me.load_skills(cx);
         me
     }
 
@@ -188,6 +195,21 @@ impl ArenaView {
                 break;
             }
             cx.background_executor().timer(POLL).await;
+        })
+        .detach();
+    }
+
+    /// Muat daftar skill (skill Zandor project + global) di thread latar.
+    fn load_skills(&self, cx: &mut Context<Self>) {
+        let pid = ArenaStore::global(cx).read(cx).arena(&self.arena_id).map(|a| a.project_id.clone()).unwrap_or_default();
+        let dir = crate::core::projects::ProjectStore::global(cx).read(cx).projects.iter().find(|p| p.id == pid).map(|p| p.path.clone()).unwrap_or_default();
+        cx.spawn(async move |this, cx| {
+            let list = cx.background_spawn(async move { crate::core::arena::arena_skills(&dir).into_iter().map(|s| (s.name, s.description)).collect::<Vec<_>>() }).await;
+            this.update(cx, |s, cx| {
+                s.skills = list;
+                cx.notify();
+            })
+            .ok();
         })
         .detach();
     }
@@ -253,6 +275,7 @@ impl ArenaView {
             "allow_all" => self.reply_all(&arena, PermissionReply::Once, cx),
             "history" => self.show_history = !self.show_history,
             "scroll_end" => self.scroll.scroll_to_bottom(),
+            "skill" => self.skill = a1.to_string().into(),
             "send" => {
                 let text = self.input.read(cx).text().to_string();
                 self.send(text, cx);
@@ -285,10 +308,12 @@ impl ArenaView {
 
     fn send(&mut self, text: String, cx: &mut Context<Self>) {
         let text = text.trim().to_string();
-        if text.is_empty() || self.sending {
+        let skill = Some(self.skill.to_string()).filter(|s| !s.is_empty());
+        if (text.is_empty() && skill.is_none()) || self.sending {
             return;
         }
         let files = std::mem::take(&mut self.files);
+        self.skill = "".into();
         let i = cx.global::<I18n>().clone();
         let store = ArenaStore::global(cx);
         let aid = self.arena_id.clone();
@@ -296,7 +321,8 @@ impl ArenaView {
             self.sending = true;
             let orig = text.clone();
             let orig_files = files.clone();
-            let task = store.update(cx, |a, cx| a.broadcast(&aid, text, files, cx));
+            let orig_skill = skill.clone();
+            let task = store.update(cx, |a, cx| a.broadcast(&aid, text, files, skill, cx));
             self.input.update(cx, |inp, cx| inp.set_text("", cx));
             cx.spawn(async move |this, cx| {
                 let errs = task.await;
@@ -309,6 +335,7 @@ impl ArenaView {
                         if draft && s.input.read(cx).text().trim().is_empty() {
                             s.input.update(cx, |inp, cx| inp.set_text(orig, cx));
                             s.files = orig_files;
+                            s.skill = orig_skill.unwrap_or_default().into();
                         }
                     }
                     cx.notify();
@@ -319,10 +346,12 @@ impl ArenaView {
         } else {
             let pid = self.target.to_string();
             let keep = files.clone();
-            match store.update(cx, |a, cx| a.send_one(&aid, &pid, text, files, cx)) {
+            let keep_skill = skill.clone();
+            match store.update(cx, |a, cx| a.send_one(&aid, &pid, text, files, skill, cx)) {
                 Ok(()) => self.input.update(cx, |inp, cx| inp.set_text("", cx)),
                 Err(e) => {
                     self.files = keep;
+                    self.skill = keep_skill.unwrap_or_default().into();
                     toast(ToastTone::Danger, i.t("arena.err.send"), Some(e), cx)
                 }
             }
@@ -1067,6 +1096,9 @@ impl ArenaView {
             if let Some(d) = chrono::TimeZone::timestamp_millis_opt(&chrono::Local, pr.at as i64).single() {
                 parts.push(d.format("%H:%M").to_string());
             }
+            if let Some(sk) = &pr.skill {
+                parts.push(i.tp("arena.prompt.skill", &[("name", sk)]));
+            }
             if !pr.files.is_empty() {
                 parts.push(i.tp("arena.prompt.files", &[("n", &pr.files.len().to_string())]));
             }
@@ -1328,7 +1360,7 @@ impl Render for ArenaView {
                 })
                 .ok();
             });
-        let has_text = !self.input.read(cx).text().trim().is_empty();
+        let has_text = !self.input.read(cx).text().trim().is_empty() || !self.skill.is_empty();
         let send_disabled = finished || starting || self.sending || !has_text;
         let note = if finished {
             Some(i.t("arena.composer.finished"))
@@ -1341,6 +1373,27 @@ impl Render for ArenaView {
         } else {
             Some(i.t("arena.composer.idleNote"))
         };
+        let skill_sel = (!self.skills.is_empty()).then(|| {
+            let mut items: Vec<(SharedString, SharedString)> = vec![("".into(), i.t("arena.skill.none").into())];
+            items.extend(self.skills.iter().map(|(n, _)| (SharedString::from(n.clone()), SharedString::from(n.clone()))));
+            let descs: HashMap<String, String> = self.skills.iter().map(|(n, d)| (n.clone(), d.clone())).collect();
+            let none_desc = i.t("arena.skill.noneDesc");
+            let me = cx.entity().downgrade();
+            select("arena-skill", items, self.skill.clone())
+                .pill(true)
+                .up(true)
+                .lead_icon("brain")
+                .icon_only(self.skill.is_empty())
+                .disabled(finished)
+                .descriptions(move |v| if v.is_empty() { Some(none_desc.clone().into()) } else { descs.get(v).filter(|d| !d.is_empty()).map(|d| SharedString::from(d.clone())) })
+                .on_change(move |v, _, cx| {
+                    me.update(cx, |s, cx| {
+                        s.skill = v;
+                        cx.notify();
+                    })
+                    .ok();
+                })
+        });
         let attach = icon_button("arena-attach", "paperclip", i.t("arena.composer.attach")).round(true).disabled(finished).on_click(cx.listener(|s, _, _, cx| s.pick_files(cx)));
         let stop_all = (active && !starting).then(|| {
             let aid = arena.id.clone();
@@ -1368,6 +1421,7 @@ impl Render for ArenaView {
                         .gap(t.space(2))
                         .min_w_0()
                         .child(attach)
+                        .children(skill_sel)
                         .child(target_sel)
                         .child(div().flex_1().min_w_0().truncate().small(&t).text_color(t.colors.fg_muted).children(note))
                         .children(stop_all)

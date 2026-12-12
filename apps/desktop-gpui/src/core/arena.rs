@@ -183,6 +183,9 @@ pub struct ArenaPrompt {
     /// Nama lampiran yang ikut dikirim.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
+    /// Skill yang dipakai pada prompt ini.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -280,7 +283,7 @@ pub fn prompt_history(a: &Arena) -> Vec<ArenaPrompt> {
     }
     a.first_prompt
         .clone()
-        .map(|text| vec![ArenaPrompt { at: a.started_at.unwrap_or(a.created_at), text, to: None, files: vec![] }])
+        .map(|text| vec![ArenaPrompt { at: a.started_at.unwrap_or(a.created_at), text, ..Default::default() }])
         .unwrap_or_default()
 }
 
@@ -303,10 +306,10 @@ pub fn reconstruct_prompts(a: &Arena, sessions: &[(String, Vec<(f64, String)>)])
                 sessions.iter().filter_map(|(pid, m)| m.iter().find(|(_, t)| t.trim() == text).map(|(at, _)| (pid, *at))).collect();
             if holders.len() == sessions.len() && sessions.len() > 1 {
                 let at = holders.iter().map(|(_, at)| *at).fold(f64::INFINITY, f64::min);
-                out.push(ArenaPrompt { at, text: text.clone(), to: None, files: vec![] });
+                out.push(ArenaPrompt { at, text: text.clone(), ..Default::default() });
             } else {
                 for (pid, at) in holders {
-                    out.push(ArenaPrompt { at, text: text.clone(), to: Some(pid.clone()), files: vec![] });
+                    out.push(ArenaPrompt { at, text: text.clone(), to: Some(pid.clone()), ..Default::default() });
                 }
             }
             seen.push(text);
@@ -314,6 +317,48 @@ pub fn reconstruct_prompts(a: &Arena, sessions: &[(String, Vec<(f64, String)>)])
     }
     out.sort_by(|x, y| x.at.total_cmp(&y.at));
     out
+}
+
+/// Skill yang bisa dipakai di Arena (skill Zandor: project lalu global), sama dengan daftar `/` di composer chat.
+pub fn arena_skills(project_dir: &str) -> Vec<super::acp::zandor::SkillRef> {
+    let paths = super::acp::zandor::Paths::new(super::services::app_data_dir());
+    super::acp::zandor::skills(&paths, project_dir)
+}
+
+/// Prompt dengan skill disertakan utuh. Peserta Arena bisa berupa engine maupun agent ACP yang tidak mengenal skill
+/// Zandor, jadi isi `SKILL.md` dikirim di dalam prompt (bukan perintah `/skill` yang hanya dipahami sebagian).
+pub fn skill_prompt(name: &str, skill_md: &str, skill_dir: &str, text: &str) -> String {
+    let body = skill_md.trim();
+    let task = if text.trim().is_empty() { "Jalankan skill ini." } else { text.trim() };
+    format!(
+        "Gunakan skill \"{name}\" berikut untuk tugas ini. Ikuti instruksinya; berkas pendukung yang disebut skill \
+         ada di folder {skill_dir} (baca saja, jangan diubah).\n\n<skill name=\"{name}\">\n{body}\n</skill>\n\n{task}"
+    )
+}
+
+/// Pisahkan `/nama-skill sisa teks` bila `nama-skill` ada di `names`; selain itu `None`.
+pub fn split_skill<'a>(text: &'a str, names: &[String]) -> Option<(String, &'a str)> {
+    let t = text.trim_start();
+    let rest = t.strip_prefix('/')?;
+    let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+    let name = &rest[..end];
+    names.iter().any(|n| n == name).then(|| (name.to_string(), rest[end..].trim_start()))
+}
+
+/// Ubah prompt pengguna menjadi teks kiriman: skill (`skill` atau awalan `/nama`) dimuat dari `SKILL.md`.
+/// Mengembalikan `(teks kiriman, teks riwayat, nama skill)`.
+fn resolve_skill(project_dir: &str, text: &str, skill: Option<String>) -> Result<(String, String, Option<String>), String> {
+    let list = arena_skills(project_dir);
+    let names: Vec<String> = list.iter().map(|s| s.name.clone()).collect();
+    let (name, rest) = match (skill.filter(|s| !s.is_empty()), split_skill(text, &names)) {
+        (Some(n), _) => (n, text.trim().to_string()),
+        (None, Some((n, r))) => (n, r.to_string()),
+        (None, None) => return Ok((text.to_string(), text.to_string(), None)),
+    };
+    let sk = list.iter().find(|s| s.name == name).ok_or_else(|| format!("Skill \"{name}\" tidak ditemukan."))?;
+    let md = std::fs::read_to_string(&sk.file).map_err(|e| format!("Skill \"{name}\" tidak bisa dibaca: {e}"))?;
+    let dir = sk.file.parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+    Ok((skill_prompt(&name, &md, &dir, &rest), rest, Some(name)))
 }
 
 fn file_names(files: &[FileAttachment]) -> Vec<String> {
@@ -973,13 +1018,18 @@ impl ArenaStore {
 
     /// Siarkan prompt ke semua peserta. Siaran pertama mendaftarkan peserta satu per satu (worktree dibuat berurutan
     /// agar `git worktree add` tidak berebut kunci); siaran berikutnya dikirim ke peserta yang masih ikut.
-    pub fn broadcast(&mut self, arena_id: &str, text: String, files: Vec<FileAttachment>, cx: &mut Context<Self>) -> Task<Vec<String>> {
+    pub fn broadcast(&mut self, arena_id: &str, text: String, files: Vec<FileAttachment>, skill: Option<String>, cx: &mut Context<Self>) -> Task<Vec<String>> {
         let text = text.trim().to_string();
-        if text.is_empty() {
+        if text.is_empty() && skill.as_deref().is_none_or(str::is_empty) {
             return Task::ready(vec!["Prompt kosong.".into()]);
         }
         let Some(arena) = self.arena(arena_id).cloned() else {
             return Task::ready(vec!["Arena tidak ditemukan.".into()]);
+        };
+        let pdir = Self::project_dir(&arena.project_id, cx).unwrap_or_default();
+        let (text, shown, skill) = match resolve_skill(&pdir, &text, skill) {
+            Ok(v) => v,
+            Err(e) => return Task::ready(vec![e]),
         };
         if arena.status == ArenaStatus::Finished {
             return Task::ready(vec!["Arena sudah diselesaikan.".into()]);
@@ -1004,7 +1054,7 @@ impl ArenaStore {
             }
             if let Some(a) = self.arena_mut(arena_id) {
                 a.broadcasts += 1;
-                a.prompts.push(ArenaPrompt { at: now_ms(), text: text.clone(), to: None, files: file_names(&files) });
+                a.prompts.push(ArenaPrompt { at: now_ms(), text: shown.clone(), to: None, files: file_names(&files), skill: skill.clone() });
             }
             self.changed(cx);
             if pending.is_empty() {
@@ -1019,7 +1069,7 @@ impl ArenaStore {
                 a.started_at = Some(now_ms());
                 a.first_prompt = Some(text.clone());
                 a.broadcasts += 1;
-                a.prompts.push(ArenaPrompt { at: now_ms(), text: text.clone(), to: None, files: file_names(&files) });
+                a.prompts.push(ArenaPrompt { at: now_ms(), text: shown.clone(), to: None, files: file_names(&files), skill: skill.clone() });
             }
             for p in a.participants.iter_mut().filter(|p| p.task_id.is_none()) {
                 p.error = None;
@@ -1131,11 +1181,13 @@ impl ArenaStore {
     }
 
     /// Arahan khusus ke satu peserta (peserta ditandai "dibantu").
-    pub fn send_one(&mut self, arena_id: &str, pid: &str, text: String, files: Vec<FileAttachment>, cx: &mut Context<Self>) -> Result<(), String> {
+    pub fn send_one(&mut self, arena_id: &str, pid: &str, text: String, files: Vec<FileAttachment>, skill: Option<String>, cx: &mut Context<Self>) -> Result<(), String> {
         let text = text.trim().to_string();
-        if text.is_empty() {
+        if text.is_empty() && skill.as_deref().is_none_or(str::is_empty) {
             return Err("Prompt kosong.".into());
         }
+        let pdir = self.arena(arena_id).and_then(|a| Self::project_dir(&a.project_id, cx)).unwrap_or_default();
+        let (text, shown, skill) = resolve_skill(&pdir, &text, skill)?;
         let arena = self.arena(arena_id).ok_or("Arena tidak ditemukan.")?;
         if arena.status == ArenaStatus::Finished {
             return Err("Arena sudah diselesaikan.".into());
@@ -1143,9 +1195,9 @@ impl ArenaStore {
         let p = arena.participants.iter().find(|p| p.id == pid).ok_or("Peserta tidak ditemukan.")?;
         let tid = p.task_id.clone().ok_or("Kirim prompt pertama ke semua peserta dulu.")?;
         let names = file_names(&files);
-        OrchestratorStore::global(cx).update(cx, |o, cx| o.send_to_child(&tid, text.clone(), files, cx))?;
+        OrchestratorStore::global(cx).update(cx, |o, cx| o.send_to_child(&tid, text, files, cx))?;
         if let Some(a) = self.arena_mut(arena_id) {
-            a.prompts.push(ArenaPrompt { at: now_ms(), text, to: Some(pid.to_string()), files: names });
+            a.prompts.push(ArenaPrompt { at: now_ms(), text: shown, to: Some(pid.to_string()), files: names, skill });
             if let Some(pp) = a.participants.iter_mut().find(|p| p.id == pid) {
                 pp.assisted = true;
             }
@@ -1794,7 +1846,7 @@ mod tests {
         assert_eq!(h.len(), 1);
         assert_eq!(h[0].text, "buat tombol");
         assert_eq!(h[0].to, None);
-        a.prompts = vec![ArenaPrompt { at: 1., text: "x".into(), to: None, files: vec![] }, ArenaPrompt { at: 2., text: "y".into(), to: Some("p1".into()), files: vec![] }];
+        a.prompts = vec![ArenaPrompt { at: 1., text: "x".into(), to: None, ..Default::default() }, ArenaPrompt { at: 2., text: "y".into(), to: Some("p1".into()), ..Default::default() }];
         assert_eq!(prompt_history(&a).len(), 2);
     }
 
@@ -1810,5 +1862,17 @@ mod tests {
         assert_eq!(h[1].to, None);
         assert_eq!(h[1].at, 10.);
         assert_eq!(h[2].to.as_deref(), Some("p1"));
+    }
+
+    #[test]
+    fn skill_di_prompt_arena() {
+        let names = vec!["zandor-docx".to_string(), "ui".to_string()];
+        assert_eq!(split_skill("/zandor-docx buat laporan", &names), Some(("zandor-docx".into(), "buat laporan")));
+        assert_eq!(split_skill("  /ui", &names), Some(("ui".into(), "")));
+        assert_eq!(split_skill("/lain halo", &names), None);
+        assert_eq!(split_skill("tanpa skill", &names), None);
+        let p = skill_prompt("ui", "# UI\nPakai token.", "C:/s/ui", "rapikan tombol");
+        assert!(p.contains("<skill name=\"ui\">") && p.contains("Pakai token.") && p.ends_with("rapikan tombol") && p.contains("C:/s/ui"));
+        assert!(skill_prompt("ui", "x", "d", " ").ends_with("Jalankan skill ini."));
     }
 }
