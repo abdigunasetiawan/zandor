@@ -31,7 +31,7 @@ pub use button::{button, icon_button, Button, ButtonVariant, ControlSize};
 pub use icon::{icon, Icon, IconSize};
 pub use spinner::spinner;
 pub use feedback::{avatar, badge, kbd, skeleton, working, BadgeTone, WorkingVariant};
-pub use text_input::{is_long_paste, Escape as InputEscape, InputBlur, InputChanged, InputChipClicked, InputChipRemoved, InputHistory, InputLongPaste, InputPasteFiles, InputNav, InputSubmit, TextInput, text_input_focused, blur_input_outside};
+pub use text_input::{is_long_paste, Escape as InputEscape, InputBlur, InputChanged, InputChipClicked, InputChipRemoved, InputHistory, InputLongPaste, InputPasteFiles, InputNav, InputSubmit, TextInput, text_input_focused, input_focused_outside};
 pub use choice::{checkbox, switch, Slider, SliderChanged};
 pub use molecules::{dialog, field, menu_item, popup, separator, tabs, TabItem};
 pub use surface::{

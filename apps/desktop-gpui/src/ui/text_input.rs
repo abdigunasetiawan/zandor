@@ -2146,9 +2146,6 @@ pub fn text_input_focused(window: &gpui::Window) -> bool {
 
 /// Klik di luar kolom teks yang sedang fokus → lepaskan fokusnya (pintasan keyboard kembali aktif). Elemen yang
 /// diklik tetap bisa mengambil fokus sendiri sesudahnya (dipanggil di fase capture).
-pub fn blur_input_outside(pos: gpui::Point<gpui::Pixels>, window: &mut gpui::Window, cx: &mut gpui::App) {
-    let hit = LAST_FOCUSED_INPUT.with(|l| l.borrow().as_ref().map(|(h, b)| (h.is_focused(window), b.contains(&pos))));
-    if let Some((true, false)) = hit {
-        window.blur(cx);
-    }
+pub fn input_focused_outside(pos: gpui::Point<gpui::Pixels>, window: &gpui::Window) -> bool {
+    LAST_FOCUSED_INPUT.with(|l| l.borrow().as_ref().is_some_and(|(h, b)| h.is_focused(window) && !b.contains(&pos)))
 }

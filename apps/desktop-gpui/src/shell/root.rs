@@ -30,6 +30,9 @@ pub struct Root {
     /// Fokus keyboard modal Pengaturan: saat dibuka (mis. Ctrl+,) fokus dipindah ke sini agar Esc ditangani modal itu,
     /// bukan tertahan di composer di belakangnya.
     settings_focus: gpui::FocusHandle,
+    /// Fokus cadangan di akar jendela: menerima pintasan saat elemen yang fokus hilang (panel ditutup) atau
+    /// setelah klik di luar kolom teks.
+    root_focus: gpui::FocusHandle,
     settings_was_open: bool,
 }
 
@@ -261,7 +264,7 @@ impl Root {
             }
         })
         .detach();
-        Self { app, titlebar, sidebar, layout, toasts, palette: None, gsearch: None, imagegen: None, devtools: None, capturing_screens: false, confirm_chats: false, settings_focus: cx.focus_handle(), settings_was_open: false, settings_page, design_page, screens_page, labs_page, usage_page, onboarding_page }
+        Self { app, titlebar, sidebar, layout, toasts, palette: None, gsearch: None, imagegen: None, devtools: None, capturing_screens: false, confirm_chats: false, settings_focus: cx.focus_handle(), root_focus: cx.focus_handle(), settings_was_open: false, settings_page, design_page, screens_page, labs_page, usage_page, onboarding_page }
     }
 
     /// Perintah yang dipicu pengguna (menu, palet, pintasan): dicatat ke "Terakhir digunakan" lalu dijalankan.
@@ -843,23 +846,30 @@ impl Render for Root {
             div().size_full().into_any_element()
         };
         div()
+            .track_focus(&self.root_focus)
             .relative()
             .flex()
             .flex_col()
             .size_full()
             .overflow_hidden()
             // aktivitas pengguna: catat & bangunkan engine yang tertidur (lihat services::touch)
-            .capture_any_mouse_down(|e, window, cx| {
+            .capture_any_mouse_down(cx.listener(|r, e: &gpui::MouseDownEvent, window, cx| {
                 crate::core::services::touch(cx);
-                // Klik di luar composer/kolom teks melepas fokusnya, agar pintasan angka (toggle panel) bisa dipakai.
-                crate::ui::blur_input_outside(e.position, window, cx);
-            })
+                // Klik di luar composer/kolom teks memindahkan fokus ke akar, agar pintasan angka (toggle panel) bisa
+                // dipakai. Elemen yang diklik tetap bisa mengambil fokus sesudahnya.
+                if crate::ui::input_focused_outside(e.position, window) {
+                    window.focus(&r.root_focus, cx);
+                }
+            }))
             .on_scroll_wheel(|_, _, cx| crate::core::services::touch(cx))
             // Esc saat konfirmasi aksi browser agent tampil = tolak (pilihan aman).
             .capture_key_down(cx.listener(|r, e: &gpui::KeyDownEvent, window, cx| {
                 // Angka 1–5 = buka/tutup Sidebar, Chat, Dokumen, Alat, Rel (saat tidak mengetik di kolom teks).
                 if let Some(p) = numpad_panel(&e.keystroke, window) {
                     r.app.update(cx, |a, cx| a.toggle(p, cx));
+                    // Elemen fokus bisa ikut hilang bersama panel yang ditutup; fokus akar agar tombol berikutnya
+                    // (membuka lagi) tetap sampai.
+                    window.focus(&r.root_focus, cx);
                     cx.stop_propagation();
                     return;
                 }
