@@ -92,33 +92,33 @@ impl Colors {
     /// hover/active/border = alpha putih (bukan abu solid), teks dua tingkat. Tema Zandor tetap MONOKROM: `accent` =
     /// hitam/putih (tombol utama); biru hanya di `focus` = aksen hemat (toggle/checkbox aktif, centang, fokus, info).
     ///
-    /// Desember 2026: palet "Obsidian Pro" versi abu NETRAL (tanpa rona biru, permintaan pemilik): kanvas #0A0A0A,
-    /// kartu #121212, popover #171717, track cekung #0D0D0D, hairline #262626, teks #F1F1F1 / #979797, tombol #F3F3F3.
+    /// Desember 2026: palet "Obsidian Pro" (monokrom) — kanvas #08090C, kartu #111216, popover #15171C,
+    /// track cekung #0C0D11, hairline #23262E, teks #F0F1F4 / #9296A0, tombol utama porselen #F2F3F6.
     pub fn dark() -> Self {
-        let bg = c(0x0a0a0a);
-        let fg = c(0xf1f1f1);
+        let bg = c(0x08090c);
+        let fg = c(0xf0f1f4);
         Self {
             frame: mix(bg, 0.6, c(0)),
             bg,
-            surface: c(0x121212),
-            chrome: c(0x070707),
-            raised: c(0x171717),
+            surface: c(0x111216),
+            chrome: c(0x060709),
+            raised: c(0x15171c),
             hover: a(0xffffff, 0.06),
             active: a(0xffffff, 0.09),
-            border: c(0x262626),
-            segment: c(0x0d0d0d),
-            segment_active: c(0x1c1c1c),
+            border: c(0x23262e),
+            segment: c(0x0c0d11),
+            segment_active: c(0x1b1d23),
             border_soft: a(0xffffff, 0.07),
-            composer: c(0x141414),
+            composer: c(0x121419),
             bubble: mix(fg, 0.075, bg),
             scrollbar: a(0xffffff, 0.14),
             scrollbar_hover: a(0xffffff, 0.26),
-            border_strong: c(0x606060),
+            border_strong: c(0x5c606b),
             fg,
-            fg_muted: c(0x979797),
-            fg_subtle: c(0x8a8a8a),
-            accent: c(0xf3f3f3),
-            on_accent: c(0x0b0b0b),
+            fg_muted: c(0x9296a0),
+            fg_subtle: c(0x868a94),
+            accent: c(0xf2f3f6),
+            on_accent: c(0x0b0c0f),
             focus: c(0x4a78f0),
             backdrop: a(0, 0.66),
             danger: c(0xff6363),
@@ -141,32 +141,32 @@ impl Colors {
     }
 
     /// Terang v2: kanvas #fafafa, kartu/composer putih (lebih terang dari kanvas), alpha untuk hover/border.
-    /// Desember 2026: "Obsidian Pro" terang abu netral — kanvas #F5F5F5, kartu putih, track #E6E6E6, hairline #E0E0E0,
-    /// teks #131313 / #636363, tombol utama #181818.
+    /// Desember 2026: "Obsidian Pro" terang — kanvas #F4F5F7, kartu putih, track #E3E5EC, hairline #DCDEE6,
+    /// teks #121316 / #5F626C, tombol utama tinta obsidian #17181C.
     pub fn light() -> Self {
-        let bg = c(0xf5f5f5);
-        let fg = c(0x131313);
+        let bg = c(0xf4f5f7);
+        let fg = c(0x121316);
         Self {
             frame: mix(bg, 0.95, c(0)),
             bg,
             surface: c(0xffffff),
-            chrome: c(0xefefef),
+            chrome: c(0xeef0f3),
             raised: c(0xffffff),
-            hover: a(0x131313, 0.05),
-            active: a(0x131313, 0.08),
-            border: c(0xe0e0e0),
-            segment: c(0xe6e6e6),
+            hover: a(0x121316, 0.05),
+            active: a(0x121316, 0.08),
+            border: c(0xdcdee6),
+            segment: c(0xe3e5ec),
             segment_active: c(0xffffff),
-            border_soft: a(0x131313, 0.07),
+            border_soft: a(0x121316, 0.07),
             composer: c(0xffffff),
             bubble: mix(fg, 0.05, bg),
             scrollbar: a(0, 0.14),
             scrollbar_hover: a(0, 0.26),
-            border_strong: c(0x8c8c8c),
+            border_strong: c(0x8a8e99),
             fg,
-            fg_muted: c(0x636363),
-            fg_subtle: c(0x6e6e6e),
-            accent: c(0x181818),
+            fg_muted: c(0x5f626c),
+            fg_subtle: c(0x6b6e78),
+            accent: c(0x17181c),
             on_accent: c(0xffffff),
             focus: c(0x2f5fe0),
             backdrop: a(0, 0.46),
@@ -414,7 +414,7 @@ impl Theme {
     /// Permukaan spekular tombol utama (Raycast): gradien mikro vertikal dari `accent` + sorot atas inset.
     pub fn solid_surface(&self) -> (gpui::Background, Vec<gpui::BoxShadow>) {
         let acc = self.colors.accent;
-        let (top, bottom) = if self.dark { (mix(c(0xffffff), 0.75, acc), mix(acc, 0.94, c(0x707070))) } else { (mix(c(0xffffff), 0.1, acc), mix(acc, 0.85, c(0))) };
+        let (top, bottom) = if self.dark { (mix(c(0xffffff), 0.75, acc), mix(acc, 0.94, c(0x6a7080))) } else { (mix(c(0xffffff), 0.1, acc), mix(acc, 0.85, c(0))) };
         let bg = gpui::linear_gradient(180., gpui::linear_color_stop(top, 0.), gpui::linear_color_stop(bottom, 1.));
         let sh = if self.dark {
             vec![self.sh(0., 1., 0., 0., 0xffffff, 0.95, true), self.sh(0., 1., 2., 0., 0, 0.55, false), self.sh(0., 6., 18., -6., 0xffffff, 0.12, false)]
@@ -458,7 +458,7 @@ impl Theme {
             )
         } else {
             (
-                gpui::linear_gradient(180., gpui::linear_color_stop(c(0xffffff), 0.), gpui::linear_color_stop(c(0xf2f2f2), 1.)),
+                gpui::linear_gradient(180., gpui::linear_color_stop(c(0xffffff), 0.), gpui::linear_color_stop(c(0xf1f3f6), 1.)),
                 vec![self.sh(0., 1., 0., 0., 0xffffff, 0.96, true), self.sh(0., -1.5, 2., 0., 0, 0.16, true), self.sh(0., 2., 5., 0., 0, 0.12, false)],
             )
         }
