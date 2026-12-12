@@ -169,6 +169,28 @@
         "group": "appearance"
       }
     },
+    "sidebarTabProjects": {
+      "type": "boolean",
+      "title": "Tab Projects",
+      "description": "Tampilkan tab Projects saat Projects dan Chat dipisah.",
+      "default": true,
+      "x-zandor": {
+        "titleKey": "settings.sidebarTabProjects",
+        "descriptionKey": "settings.sidebarTabProjectsBody",
+        "group": "appearance"
+      }
+    },
+    "sidebarTabChat": {
+      "type": "boolean",
+      "title": "Tab Chat",
+      "description": "Tampilkan tab Chat saat Projects dan Chat dipisah.",
+      "default": true,
+      "x-zandor": {
+        "titleKey": "settings.sidebarTabChat",
+        "descriptionKey": "settings.sidebarTabChatBody",
+        "group": "appearance"
+      }
+    },
     "sessionDotModelLogo": {
       "type": "boolean",
       "title": "Logo model sebagai indikator sesi",

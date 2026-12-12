@@ -1169,22 +1169,18 @@ impl Render for Sidebar {
             )
         });
 
-        // Opsi Pengaturan: tab Berkas bisa dihilangkan; Projects dan Chat bisa dipisah ke tab sendiri.
-        let (files_tab, split) = crate::core::settings::SettingsStore::try_global(cx)
-            .map(|s| (s.read(cx).bool("sidebarFilesTab"), s.read(cx).bool("sidebarSplitTabs")))
-            .unwrap_or((true, false));
-        let tab = effective_tab(self.tab.as_ref(), files_tab, split);
+        // Opsi Pengaturan: tiap tab (Projects, Chat, Berkas) bisa dimunculkan/disembunyikan sendiri-sendiri.
+        let list = sidebar_tab_list(cx);
+        let tab = effective_tab(self.tab.as_ref(), &list);
         let (show_projects, show_chats) = (matches!(tab, "sessions" | "projects"), matches!(tab, "sessions" | "chats"));
-        let mut tab_items = Vec::new();
-        if split {
-            tab_items.push(TabItem { value: "projects".into(), label: i.t("sb.section.projects").into(), icon: Some("folder"), disabled: false });
-            tab_items.push(TabItem { value: "chats".into(), label: i.t("sb.tab.sessions").into(), icon: Some("chat"), disabled: false });
-        } else if files_tab {
-            tab_items.push(TabItem { value: "sessions".into(), label: i.t("sb.tab.sessions").into(), icon: Some("chat"), disabled: false });
-        }
-        if files_tab {
-            tab_items.push(TabItem { value: "files".into(), label: i.t("sb.tab.files").into(), icon: Some("file"), disabled: false });
-        }
+        let tab_items: Vec<TabItem> = list
+            .iter()
+            .map(|v| match *v {
+                "projects" => TabItem { value: "projects".into(), label: i.t("sb.section.projects").into(), icon: Some("folder"), disabled: false },
+                "files" => TabItem { value: "files".into(), label: i.t("sb.tab.files").into(), icon: Some("file"), disabled: false },
+                v => TabItem { value: v.into(), label: i.t("sb.tab.sessions").into(), icon: Some("chat"), disabled: false },
+            })
+            .collect();
         let tab_bar = (tab_items.len() > 1).then(|| div().mx(t.space(3)).child(
             tabs("sb-tabs", tab_items, SharedString::from(tab))
             .stretch(true)
@@ -1682,26 +1678,54 @@ impl Render for Sidebar {
     }
 }
 
-/// Tab sidebar yang berlaku setelah opsi Pengaturan: tab Berkas mati → kembali ke daftar; mode pisah memakai
-/// `projects`/`chats`, mode gabung memakai `sessions`.
-fn effective_tab(tab: &str, files_tab: bool, split: bool) -> &'static str {
-    match tab {
-        "files" if files_tab => "files",
-        "chats" if split => "chats",
-        _ if split => "projects",
-        _ => "sessions",
+/// Daftar tab sidebar dari Pengaturan: Projects/Chat terpisah atau digabung (`sessions`), Berkas opsional.
+/// Bila semua dimatikan, daftar gabungan tetap tampil agar sidebar tidak kosong.
+pub(super) fn sidebar_tab_list(cx: &gpui::App) -> Vec<&'static str> {
+    let get = |k: &str| crate::core::settings::SettingsStore::try_global(cx).map(|s| s.read(cx).bool(k));
+    tab_list(
+        get("sidebarSplitTabs").unwrap_or(false),
+        get("sidebarTabProjects").unwrap_or(true),
+        get("sidebarTabChat").unwrap_or(true),
+        get("sidebarFilesTab").unwrap_or(true),
+    )
+}
+
+fn tab_list(split: bool, projects: bool, chat: bool, files: bool) -> Vec<&'static str> {
+    let mut v = Vec::new();
+    if split {
+        if projects {
+            v.push("projects");
+        }
+        if chat {
+            v.push("chats");
+        }
+    } else if projects || chat {
+        v.push("sessions");
     }
+    if files {
+        v.push("files");
+    }
+    if v.is_empty() {
+        v.push("sessions");
+    }
+    v
+}
+
+/// Tab yang berlaku: tab tersimpan bila masih ditampilkan, selain itu tab pertama.
+fn effective_tab(tab: &str, list: &[&'static str]) -> &'static str {
+    list.iter().copied().find(|v| *v == tab).unwrap_or(list[0])
 }
 
 #[cfg(test)]
 mod tab_option_tests {
-    use super::effective_tab;
+    use super::{effective_tab, tab_list};
     #[test]
     fn tab_sidebar_mengikuti_opsi() {
-        assert_eq!(effective_tab("files", false, false), "sessions");
-        assert_eq!(effective_tab("files", true, true), "files");
-        assert_eq!(effective_tab("sessions", true, true), "projects");
-        assert_eq!(effective_tab("chats", true, false), "sessions");
-        assert_eq!(effective_tab("chats", false, true), "chats");
+        assert_eq!(tab_list(false, true, true, true), vec!["sessions", "files"]);
+        assert_eq!(tab_list(true, true, true, true), vec!["projects", "chats", "files"]);
+        assert_eq!(tab_list(true, false, true, false), vec!["chats"]);
+        assert_eq!(tab_list(true, false, false, false), vec!["sessions"]);
+        assert_eq!(effective_tab("files", &["projects", "chats"]), "projects");
+        assert_eq!(effective_tab("chats", &["projects", "chats"]), "chats");
     }
 }

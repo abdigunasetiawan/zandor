@@ -391,8 +391,7 @@ impl Render for ShellLayout {
         let flush = crate::core::settings::SettingsStore::try_global(cx).is_some_and(|s| s.read(cx).str("panelStyle") == "flush");
         let sep_w = if flush { px(1.) } else { t.rem(rem::SEPARATOR) };
         let gap = if flush { px(0.) } else { sep_w };
-        let wide = crate::core::settings::SettingsStore::try_global(cx)
-            .is_some_and(|s| s.read(cx).bool("sidebarFilesTab") && s.read(cx).bool("sidebarSplitTabs"));
+        let wide = super::sidebar::sidebar_tab_list(cx).len() >= 3;
         SIDEBAR_WIDE.store(wide, std::sync::atomic::Ordering::Relaxed);
         let collapsed: Vec<bool> = RESIZABLE.iter().map(|p| self.app.read(cx).is_collapsed(*p)).collect();
         let rail_hidden = self.app.read(cx).is_collapsed(PanelId::Rail);
