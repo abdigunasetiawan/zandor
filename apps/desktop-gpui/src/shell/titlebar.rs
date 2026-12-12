@@ -404,12 +404,11 @@ impl Render for TitleBar {
                 .pl(t.space(2))
                 .pr(t.space(1))
                 // Pemisah dari aksi kepala panel (kustomisasi, tutup) yang berada tepat di kiri klaster.
+                // Menu, kembali/maju, dan cari tidak ditaruh di atas panel (pemilik): menu & palette tetap lewat
+                // Ctrl+K, navigasi lewat pintasan.
                 .child(v_divider(&t).h(t.rem(rem::CONTROL_SM) * 0.75).mr(t.space(1)))
-                .child(menus)
-                .child(nav)
-                .child(palette_btn)
-                .child(v_divider(&t).h(t.rem(rem::CONTROL_SM) * 0.75))
                 .child(tools);
+            let _ = (menus, nav, palette_btn);
             let measure = gpui::canvas(
                 |b, window, cx| {
                     let w = b.size.width;
@@ -430,6 +429,8 @@ impl Render for TitleBar {
                 .flex()
                 .items_stretch()
                 .h(gap + t.rem(rem::PANEL_HEADER_HEIGHT))
+                // Latar pejal: tombol jendela tidak tertimpa tepi/kepala panel di bawahnya.
+                .bg(if t.colors.frame.a == 0. { t.colors.frame } else { t.colors.bg })
                 .text_color(t.colors.fg)
                 .child(measure)
                 .child(left)

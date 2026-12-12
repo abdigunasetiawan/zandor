@@ -74,8 +74,12 @@ fn rail_badge(t: &Theme, n: usize) -> impl IntoElement {
 
 const RESIZABLE: [PanelId; 4] =[PanelId::Sidebar, PanelId::Chat, PanelId::Docs, PanelId::Tools];
 /// Lebar minimum (rem).
+/// Sidebar bertab tiga (Projects · Chat · Berkas) butuh lebar minimum lebih besar agar tab tidak terpotong.
+static SIDEBAR_WIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn min_rem(p: PanelId) -> f32 {
     match p {
+        PanelId::Sidebar if SIDEBAR_WIDE.load(std::sync::atomic::Ordering::Relaxed) => 19.,
         PanelId::Sidebar => 12.,
         PanelId::Chat => 22.,
         PanelId::Docs => 16.,
@@ -387,6 +391,9 @@ impl Render for ShellLayout {
         let flush = crate::core::settings::SettingsStore::try_global(cx).is_some_and(|s| s.read(cx).str("panelStyle") == "flush");
         let sep_w = if flush { px(1.) } else { t.rem(rem::SEPARATOR) };
         let gap = if flush { px(0.) } else { sep_w };
+        let wide = crate::core::settings::SettingsStore::try_global(cx)
+            .is_some_and(|s| s.read(cx).bool("sidebarFilesTab") && s.read(cx).bool("sidebarSplitTabs"));
+        SIDEBAR_WIDE.store(wide, std::sync::atomic::Ordering::Relaxed);
         let collapsed: Vec<bool> = RESIZABLE.iter().map(|p| self.app.read(cx).is_collapsed(*p)).collect();
         let rail_hidden = self.app.read(cx).is_collapsed(PanelId::Rail);
         let open: Vec<usize> = (0..4).filter(|i| !collapsed[*i]).collect();
@@ -698,7 +705,8 @@ impl Render for ShellLayout {
                 .gap(t.space(1))
                 .w(t.rem(rem::RAIL_WIDTH))
                 .ml(gap)
-                .mt(t.rem(rem::PANEL_HEADER_HEIGHT))
+                // Rel dimulai di bawah tombol jendela (tidak bersentuhan dengan klaster titlebar).
+                .mt(t.rem(rem::PANEL_HEADER_HEIGHT) + gap)
                 .when(flush, |d| d.rounded_none().border_0().border_l_1().border_color(c.border_soft))
                 .py(t.space(2))
                 .capture_any_mouse_down({
