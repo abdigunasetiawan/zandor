@@ -1482,7 +1482,8 @@ impl Render for ChatPanel {
         chat_backdrop::on_session(cur_id.clone(), cx);
         if cur_id != self.focused_sid || !self.booted {
             self.booted = true;
-            {
+            // Dipilih lewat klik sidebar: fokus tetap di daftar sesi (Delete = hapus sesi), composer tidak merebutnya.
+            if !super::sidebar::KEEP_FOCUS.swap(false, std::sync::atomic::Ordering::Relaxed) {
                 let fh = gpui::Focusable::focus_handle(self.input.read(cx), cx);
                 fh.focus(window, cx);
                 super::browser::release_webview_focus();

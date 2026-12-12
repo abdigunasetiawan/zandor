@@ -55,6 +55,8 @@ pub struct Sidebar {
     /// Lipatan sesi anak per sesi induk (pilihan pengguna); tanpa entri = terbuka bila ada tugas aktif.
     nest: std::collections::HashMap<String, bool>,
     files: Entity<super::files_tree::FilesTree>,
+    /// Fokus keyboard daftar sesi: diambil saat sesi diklik agar tombol Delete menghapus sesi terpilih.
+    focus: gpui::FocusHandle,
 }
 
 
@@ -115,6 +117,7 @@ impl Sidebar {
             arena_dlg: None,
             nest: Default::default(),
             files: cx.new(super::files_tree::FilesTree::new),
+            focus: cx.focus_handle(),
         }
     }
 
@@ -803,15 +806,7 @@ fn session_row(cx: &Ctx, key: &str, s: &SessionInfo) -> AnyElement {
         })
         .icon("copy"),
         MenuEntry::Separator,
-        entry(cx.i.t("sb.deleteSession"), mk(|sb, k, id, ti, _, cx| {
-            // pengaturan confirmDelete: tanpa konfirmasi → langsung hapus
-            if crate::core::settings::SettingsStore::global(cx).read(cx).bool("confirmDelete") {
-                sb.dialog = Some(SbDialog::DeleteSession(k, id, ti));
-                cx.notify();
-            } else {
-                sb.store.update(cx, |s, cx| s.delete_session(&k, &id, cx));
-            }
-        }))
+        entry(cx.i.t("sb.deleteSession"), mk(|sb, k, id, ti, _, cx| sb.request_delete_session(k, id, ti, cx)))
         .icon("trash")
         .danger(),
     ];
@@ -837,9 +832,15 @@ fn session_row(cx: &Ctx, key: &str, s: &SessionInfo) -> AnyElement {
                 dme.update(cx, |sb, cx| sb.reorder(&dg, &d.id, &did, cx)).ok();
             }
         })
-        .on_click(move |_, _, cx| {
+        .on_click(move |_, w, cx| {
             let (k, id) = (k.clone(), id.clone());
             me.update(cx, |sb, cx| {
+                // Fokus ke daftar sesi agar Delete menghapus sesi yang baru diklik.
+                w.focus(&sb.focus, cx);
+                // Hanya bila sesi benar-benar berganti (kalau tidak, penanda tak pernah dipakai dan basi).
+                if sb.store.read(cx).selection.session_id.as_deref() != Some(id.as_str()) {
+                    KEEP_FOCUS.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
                 sb.store.update(cx, |st, cx| st.select(Some(k), Some(id), cx));
                 sb.app.update(cx, |a, cx| a.push("/", cx));
             })
@@ -1008,6 +1009,34 @@ impl Sidebar {
         self.tab = tab.into();
         self.show_search = show_search;
         cx.notify();
+    }
+}
+
+/// Sesi baru dipilih dari klik sidebar: panel chat tidak merebut fokus ke composer (agar Delete bekerja).
+pub static KEEP_FOCUS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+impl Sidebar {
+    /// Hapus sesi — jalur yang sama dengan menu "Hapus sesi": dialog konfirmasi bila `confirmDelete` aktif.
+    fn request_delete_session(&mut self, key: String, id: String, title: String, cx: &mut Context<Self>) {
+        if crate::core::settings::SettingsStore::global(cx).read(cx).bool("confirmDelete") {
+            self.dialog = Some(SbDialog::DeleteSession(key, id, title));
+            cx.notify();
+        } else {
+            self.store.update(cx, |s, cx| s.delete_session(&key, &id, cx));
+        }
+    }
+
+    /// Tombol Delete di daftar sesi: hapus sesi yang sedang terpilih. `false` bila tidak ada sesi terpilih.
+    fn delete_selected_session(&mut self, cx: &mut Context<Self>) -> bool {
+        let found = {
+            let st = self.store.read(cx);
+            let (Some(key), Some(id)) = (st.selection.key.clone(), st.selection.session_id.clone()) else { return false };
+            st.sessions.get(&key).and_then(|g| g.items.iter().find(|x| x.id == id)).map(|s| (key, id, session_title(s).map(str::to_string)))
+        };
+        let Some((key, id, title)) = found else { return false };
+        let title = title.unwrap_or_else(|| cx.global::<I18n>().t("sb.untitled"));
+        self.request_delete_session(key, id, title, cx);
+        true
     }
 }
 
@@ -1594,6 +1623,15 @@ impl Render for Sidebar {
         });
 
         div()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|sb, e: &gpui::KeyDownEvent, w, cx| {
+                // Hanya saat fokus tepat di daftar (bukan kotak cari/ganti nama yang sedang diketik).
+                if e.keystroke.key == "delete" && !e.keystroke.modifiers.modified() && sb.focus.is_focused(w) && sb.dialog.is_none() && sb.tab.as_ref() != "files" {
+                    if sb.delete_selected_session(cx) {
+                        cx.stop_propagation();
+                    }
+                }
+            }))
             .flex()
             .flex_col()
             .size_full()
