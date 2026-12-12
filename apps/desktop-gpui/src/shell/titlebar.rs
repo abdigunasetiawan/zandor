@@ -406,12 +406,9 @@ impl Render for TitleBar {
                 .gap(t.space(1))
                 .h_full()
                 .pt(gap)
-                .pl(t.space(2))
                 .pr(t.space(1))
-                // Pemisah dari aksi kepala panel (kustomisasi, tutup) yang berada tepat di kiri klaster.
                 // Menu, kembali/maju, dan cari tidak ditaruh di atas panel (pemilik): menu & palette tetap lewat
-                // Ctrl+K, navigasi lewat pintasan.
-                .child(v_divider(&t).h(t.rem(rem::CONTROL_SM) * 0.75).mr(t.space(1)))
+                // Ctrl+K. Tanpa garis pemisah di kiri agar label kepala panel (Git, Terminal, …) mendapat ruang.
                 .child(tools);
             let _ = (menus, nav, palette_btn);
             let measure = gpui::canvas(
