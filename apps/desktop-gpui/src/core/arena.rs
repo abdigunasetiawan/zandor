@@ -459,6 +459,80 @@ pub fn relative_to_worktree(text: &str, worktree: &str) -> String {
     if out == t { text.to_string() } else { out }
 }
 
+/// Kesiapan Git folder project untuk Arena (worktree peserta dibuat dari commit terakhir).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GitState {
+    /// Repositori dengan minimal satu commit.
+    Ready,
+    /// Belum repositori Git.
+    NoRepo,
+    /// Repositori tanpa commit.
+    NoCommit,
+}
+
+pub fn git_state(dir: &Path) -> GitState {
+    if !super::orchestrator::is_git_repo(dir) {
+        GitState::NoRepo
+    } else if super::orchestrator::git_in(dir, &["rev-parse", "--verify", "HEAD"]).is_err() {
+        GitState::NoCommit
+    } else {
+        GitState::Ready
+    }
+}
+
+/// `.gitignore` yang dibuat bila project belum punya: dependensi, hasil build, log, dan berkas rahasia tidak ikut commit.
+pub const DEFAULT_GITIGNORE: &str = "# Dibuat Zandor saat menyiapkan Arena\nnode_modules/\ntarget/\ndist/\nbuild/\n.next/\n.venv/\n__pycache__/\n*.log\n.DS_Store\n.env\n.env.*\n!.env.example\n";
+
+/// Siapkan Git untuk Arena: `git init` bila perlu, `.gitignore` bawaan bila belum ada, lalu commit awal berisi berkas
+/// project. Menolak bila ada berkas yang tampak rahasia ikut ter-stage (pengguna diminta memeriksa dulu).
+/// Mengembalikan pesan ringkas apa yang dilakukan.
+pub fn ensure_git(dir: &Path) -> Result<String, String> {
+    use super::orchestrator::git_in;
+    let state = git_state(dir);
+    if state == GitState::Ready {
+        return Ok(String::new());
+    }
+    let mut done = vec![];
+    if state == GitState::NoRepo {
+        git_in(dir, &["init"])?;
+        done.push("repositori Git dibuat");
+    }
+    let gi = dir.join(".gitignore");
+    if !gi.exists() {
+        std::fs::write(&gi, DEFAULT_GITIGNORE).map_err(|e| format!("gagal menulis .gitignore: {e}"))?;
+        done.push(".gitignore dibuat");
+    }
+    git_in(dir, &["add", "-A"])?;
+    let staged = git_in(dir, &["diff", "--cached", "--name-only"]).unwrap_or_default();
+    let secrets: Vec<&str> = staged.lines().map(str::trim).filter(|f| !f.is_empty() && super::composer::is_secret_path(f)).collect();
+    if !secrets.is_empty() {
+        let _ = git_in(dir, &["reset", "-q"]);
+        return Err(format!(
+            "Commit awal dibatalkan karena ada berkas yang tampak rahasia: {}. Tambahkan ke .gitignore lalu coba lagi.",
+            secrets.iter().take(5).copied().collect::<Vec<_>>().join(", ")
+        ));
+    }
+    let msg = "chore: commit awal (disiapkan Zandor untuk Arena)";
+    let commit = |extra: &[&str]| {
+        let mut args: Vec<&str> = extra.to_vec();
+        args.extend(["commit", "-q", "--allow-empty", "-m", msg]);
+        git_in(dir, &args)
+    };
+    if let Err(e) = commit(&[]) {
+        // Identitas Git belum diatur di komputer ini: pakai identitas lokal sementara khusus commit ini.
+        let l = e.to_lowercase();
+        if l.contains("user.email") || l.contains("identity") || l.contains("user.name") {
+            commit(&["-c", "user.name=Zandor", "-c", "user.email=zandor@localhost"])?;
+            done.push("commit awal dibuat (identitas Git belum diatur, memakai \"Zandor\")");
+        } else {
+            return Err(format!("gagal membuat commit awal: {e}"));
+        }
+    } else {
+        done.push("commit awal dibuat");
+    }
+    Ok(done.join(", "))
+}
+
 /// Ringkasan kegagalan pembersihan worktree.
 pub fn cleanup_summary(n: usize) -> String {
     format!("Arena diselesaikan, tetapi {n} worktree belum terhapus.")
@@ -768,16 +842,8 @@ impl ArenaStore {
             return Task::ready(Err("Arena butuh worktree git lokal, jadi belum tersedia untuk project remote.".into()));
         }
         let check_dir = dir.clone();
-        let git_ok = cx.background_spawn(async move {
-            let p = Path::new(&check_dir);
-            if !super::orchestrator::is_git_repo(p) {
-                return Err("Arena butuh project berupa repositori Git (setiap peserta mendapat worktree sendiri). Jalankan `git init` lalu buat commit awal.".to_string());
-            }
-            if super::orchestrator::current_branch_or_head(p).is_err() {
-                return Err("Repositori Git belum punya commit. Buat commit awal dulu.".to_string());
-            }
-            Ok(())
-        });
+        // Project tanpa Git / tanpa commit disiapkan otomatis (dialog sudah memberi tahu pengguna).
+        let git_ok = cx.background_spawn(async move { ensure_git(Path::new(&check_dir)).map(|_| ()) });
         cx.spawn(async move |this, cx| {
             git_ok.await?;
             let session_title = format!("Arena · {title}");
@@ -1559,5 +1625,33 @@ mod tests {
         assert_eq!(relative_to_worktree("read · C:/Users/A B/.zandor-worktrees/kasir-dt-1/diskon.js", wt), "read · diskon.js");
         assert_eq!(relative_to_worktree(r"bash · ls c:\users\a b\.zandor-worktrees\kasir-dt-1", wt), "bash · ls .");
         assert_eq!(relative_to_worktree(r"bash · dir C:\Windows", wt), r"bash · dir C:\Windows");
+    }
+
+    #[test]
+    fn siapkan_git_otomatis() {
+        let base = std::env::temp_dir().join(format!("zandor-arena-git-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("node_modules")).unwrap();
+        std::fs::write(base.join("app.js"), "console.log(1)\n").unwrap();
+        std::fs::write(base.join("node_modules").join("x.js"), "x").unwrap();
+        assert_eq!(git_state(&base), GitState::NoRepo);
+        let msg = ensure_git(&base).unwrap();
+        assert!(msg.contains("commit awal"), "{msg}");
+        assert_eq!(git_state(&base), GitState::Ready);
+        let files = super::super::orchestrator::git_in(&base, &["ls-files"]).unwrap();
+        assert!(files.contains("app.js") && files.contains(".gitignore") && !files.contains("node_modules"), "{files}");
+        // sudah siap: tidak melakukan apa-apa
+        assert_eq!(ensure_git(&base).unwrap(), "");
+        let _ = std::fs::remove_dir_all(&base);
+
+        // berkas rahasia di repo tanpa .gitignore yang mengabaikannya: ditolak, tidak ada commit
+        let b2 = std::env::temp_dir().join(format!("zandor-arena-git2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&b2);
+        std::fs::create_dir_all(&b2).unwrap();
+        std::fs::write(b2.join(".gitignore"), "").unwrap();
+        std::fs::write(b2.join("id_rsa"), "kunci").unwrap();
+        assert!(ensure_git(&b2).is_err());
+        assert_eq!(git_state(&b2), GitState::NoCommit);
+        let _ = std::fs::remove_dir_all(&b2);
     }
 }

@@ -3972,5 +3972,9 @@
   "arena.finish.go.keep": "Simpan & selesaikan",
   "arena.finish.go.discard": "Buang semua",
   "arena.finish.emptyWinner": "Pemenang tidak mengubah berkas apa pun",
-  "arena.finish.emptyWinnerDesc": "Tidak ada yang bisa digabung. Pilih peserta lain atau pilih Simpan semua."
+  "arena.finish.emptyWinnerDesc": "Tidak ada yang bisa digabung. Pilih peserta lain atau pilih Simpan semua.",
+  "arena.new.gitNoRepo": "Project ini belum memakai Git",
+  "arena.new.gitNoRepoDesc": "Arena butuh Git agar tiap peserta punya salinan kerja sendiri. Saat Arena dibuat, Zandor akan membuat repositori, .gitignore (bila belum ada, agar node_modules dan .env tidak ikut), dan commit awal.",
+  "arena.new.gitNoCommit": "Repositori Git belum punya commit",
+  "arena.new.gitNoCommitDesc": "Peserta mulai dari commit terakhir. Saat Arena dibuat, Zandor akan membuat commit awal berisi berkas project (dan .gitignore bila belum ada)."
 }

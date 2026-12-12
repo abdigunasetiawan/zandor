@@ -157,7 +157,7 @@ static ENV_PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(^|[\\/])\.
 static ENV_BASH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)(^|[\s"'=/\\])\.env(\.(\w+))?(\s|$|["'])"#).unwrap());
 const ENV_SAFE: [&str; 3] = ["example", "sample", "template"];
 
-fn is_secret_path(p: &str) -> bool {
+pub(crate) fn is_secret_path(p: &str) -> bool {
     let p = p.trim();
     if let Some(c) = ENV_PATH.captures(p) {
         match c.get(3) {

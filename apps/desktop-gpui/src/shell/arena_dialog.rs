@@ -9,6 +9,10 @@ use super::model_picker::{ModelPicker, ModelPickerEvent};
 use gpui::{div, prelude::*, AnyElement, Context, Entity, EventEmitter, IntoElement, SharedString, Window};
 
 pub struct ArenaClosed;
+
+/// Dialog Arena terakhir yang dibuka (hanya untuk kait uji `dev_probe`).
+pub(crate) struct DevArenaDialog(pub gpui::WeakEntity<ArenaDialog>);
+impl gpui::Global for DevArenaDialog {}
 impl EventEmitter<ArenaClosed> for ArenaDialog {}
 
 #[derive(Clone, Default)]
@@ -31,6 +35,8 @@ pub struct ArenaDialog {
     vh: gpui::Pixels,
     err: Option<String>,
     creating: bool,
+    /// Kesiapan Git project (None = sedang diperiksa). Tanpa Git/commit: disiapkan otomatis saat Arena dibuat.
+    git: Option<crate::core::arena::GitState>,
 }
 
 fn input(cx: &mut Context<ArenaDialog>, v: &str, ph: String) -> Entity<TextInput> {
@@ -74,16 +80,45 @@ impl ArenaDialog {
             vh: gpui::Pixels::ZERO,
             err: None,
             creating: false,
+            git: None,
         };
         let mut me = me;
         me.load_models(cx);
+        me.check_git(cx);
+        if super::dev_probe::enabled() {
+            cx.set_global(DevArenaDialog(cx.entity().downgrade()));
+        }
         me
     }
 
+    /// Kait uji: buka pemilih model untuk slot `ix`; kembalikan jumlah model per jenis (engine, ACP).
+    pub(crate) fn dev_open_picker(&mut self, ix: usize, w: &mut Window, cx: &mut Context<Self>) -> (usize, usize) {
+        self.toggle_picker(ix, w, cx);
+        let acp = self.models.iter().filter(|m| crate::core::acp::is_acp_provider(&m.provider_id)).count();
+        (self.models.len() - acp, acp)
+    }
+
+    fn check_git(&mut self, cx: &mut Context<Self>) {
+        let dir = crate::core::projects::ProjectStore::global(cx).read(cx).projects.iter().find(|p| p.id == self.project).map(|p| p.path.clone());
+        let Some(dir) = dir else { return };
+        let task = cx.background_spawn(async move { crate::core::arena::git_state(std::path::Path::new(&dir)) });
+        cx.spawn(async move |this, cx| {
+            let st = task.await;
+            this.update(cx, |s, cx| {
+                s.git = Some(st);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn load_models(&mut self, cx: &mut Context<Self>) {
-        let api = crate::core::projects::ProjectStore::global(cx).read(cx).api();
+        // Engine tidur (model composer agent ACP): klien offline memberi daftar model engine tersimpan + model agent
+        // ACP, jadi provider OpenCode tetap bisa dipilih tanpa membangunkan engine.
+        let api = crate::core::projects::ProjectStore::global(cx).read(cx).api().unwrap_or_else(crate::core::engine::EngineApi::offline);
         let task = cx.background_spawn(async move {
-            let mut list = api.and_then(|a| a.list_models().ok()).unwrap_or_default();
+            let mut list = api.list_models().unwrap_or_default();
             for m in crate::core::acp::host().models() {
                 if !list.iter().any(|x| x.provider_id == m.provider_id && x.model_id == m.model_id) {
                     list.push(m);
@@ -328,10 +363,16 @@ impl Render for ArenaDialog {
                     .on_click(cx.listener(|s, _, _, cx| s.add_slot(cx))),
             );
         let slots: Vec<AnyElement> = (0..self.slots.len()).map(|ix| self.slot_row(&t, &i, ix, cx)).collect();
+        let git_note = match self.git {
+            Some(crate::core::arena::GitState::NoRepo) => Some(("arena.new.gitNoRepo", "arena.new.gitNoRepoDesc")),
+            Some(crate::core::arena::GitState::NoCommit) => Some(("arena.new.gitNoCommit", "arena.new.gitNoCommitDesc")),
+            _ => None,
+        };
         let body = div()
             .flex()
             .flex_col()
             .gap(t.space(3))
+            .children(git_note.map(|(title, desc)| crate::ui::banner(crate::ui::BannerTone::Info, i.t(title)).description(i.t(desc)).icon("git")))
             .child(crate::ui::settings_group_flush(&t, "", None, rows))
             .child(div().pt(t.space(3)).child(team_head))
             .child(crate::ui::settings_group_flush(&t, "", None, slots))

@@ -3972,5 +3972,9 @@
   "arena.finish.go.keep": "Keep & finish",
   "arena.finish.go.discard": "Discard all",
   "arena.finish.emptyWinner": "The winner changed no files",
-  "arena.finish.emptyWinnerDesc": "There is nothing to merge. Pick another participant or choose Keep all."
+  "arena.finish.emptyWinnerDesc": "There is nothing to merge. Pick another participant or choose Keep all.",
+  "arena.new.gitNoRepo": "This project does not use Git yet",
+  "arena.new.gitNoRepoDesc": "Arena needs Git so each participant gets its own working copy. When you create the Arena, Zandor will create a repository, a .gitignore (if missing, so node_modules and .env stay out), and an initial commit.",
+  "arena.new.gitNoCommit": "The Git repository has no commits yet",
+  "arena.new.gitNoCommitDesc": "Participants start from the latest commit. When you create the Arena, Zandor will make an initial commit with the project files (and a .gitignore if missing)."
 }

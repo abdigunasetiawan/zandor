@@ -162,6 +162,14 @@ pub fn execute(req: &ControlRequest, window: &mut Window, cx: &mut App, run: &mu
             let st = crate::core::settings::SettingsStore::global(cx);
             done(st.update(cx, |s2, cx| s2.set("theme", json!(s(a, "theme")), cx)).map(|_| json!("ok")))
         }
+        "dev_dialog_picker" => {
+            let Some(d) = cx.try_global::<super::arena_dialog::DevArenaDialog>().and_then(|v| v.0.upgrade()) else {
+                return done(Err("dialog Arena belum dibuka".into()));
+            };
+            let ix = a.get("slot").and_then(Value::as_u64).unwrap_or(1) as usize;
+            let (engine, acp) = d.update(cx, |d, cx| d.dev_open_picker(ix, window, cx));
+            done(Ok(json!({ "engine": engine, "acp": acp })))
+        }
         "dev_arena_cleanup" => {
             let task = ArenaStore::global(cx).update(cx, |st, cx| st.retry_cleanup(&s(a, "arena"), cx));
             let req = req.clone();
