@@ -658,7 +658,14 @@ impl Render for ShellLayout {
                 PanelId::Docs => "docs",
                 _ => "tools",
             });
-            let right = if cluster_w > px(0.) { (cluster_w - rail_w - gap + t.space(1)).max(px(0.)) } else { px(0.) };
+            let right = if cluster_w <= px(0.) {
+                px(0.)
+            } else if flush {
+                (cluster_w - rail_w + t.space(1)).max(px(0.))
+            } else {
+                // Pulau: klaster seluruhnya di dalam kepala panel paling kanan.
+                cluster_w + t.space(1)
+            };
             let next = crate::ui::HeaderReserve { slot, right };
             if cx.try_global::<crate::ui::HeaderReserve>().copied() != Some(next) {
                 cx.set_global(next);
@@ -707,7 +714,7 @@ impl Render for ShellLayout {
                 .ml(gap)
                 // Rel dimulai di bawah tombol jendela (tidak bersentuhan dengan klaster titlebar).
                 // Rapat: border rel menyambung tepat dengan garis bawah kepala panel. Pulau: kartu rel berjarak.
-                .mt(if flush { t.rem(rem::PANEL_HEADER_HEIGHT) - px(1.) } else { t.rem(rem::PANEL_HEADER_HEIGHT) + gap })
+                .when(flush, |d| d.mt(t.rem(rem::PANEL_HEADER_HEIGHT) - px(1.)))
                 .when(flush, |d| d.rounded_none().border_0().border_l_1().border_t_1().border_color(c.border_soft))
                 .py(t.space(2))
                 .capture_any_mouse_down({
