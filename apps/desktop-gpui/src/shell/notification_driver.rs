@@ -119,9 +119,9 @@ impl Attention {
             return;
         }
         let watching = viewing == Some(sid.as_str()) && active;
-        if b("notifyOnlyAway") && watching {
-            return;
-        }
+        // Sesi sedang dilihat + "hanya saat tidak melihat": toast/notifikasi sistem dilewati (hasilnya sudah terlihat),
+        // tetapi suara tetap berbunyi sebagai penanda giliran selesai.
+        let quiet = b("notifyOnlyAway") && watching;
         let i = cx.global::<I18n>().clone();
         let found = {
             let p = ProjectStore::global(cx);
@@ -136,8 +136,8 @@ impl Attention {
         };
         // Satu saluran saja: jendela Zandor aktif → toast Zandor; tidak aktif → notifikasi Windows mengambil alih.
         // Toast tetap dipakai saat tidak aktif bila notifikasi sistem dimatikan (agar terlihat saat kembali).
-        let system = b("notifySystem") && !active;
-        if b("notifyToast") && !system {
+        let system = b("notifySystem") && !active && !quiet;
+        if b("notifyToast") && !system && !quiet {
             let action = found.map(|(key, _)| {
                 let sid = sid.clone();
                 crate::ui::ToastAction {
