@@ -62,11 +62,42 @@ pub struct ArenaView {
     /// Sisa memori fisik (byte) bila di bawah ambang kritis.
     low_memory: Option<u64>,
     scroll: gpui::ScrollHandle,
-    /// Skill untuk prompt berikutnya (kosong = tanpa skill).
-    skill: SharedString,
     /// Skill yang tersedia untuk project Arena: (nama, deskripsi).
     skills: Vec<(String, String)>,
+    /// Folder project Arena (untuk saran `@berkas`).
+    project_dir: String,
+    /// Saran `/skill` & `@berkas` (sama dengan composer chat).
+    sug: SugState,
 }
+
+/// Butir saran composer Arena.
+#[derive(Clone)]
+struct SugEntry {
+    label: String,
+    hint: Option<String>,
+    desc: Option<String>,
+    icon: &'static str,
+    /// Teks pengganti token (`/nama` atau `@path`).
+    insert: String,
+    skill: bool,
+}
+
+#[derive(Default)]
+struct SugState {
+    active: usize,
+    /// Token yang ditutup dengan Esc (`jenis:posisi`).
+    dismissed: Option<String>,
+    /// Token pilihan yang disorot sebagai badge: (teks, skill?).
+    picked: Vec<(String, bool)>,
+    /// Hasil pencarian berkas terakhir: (kueri, hasil).
+    found: Option<(String, Result<Vec<String>, String>)>,
+    find_req: Option<String>,
+    scroll: gpui::ScrollHandle,
+    reveal: bool,
+}
+
+/// Batas butir saran yang dirender.
+const MAX_SUG: usize = 60;
 
 fn now_ms() -> f64 {
     crate::core::projects::now_ms()
@@ -122,6 +153,7 @@ impl ArenaView {
         });
         cx.subscribe(&input, |s, _, e: &InputSubmit, cx| s.send(e.0.to_string(), cx)).detach();
         cx.observe(&input, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&input, |s, _, e: &crate::ui::InputNav, cx| s.on_nav(*e, cx)).detach();
         // Berkas/gambar yang ditempel (Ctrl+V dari File Explorer, tangkapan layar) menjadi lampiran.
         input.update(cx, |i, _| i.files_paste = true);
         cx.subscribe(&input, |s, _, e: &crate::ui::InputPasteFiles, cx| {
@@ -160,8 +192,9 @@ impl ArenaView {
             servers: HashMap::new(),
             low_memory: None,
             scroll: gpui::ScrollHandle::new(),
-            skill: "".into(),
             skills: vec![],
+            project_dir: String::new(),
+            sug: SugState::default(),
         };
         me.start_poll(cx);
         me.load_skills(cx);
@@ -212,6 +245,236 @@ impl ArenaView {
             .ok();
         })
         .detach();
+        self.project_dir_set(cx);
+    }
+
+    fn project_dir_set(&self, cx: &mut Context<Self>) {
+        let pid = ArenaStore::global(cx).read(cx).arena(&self.arena_id).map(|a| a.project_id.clone()).unwrap_or_default();
+        let dir = crate::core::projects::ProjectStore::global(cx).read(cx).projects.iter().find(|p| p.id == pid).map(|p| p.path.clone()).unwrap_or_default();
+        cx.spawn(async move |this, cx| {
+            this.update(cx, |s, _| s.project_dir = dir).ok();
+        })
+        .detach();
+    }
+
+    // ---------- saran `/skill` & `@berkas` ----------
+
+    /// Saran untuk token di kursor: `(token, butir, status)`. `/` hanya di awal prompt (skill), `@` berkas project.
+    fn suggest(&mut self, cx: &mut Context<Self>) -> Option<(crate::core::composer::ComposerToken, Vec<SugEntry>, Option<String>)> {
+        use crate::core::composer::{active_token, rank_by_query, TokenKind};
+        let (text, caret) = {
+            let inp = self.input.read(cx);
+            (inp.text().to_string(), inp.caret())
+        };
+        let Some(token) = active_token(&text, caret) else {
+            self.sug.dismissed = None;
+            return None;
+        };
+        if self.sug.picked.iter().any(|(p, _)| text.get(token.start..token.end) == Some(p.as_str())) {
+            return None;
+        }
+        if self.sug.dismissed.as_deref() == Some(&format!("{:?}:{}", token.kind, token.start)) {
+            return None;
+        }
+        let i = cx.global::<I18n>().clone();
+        match token.kind {
+            TokenKind::Slash if token.start == 0 => {
+                let all: Vec<SugEntry> = self
+                    .skills
+                    .iter()
+                    .map(|(n, d)| SugEntry { label: format!("/{n}"), hint: None, desc: (!d.is_empty()).then(|| d.clone()), icon: "brain", insert: format!("/{n}"), skill: true })
+                    .collect();
+                let entries = rank_by_query(&all, &token.query, |e| e.label.trim_start_matches('/').to_string());
+                let status = entries.is_empty().then(|| i.t("arena.skill.empty"));
+                Some((token, entries, status))
+            }
+            TokenKind::Slash => None,
+            TokenKind::Mention => {
+                if self.project_dir.is_empty() {
+                    return Some((token, vec![], Some(i.t("mention.noRoot"))));
+                }
+                let q = token.query.clone();
+                match self.sug.found.as_ref().filter(|(fq, _)| *fq == q).map(|(_, r)| r.clone()) {
+                    None => {
+                        if self.sug.find_req.as_deref() != Some(q.as_str()) {
+                            self.sug.find_req = Some(q.clone());
+                            let root = self.project_dir.clone();
+                            cx.spawn(async move |this, cx| {
+                                cx.background_executor().timer(Duration::from_millis(120)).await;
+                                let still = this.update(cx, |s, _| s.sug.find_req.as_deref() == Some(q.as_str())).unwrap_or(false);
+                                if !still {
+                                    return;
+                                }
+                                let q2 = q.clone();
+                                let res = cx.background_spawn(async move { crate::core::local_fs::find_files(&root, &q2, 30) }).await;
+                                this.update(cx, |s, cx| {
+                                    s.sug.found = Some((q, Ok(res)));
+                                    cx.notify();
+                                })
+                                .ok();
+                            })
+                            .detach();
+                        }
+                        Some((token, vec![], Some(i.t("mention.loading"))))
+                    }
+                    Some(Err(e)) => Some((token, vec![], Some(i.tp("mention.error", &[("error", &e)])))),
+                    Some(Ok(paths)) => {
+                        let entries: Vec<SugEntry> = paths
+                            .iter()
+                            .map(|p| {
+                                let clean = p.replace('\\', "/").trim_end_matches('/').to_string();
+                                let (dir, base) = match clean.rfind('/') {
+                                    Some(c) => (Some(clean[..c].to_string()), clean[c + 1..].to_string()),
+                                    None => (None, clean.clone()),
+                                };
+                                SugEntry { label: base, hint: dir, desc: None, icon: "file", insert: format!("@{clean}"), skill: false }
+                            })
+                            .collect();
+                        let status = entries.is_empty().then(|| i.t("mention.empty"));
+                        Some((token, entries, status))
+                    }
+                }
+            }
+        }
+    }
+
+    fn pick_sug(&mut self, idx: usize, cx: &mut Context<Self>) {
+        let Some((token, entries, _)) = self.suggest(cx) else { return };
+        let Some(e) = entries.get(idx).cloned() else { return };
+        let text = self.input.read(cx).text().to_string();
+        let (next, caret) = crate::core::composer::replace_token(&text, &token, &e.insert);
+        self.input.update(cx, |inp, cx| inp.set_text_at(next, caret, cx));
+        if !self.sug.picked.iter().any(|(t, _)| *t == e.insert) {
+            self.sug.picked.push((e.insert.clone(), e.skill));
+        }
+        self.sug.active = 0;
+        cx.notify();
+    }
+
+    fn on_nav(&mut self, nav: crate::ui::InputNav, cx: &mut Context<Self>) {
+        use crate::ui::InputNav;
+        let Some((token, entries, _)) = self.suggest(cx) else { return };
+        let n = entries.len().min(MAX_SUG);
+        match nav {
+            InputNav::Escape => self.sug.dismissed = Some(format!("{:?}:{}", token.kind, token.start)),
+            InputNav::Up | InputNav::Down if n > 0 => {
+                let cur = self.sug.active.min(n - 1);
+                self.sug.active = if nav == InputNav::Down { (cur + 1) % n } else { (cur + n - 1) % n };
+                self.sug.reveal = true;
+            }
+            InputNav::Enter | InputNav::Tab if n > 0 => {
+                let idx = self.sug.active.min(n - 1);
+                self.pick_sug(idx, cx);
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    /// Sorot token pilihan (`/skill`, `@berkas`) sebagai badge di input, seperti composer chat.
+    fn sync_chips(&mut self, cx: &mut Context<Self>) {
+        use crate::ui::text_input::ChipIcon;
+        let text = self.input.read(cx).text().to_string();
+        self.sug.picked.retain(|(t, _)| text.contains(t.as_str()));
+        let c = cx.global::<Theme>().colors.clone();
+        let mut chips: Vec<SharedString> = vec![];
+        let mut tint = std::collections::HashMap::new();
+        let mut icons = std::collections::HashMap::new();
+        for (tok, skill) in &self.sug.picked {
+            let k = SharedString::from(tok.clone());
+            chips.push(k.clone());
+            let ic = if *skill {
+                ChipIcon::Svg("icons/brain.svg".into())
+            } else {
+                let base = tok.trim_start_matches('@').rsplit('/').next().unwrap_or(tok);
+                super::file_icons::file_icon_image(base).map(ChipIcon::Image).unwrap_or_else(|| ChipIcon::Svg("icons/file.svg".into()))
+            };
+            icons.insert(k.clone(), ic);
+            tint.insert(k, if *skill { c.warning } else { c.accent });
+        }
+        let same = {
+            let inp = self.input.read(cx);
+            inp.chips == chips && inp.chip_tint == tint && inp.chip_icons.len() == icons.len()
+        };
+        if !same {
+            self.input.update(cx, |i, cx| {
+                i.chips = chips;
+                i.chip_tint = tint;
+                i.chip_icons = icons;
+                cx.notify();
+            });
+        }
+    }
+
+    fn render_sug(&mut self, entries: &[SugEntry], status: Option<String>, cx: &mut Context<Self>) -> AnyElement {
+        let t = cx.global::<Theme>().clone();
+        let i = cx.global::<I18n>().clone();
+        let active = if entries.is_empty() { 0 } else { self.sug.active.min(entries.len().min(MAX_SUG) - 1) };
+        let mut list = div().id("asug-list").flex().flex_col().max_h(t.rem(18.)).overflow_y_scroll().track_scroll(&self.sug.scroll).p(t.space(1));
+        for (n, e) in entries.iter().enumerate().take(MAX_SUG) {
+            let cur = n == active;
+            if cur && std::mem::take(&mut self.sug.reveal) {
+                self.sug.scroll.scroll_to_item(n);
+            }
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!("asug-{n}")))
+                    .flex()
+                    .items_center()
+                    .gap(t.space(2))
+                    .px(t.space(2))
+                    .py(t.space(1))
+                    .rounded(t.rem(rem::RADIUS_MD))
+                    .cursor_pointer()
+                    .when(cur, |d| d.bg(t.colors.active))
+                    .on_mouse_move(cx.listener(move |s, _, _, cx| {
+                        if s.sug.active != n {
+                            s.sug.active = n;
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |s, _, w, cx| {
+                        s.pick_sug(n, cx);
+                        s.focus(w, cx);
+                    }))
+                    .child(div().flex_none().text_color(t.colors.fg_muted).child(icon(e.icon).size(IconSize::Sm)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().flex().gap(t.space(2)).min_w_0().child(div().flex_none().child(e.label.clone())).children(e.hint.clone().map(|h| div().truncate().text_color(t.colors.fg_subtle).child(h))))
+                            .children(e.desc.clone().map(|d| div().truncate().small(&t).text_color(t.colors.fg_muted).child(d))),
+                    ),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .border_t_1()
+            .border_l_1()
+            .border_r_1()
+            .border_color(t.colors.border)
+            .rounded_t(t.rem(rem::RADIUS_LG))
+            .bg(t.colors.raised)
+            .overflow_hidden()
+            .when(!entries.is_empty(), |d| d.child(list))
+            .when(entries.is_empty(), |d| d.children(status.map(|s| div().px(t.space(3)).py(t.space(2)).small(&t).text_color(t.colors.fg_muted).child(s))))
+            .child(div().px(t.space(3)).py(t.space(1)).border_t_1().border_color(t.colors.border_soft).small(&t).text_color(t.colors.fg_subtle).child(i.t("composer.suggestHint")))
+            .into_any_element()
+    }
+
+    /// Tombol skill: sisipkan `/` di awal prompt agar daftar skill terbuka.
+    fn start_skill(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let text = self.input.read(cx).text().to_string();
+        if !text.starts_with('/') {
+            self.input.update(cx, |inp, cx| inp.set_text_at(format!("/{text}"), 1, cx));
+        }
+        self.sug.dismissed = None;
+        self.focus(w, cx);
+        cx.notify();
     }
 
     fn add_file(&mut self, f: FileAttachment, cx: &mut Context<Self>) {
@@ -275,7 +538,7 @@ impl ArenaView {
             "allow_all" => self.reply_all(&arena, PermissionReply::Once, cx),
             "history" => self.show_history = !self.show_history,
             "scroll_end" => self.scroll.scroll_to_bottom(),
-            "skill" => self.skill = a1.to_string().into(),
+            "skill" => self.input.update(cx, |inp, cx| inp.set_text_at(a1.to_string(), a1.len(), cx)),
             "send" => {
                 let text = self.input.read(cx).text().to_string();
                 self.send(text, cx);
@@ -308,12 +571,12 @@ impl ArenaView {
 
     fn send(&mut self, text: String, cx: &mut Context<Self>) {
         let text = text.trim().to_string();
-        let skill = Some(self.skill.to_string()).filter(|s| !s.is_empty());
-        if (text.is_empty() && skill.is_none()) || self.sending {
+        // Skill dipilih lewat `/nama` di awal prompt (diurai ArenaStore).
+        let skill: Option<String> = None;
+        if text.is_empty() || self.sending {
             return;
         }
         let files = std::mem::take(&mut self.files);
-        self.skill = "".into();
         let i = cx.global::<I18n>().clone();
         let store = ArenaStore::global(cx);
         let aid = self.arena_id.clone();
@@ -321,7 +584,6 @@ impl ArenaView {
             self.sending = true;
             let orig = text.clone();
             let orig_files = files.clone();
-            let orig_skill = skill.clone();
             let task = store.update(cx, |a, cx| a.broadcast(&aid, text, files, skill, cx));
             self.input.update(cx, |inp, cx| inp.set_text("", cx));
             cx.spawn(async move |this, cx| {
@@ -335,7 +597,6 @@ impl ArenaView {
                         if draft && s.input.read(cx).text().trim().is_empty() {
                             s.input.update(cx, |inp, cx| inp.set_text(orig, cx));
                             s.files = orig_files;
-                            s.skill = orig_skill.unwrap_or_default().into();
                         }
                     }
                     cx.notify();
@@ -346,12 +607,10 @@ impl ArenaView {
         } else {
             let pid = self.target.to_string();
             let keep = files.clone();
-            let keep_skill = skill.clone();
             match store.update(cx, |a, cx| a.send_one(&aid, &pid, text, files, skill, cx)) {
                 Ok(()) => self.input.update(cx, |inp, cx| inp.set_text("", cx)),
                 Err(e) => {
                     self.files = keep;
-                    self.skill = keep_skill.unwrap_or_default().into();
                     toast(ToastTone::Danger, i.t("arena.err.send"), Some(e), cx)
                 }
             }
@@ -1360,7 +1619,7 @@ impl Render for ArenaView {
                 })
                 .ok();
             });
-        let has_text = !self.input.read(cx).text().trim().is_empty() || !self.skill.is_empty();
+        let has_text = !self.input.read(cx).text().trim().is_empty();
         let send_disabled = finished || starting || self.sending || !has_text;
         let note = if finished {
             Some(i.t("arena.composer.finished"))
@@ -1373,27 +1632,16 @@ impl Render for ArenaView {
         } else {
             Some(i.t("arena.composer.idleNote"))
         };
-        let skill_sel = (!self.skills.is_empty()).then(|| {
-            let mut items: Vec<(SharedString, SharedString)> = vec![("".into(), i.t("arena.skill.none").into())];
-            items.extend(self.skills.iter().map(|(n, _)| (SharedString::from(n.clone()), SharedString::from(n.clone()))));
-            let descs: HashMap<String, String> = self.skills.iter().map(|(n, d)| (n.clone(), d.clone())).collect();
-            let none_desc = i.t("arena.skill.noneDesc");
-            let me = cx.entity().downgrade();
-            select("arena-skill", items, self.skill.clone())
-                .pill(true)
-                .up(true)
-                .lead_icon("brain")
-                .icon_only(self.skill.is_empty())
-                .disabled(finished)
-                .descriptions(move |v| if v.is_empty() { Some(none_desc.clone().into()) } else { descs.get(v).filter(|d| !d.is_empty()).map(|d| SharedString::from(d.clone())) })
-                .on_change(move |v, _, cx| {
-                    me.update(cx, |s, cx| {
-                        s.skill = v;
-                        cx.notify();
-                    })
-                    .ok();
-                })
+        let skill_btn = (!self.skills.is_empty()).then(|| {
+            icon_button("arena-skill", "brain", i.t("arena.skill.pick")).round(true).disabled(finished).on_click(cx.listener(|s, _, w, cx| s.start_skill(w, cx)))
         });
+        self.sync_chips(cx);
+        let sug = if finished { None } else { self.suggest(cx) };
+        let intercept = sug.as_ref().is_some_and(|(_, e, st)| !e.is_empty() || st.is_some());
+        if self.input.read(cx).intercept != intercept {
+            self.input.update(cx, |inp, _| inp.intercept = intercept);
+        }
+        let sug_el = sug.map(|(_, e, st)| self.render_sug(&e, st, cx));
         let attach = icon_button("arena-attach", "paperclip", i.t("arena.composer.attach")).round(true).disabled(finished).on_click(cx.listener(|s, _, _, cx| s.pick_files(cx)));
         let stop_all = (active && !starting).then(|| {
             let aid = arena.id.clone();
@@ -1403,7 +1651,7 @@ impl Render for ArenaView {
         });
         let drop_bg = t.colors.active;
         let files_row = self.files_row(&t, &i, cx);
-        let composer = div().w_full().px(t.space(3)).pb(t.space(3)).child(
+        let composer = div().w_full().px(t.space(3)).pb(t.space(3)).children(sug_el).child(
             surface(&t, SurfaceKind::Composer)
                 .id("arena-composer")
                 .flex()
@@ -1421,7 +1669,7 @@ impl Render for ArenaView {
                         .gap(t.space(2))
                         .min_w_0()
                         .child(attach)
-                        .children(skill_sel)
+                        .children(skill_btn)
                         .child(target_sel)
                         .child(div().flex_1().min_w_0().truncate().small(&t).text_color(t.colors.fg_muted).children(note))
                         .children(stop_all)
