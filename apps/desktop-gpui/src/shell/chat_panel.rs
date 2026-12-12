@@ -1122,9 +1122,8 @@ impl ChatPanel {
             // terakhir tidak tertutup maskot saat digulir ke dasar.
             let peek = if chat_backdrop::mascot_visible(cx) { t.rem(chat_backdrop::MASCOT_PEEK_REM) } else { gpui::px(0.) };
             let mut inner = div().flex().flex_col().gap(gap).pb(t.space(3) + peek);
-            if !c.loaded {
-                inner = inner.child(div().text_color(t.colors.fg_muted).child(i.t("chat.loading")));
-            } else if c.turns.is_empty() {
+            // Saat memuat, indikator tampil di tengah kanvas (lapisan di `body`), bukan di pojok daftar.
+            if c.loaded && c.turns.is_empty() {
                 inner = inner.child(div().text_color(t.colors.fg_muted).child(i.t("chat.empty")));
             }
             if let Some((attempt, message)) = &c.retry {
@@ -2180,6 +2179,19 @@ impl Render for ChatPanel {
         // Pita maskot di atas composer bukan latar solid: daftar chat diteruskan ke bawahnya (margin negatif) sehingga
         // teks tetap terlihat di belakang maskot saat digulir.
         let mascot_peek = chat_backdrop::mascot_visible(cx).then(|| t.rem(chat_backdrop::MASCOT_PEEK_REM));
+        let loading = (!st.loaded).then(|| {
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(t.space(2))
+                .text_color(t.colors.fg_muted)
+                .child(crate::ui::spinner(crate::ui::IconSize::Md))
+                .child(i.t("chat.loading"))
+        });
         let body = div()
             .relative()
             .flex()
@@ -2195,7 +2207,8 @@ impl Render for ChatPanel {
                 .flex_1()
                 .min_h_0(),
             )
-            .children(turn_nav);
+            .children(turn_nav)
+            .children(loading);
         let _ = &self.app;
 
         crate::ui::text_select::set_focus(self.sel_focus.clone());
