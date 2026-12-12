@@ -70,6 +70,31 @@ pub fn init(cx: &mut App) {
     .detach();
 }
 
+/// Ringkasan memori untuk kait uji `dev_mem` (build debug): MB per jenis proses + isi cache utama.
+pub fn snapshot_json(cx: &App) -> serde_json::Value {
+    use super::sysmon::Kind;
+    let (loaded, msgs) = super::chat_store::ChatStore::try_global(cx)
+        .map(|c| {
+            let c = c.read(cx);
+            (c.sessions.values().filter(|s| s.loaded).count(), c.sessions.values().map(|s| s.messages.len()).sum::<usize>())
+        })
+        .unwrap_or_default();
+    let (priv_mb, ws_mb) = own_memory();
+    let snap = super::sysmon::snapshot().unwrap_or_default();
+    let kind = |k: Kind| (snap.procs.iter().filter(|p| p.kind == k).map(|p| p.mem).sum::<u64>() >> 20, snap.procs.iter().filter(|p| p.kind == k).count());
+    let (tabs, views) = crate::shell::browser::dev_counts(cx).unwrap_or_default();
+    serde_json::json!({
+        "private_mb": priv_mb, "ws_mb": ws_mb, "tree_mb": snap.tree.mem >> 20, "procs": snap.procs.len(),
+        "system_pct": if snap.mem_total > 0 { snap.system.mem * 100 / snap.mem_total } else { 0 },
+        "engine": kind(Kind::Engine), "browser": kind(Kind::Browser), "agent": kind(Kind::Agent),
+        "terminal": kind(Kind::Terminal), "other": kind(Kind::Other),
+        "sessions_loaded": loaded, "messages": msgs,
+        "terminals": crate::shell::terminal_panel::list_terminals(cx).len(),
+        "browser_tabs": tabs, "browser_views": views,
+        "pressure": super::memguard::level() as u8,
+    })
+}
+
 /// (private bytes, working set) proses ini dalam MB.
 fn own_memory() -> (u64, u64) {
     let private = super::sysmon::own_private_bytes().unwrap_or(0) >> 20;

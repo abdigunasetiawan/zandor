@@ -54,6 +54,40 @@ pub struct Toasts {
 struct ToastsHandle(Entity<Toasts>);
 impl Global for ToastsHandle {}
 
+/// Jarak (px logis, bit f32) dari tepi kanan jendela yang tertutup jendela native (webview Browser). Webview selalu
+/// digambar di atas UI GPUI ("airspace"), jadi tumpukan toast digeser ke kiri tepinya. 0 = tidak ada.
+static AVOID_RIGHT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Dipanggil panel Browser tiap paint (`None` saat webview tidak tampil). Bila berubah dan ada toast, tumpukan
+/// digambar ulang di posisi baru.
+pub fn set_avoid_right(px: Option<f32>, cx: &mut App) {
+    let v = px.filter(|p| *p > 0.).unwrap_or(0.).round();
+    let old = AVOID_RIGHT.swap(v.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    if old != v.to_bits() {
+        if let Some(h) = cx.try_global::<ToastsHandle>() {
+            let e = h.0.clone();
+            if !e.read(cx).items.is_empty() {
+                cx.notify(e.entity_id());
+            }
+        }
+    }
+}
+
+/// Seperti [`set_avoid_right`] tanpa menggambar ulang (dipakai saat menyembunyikan webview tanpa konteks App).
+pub fn clear_avoid_right() {
+    AVOID_RIGHT.store(0f32.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Offset kanan tambahan untuk tumpukan selebar `stack_w` di jendela selebar `win_w`: 0 bila ruang di kiri area
+/// yang dihindari tidak cukup (lebih baik tertutup sebagian daripada keluar layar).
+fn avoid_offset(avoid: f32, stack_w: f32, margin: f32, win_w: f32) -> f32 {
+    if avoid <= 0. || avoid + stack_w + 2. * margin > win_w {
+        0.
+    } else {
+        avoid
+    }
+}
+
 /// Bawaan base-ui: 5 detik.
 const DEFAULT_TIMEOUT_MS: u64 = 5000;
 
@@ -97,12 +131,16 @@ impl Toasts {
 }
 
 impl Render for Toasts {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.global::<Theme>().clone();
         let c = t.colors.clone();
+        let rs = f32::from(window.rem_size());
+        let avoid = f32::from_bits(AVOID_RIGHT.load(std::sync::atomic::Ordering::Relaxed));
+        let margin = f32::from(t.space(4));
+        let shift = avoid_offset(avoid, rem::SPACE[7] * 7. * rs, margin, f32::from(window.viewport_size().width));
         let mut vp = div()
             .absolute()
-            .right(t.space(4))
+            .right(t.space(4) + gpui::px(shift))
             .bottom(t.space(4))
             .flex()
             .flex_col()
@@ -198,5 +236,20 @@ impl Render for Toasts {
             );
         }
         vp.children(self.footer.clone())
+    }
+}
+
+#[cfg(test)]
+mod avoid_tests {
+    use super::avoid_offset;
+
+    #[test]
+    fn toast_bergeser_ke_kiri_webview_bila_muat() {
+        // jendela 1900, webview 750 dari kanan, tumpukan 336 + margin 16: muat → geser
+        assert_eq!(avoid_offset(750., 336., 16., 1900.), 750.);
+        // tidak ada webview
+        assert_eq!(avoid_offset(0., 336., 16., 1900.), 0.);
+        // jendela sempit: tidak muat di kiri webview → tetap di pojok (jangan keluar layar)
+        assert_eq!(avoid_offset(750., 336., 16., 1000.), 0.);
     }
 }

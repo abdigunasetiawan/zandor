@@ -454,6 +454,27 @@ pub fn list_terminals(cx: &App) -> Vec<serde_json::Value> {
     p.tabs.iter().map(|t| serde_json::json!({ "id": t.id.to_string(), "title": t.title, "cwd": t.key, "status": TerminalPanel::status_of(t, cx) })).collect()
 }
 
+/// Kait uji (`dev_terminal`, build debug): buka terminal di konteks aktif seperti tombol "+". `cmd` = PowerShell
+/// lokal yang langsung menjalankan perintah itu (mengisi scrollback); `None` = alur biasa (PTY engine bila siap).
+pub fn dev_spawn(cmd: Option<String>, cx: &mut App) -> bool {
+    let Some(p) = cx.try_global::<TerminalsHandle>().and_then(|h| h.0.upgrade()) else { return false };
+    p.update(cx, |s, cx| {
+        let i = cx.global::<I18n>().clone();
+        let (key, cwd, _) = context(cx, &i);
+        let cwd = cwd.unwrap_or_else(|| std::env::temp_dir().to_string_lossy().into_owned());
+        match cmd {
+            None => s.create(key, cwd, cx),
+            Some(c) => {
+                let n = s.tabs.len() + 1;
+                let args = vec!["-NoLogo".into(), "-NoExit".into(), "-Command".into(), c.clone()];
+                let term = cx.new(|cx| Terminal::with_shell(Some(cwd), Some(("powershell.exe".into(), args)), cx));
+                s.push(key, format!("Uji {n}"), c, term, None, cx);
+            }
+        }
+    });
+    true
+}
+
 /// Tutup tab terminal berdasarkan id (kontrol agent `close_terminal`); false bila tidak ada.
 pub fn close_terminal(id: &str, cx: &mut App) -> bool {
     let Some(p) = cx.try_global::<TerminalsHandle>().and_then(|h| h.0.upgrade()) else { return false };

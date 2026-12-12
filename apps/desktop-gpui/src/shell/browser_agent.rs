@@ -323,6 +323,13 @@ pub fn clear_session_domains() {
 fn session_allows(host: &str) -> bool {
     SESSION_ALLOWED.lock().map(|l| l.iter().any(|p| pattern_match(host, p))).unwrap_or(false)
 }
+/// Kait uji (`dev_allow_domain`, build debug): izinkan host untuk sesi ini tanpa dialog.
+pub fn dev_allow_session(host: &str) {
+    if let Ok(mut l) = SESSION_ALLOWED.lock() {
+        l.push(host.to_string());
+    }
+}
+
 pub fn host_allowed(host: &str) -> bool {
     !is_blocked(host) && (session_allows(host) || load_always().iter().any(|p| pattern_match(host, p)))
 }

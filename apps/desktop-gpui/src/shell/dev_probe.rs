@@ -180,6 +180,35 @@ pub fn execute(req: &ControlRequest, window: &mut Window, cx: &mut App, run: &mu
             .detach();
             Some(Outcome::Deferred)
         }
+        "dev_terminal" => {
+            let cmd = Some(s(a, "cmd")).filter(|c| !c.is_empty());
+            done(if super::terminal_panel::dev_spawn(cmd, cx) { Ok(json!("ok")) } else { Err("panel Terminal belum dibuka".into()) })
+        }
+        "dev_browser_tab" => {
+            done(if super::browser::dev_open_tab(s(a, "url"), cx) { Ok(json!("ok")) } else { Err("panel Browser belum dibuka".into()) })
+        }
+        "dev_allow_domain" => {
+            super::browser_agent::dev_allow_session(&s(a, "host"));
+            done(Ok(json!("ok")))
+        }
+        "dev_job" => {
+            static JOBS: std::sync::OnceLock<crate::core::acp::jobs_rt::Jobs> = std::sync::OnceLock::new();
+            let jobs = JOBS.get_or_init(|| crate::core::acp::jobs_rt::Jobs::new(crate::core::services::app_data_dir().join("jobs")));
+            let cwd = std::env::temp_dir();
+            let m = jobs.start(&s(a, "cmd"), Some(&s(a, "name")), &cwd, "", &cwd.to_string_lossy());
+            done(Ok(json!(m.id)))
+        }
+        "dev_pressure" => {
+            use crate::core::memguard::{force, Pressure};
+            force(match s(a, "level").as_str() {
+                "normal" => Some(Pressure::Normal),
+                "elevated" => Some(Pressure::Elevated),
+                "severe" => Some(Pressure::Severe),
+                _ => None,
+            });
+            done(Ok(json!("ok")))
+        }
+        "dev_mem" => done(Ok(crate::core::stress::snapshot_json(cx))),
         _ => done(Err(format!("aksi probe tidak dikenal: {}", req.action))),
     }
 }

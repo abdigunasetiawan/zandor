@@ -58,6 +58,23 @@ pub fn agent_owner() -> String {
 pub struct BrowserHandle(pub gpui::WeakEntity<BrowserPanel>);
 impl gpui::Global for BrowserHandle {}
 
+/// Kait uji (`dev_browser_tab`, build debug): buka URL di tab baru seperti tombol "+".
+pub fn dev_open_tab(url: String, cx: &mut gpui::App) -> bool {
+    let Some(b) = cx.try_global::<BrowserHandle>().and_then(|h| h.0.upgrade()) else { return false };
+    b.update(cx, |b, cx| {
+        b.add(cx);
+        b.go(url, cx);
+    });
+    true
+}
+
+/// (jumlah tab, webview yang hidup) untuk kait uji `dev_mem`.
+pub fn dev_counts(cx: &gpui::App) -> Option<(usize, usize)> {
+    let b = cx.try_global::<BrowserHandle>()?.0.upgrade()?;
+    let b = b.read(cx);
+    Some((b.tabs.len(), b.views.borrow().len()))
+}
+
 /// Paksa panel Browser menggambar ulang (mis. dialog modal baru dibuka/ditutup → webview harus disembunyikan/ditampilkan).
 pub fn refresh(cx: &mut gpui::App) {
     if let Some(h) = cx.try_global::<BrowserHandle>().and_then(|h| h.0.upgrade()) {
@@ -582,6 +599,7 @@ impl BrowserPanel {
     /// Sembunyikan semua webview (panel lain dipilih / panel ditutup).
     pub fn hide_all(&mut self) {
         self.shown = false;
+        crate::ui::toast::clear_avoid_right();
         self.hidden_at.get_or_insert_with(std::time::Instant::now);
         for (k, v) in self.views.borrow().iter() {
             let _ = v.set_visible(false);
@@ -1450,6 +1468,9 @@ impl Render for BrowserPanel {
                 }
                 let shown = big && map.contains_key(&active);
                 WEBVIEW_SHOWN.store(shown, std::sync::atomic::Ordering::Relaxed);
+                // Toast tidak bisa digambar di atas webview native: tumpukannya digeser ke kiri tepi webview.
+                let win_w = f32::from(window.viewport_size().width);
+                crate::ui::toast::set_avoid_right(shown.then(|| win_w - ox as f32), cx);
                 vis2.set(shown);
             },
             move |bounds: Bounds<Pixels>, _, window, _| {

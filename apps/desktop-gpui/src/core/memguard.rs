@@ -25,6 +25,22 @@ pub enum Pressure {
 }
 
 static LEVEL: AtomicU8 = AtomicU8::new(0);
+/// Tingkat paksaan untuk uji (kait `dev_pressure`, build debug); 255 = tidak dipaksa.
+static FORCED: AtomicU8 = AtomicU8::new(255);
+
+/// Paksa tingkat tekanan (hanya dari kait uji). `None` = kembali membaca RAM komputer.
+pub fn force(p: Option<Pressure>) {
+    FORCED.store(p.map(|p| p as u8).unwrap_or(255), Ordering::Relaxed);
+}
+
+fn forced() -> Option<Pressure> {
+    match FORCED.load(Ordering::Relaxed) {
+        0 => Some(Pressure::Normal),
+        1 => Some(Pressure::Elevated),
+        2 => Some(Pressure::Severe),
+        _ => None,
+    }
+}
 
 /// Tingkat tekanan memori terakhir (murah; aman dipanggil dari thread mana pun).
 pub fn level() -> Pressure {
@@ -80,6 +96,7 @@ pub fn init(cx: &mut App) {
                     (Some(limit), Some(s)) if s.mem_total > 0 => classify(s.system.mem as f64 * 100. / s.mem_total as f64, limit, level()),
                     _ => Pressure::Normal,
                 };
+                let next = forced().unwrap_or(next);
                 let prev = level();
                 LEVEL.store(next as u8, Ordering::Relaxed);
                 if next >= Pressure::Elevated {
@@ -111,7 +128,8 @@ fn notify(cx: &mut App) {
             title: i.t("memguard.severe.title").into(),
             description: Some(i.t("memguard.severe.body").into()),
             tone: crate::ui::ToastTone::Warning,
-            timeout_ms: None,
+            // Menetap sampai ditutup (None = hilang 5 dtk): peringatan ini tidak boleh terlewat.
+            timeout_ms: Some(0),
             action: None,
         },
         cx,
@@ -131,7 +149,8 @@ pub fn allow_new_work(cx: &mut App) -> bool {
             title: i.t("memguard.blocked.title").into(),
             description: Some(i.tp("memguard.blocked.body", &[("pct", &pct)]).into()),
             tone: crate::ui::ToastTone::Warning,
-            timeout_ms: None,
+            // Muncul tiap kali mengirim: berbatas waktu agar tidak menumpuk (peringatan Kritis sendiri menetap).
+            timeout_ms: Some(8000),
             action: None,
         },
         cx,
