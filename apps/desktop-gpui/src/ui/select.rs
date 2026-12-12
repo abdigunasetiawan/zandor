@@ -116,11 +116,6 @@ impl RenderOnce for Select {
                     // v2 (gaya OpenBot): latar transparan, border kontrol bersih, lebar minimum seragam agar kolom kontrol rata.
                     .when(!self.pill, |d| d.min_w(t.rem(rem::SPACE[7] * 3.75)).pl(t.space(3)).pr(t.space(2)).border_color(t.control_border()).rounded(t.rem(rem::RADIUS_MD)).bg(if is_open { t.colors.hover } else { gpui::transparent_black() }))
                     .when(self.pill, |d| d.flex_none().gap(t.space(1)).px(t.space(2)).border_color(t.colors.border_soft).rounded_full().when(is_open, |d| d.bg(t.colors.hover)))
-                    // Obsidian Pro: pemicu Select = pelat timbul dengan sorot atas (kecuali menyambung ke pil lain).
-                    .when(!self.flat_left, |d| {
-                        let (bg, sh) = t.raised_plate();
-                        d.when(!is_open, |d| d.bg(bg)).shadow(sh)
-                    })
                     .when(self.flat_left, |d| d.rounded_tl_none().rounded_bl_none().rounded_tr_full().rounded_br_full().border_color(gpui::transparent_black()))
                     .border_1()
                     .text_size(t.rem(t.ty(crate::theme::BUTTON).size))

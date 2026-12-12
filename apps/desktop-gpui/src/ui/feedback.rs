@@ -41,18 +41,14 @@ impl RenderOnce for Badge {
         // v2: pil berlatar lembut + teks bernada, tanpa bayangan (bukan tombol).
         let soft = |x: gpui::Hsla| x.opacity(if t.dark { 0.18 } else { 0.12 });
         let (bg, fg, border) = match self.tone {
-            BadgeTone::Neutral => (t.raised_plate().0, c.fg_muted, gpui::transparent_black()),
+            BadgeTone::Neutral => (c.hover, c.fg_muted, gpui::transparent_black()),
             BadgeTone::Accent => (soft(c.focus), c.focus, gpui::transparent_black()),
             BadgeTone::Outline => (gpui::transparent_black(), c.fg_muted, t.control_border()),
             BadgeTone::Danger => (soft(c.danger), c.danger, gpui::transparent_black()),
             BadgeTone::Success => (soft(c.success), c.success, gpui::transparent_black()),
             BadgeTone::Warning => (soft(c.warning), c.warning, gpui::transparent_black()),
         };
-        // Obsidian Pro: badge = pelat kecil dengan sorot atas (netral = pelat sekunder).
-        let plate = matches!(self.tone, BadgeTone::Neutral | BadgeTone::Outline);
         div()
-            .when(plate, |d| d.shadow(t.raised_plate().1))
-            .when(!plate, |d| d.shadow(t.raised_highlight()))
             .flex()
             .flex_none()
             .items_center()
