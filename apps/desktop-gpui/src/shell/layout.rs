@@ -3,7 +3,7 @@
 use super::state::{AppState, PanelId, PANEL_IDS};
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
-use crate::ui::{empty_state, icon, icon_button, panel_header, surface, ControlSize, SurfaceKind};
+use crate::ui::{empty_state, icon, icon_button, panel_header, surface, SurfaceKind};
 use gpui::{
     canvas, div, prelude::*, px, AnyView, App, Bounds, Context, Entity, IntoElement, MouseButton,
     MouseMoveEvent, Pixels, Window,
@@ -416,7 +416,6 @@ impl Render for ShellLayout {
         let total: f32 = open.iter().map(|i| self.sizes[*i]).sum::<f32>().max(1.);
         let i18n = cx.global::<I18n>();
         let tool_label = i18n.t(&format!("tools.{}", self.active_tool.key()));
-        let close_tools = i18n.t("panel.close.tools");
         let empty_p3 = (i18n.t("empty.p3.title"), i18n.t("empty.p3.body"));
         let rail_labels: Vec<String> = TOOL_IDS.iter().map(|x| i18n.t(&format!("tools.{}", x.key()))).collect();
         let this = cx.entity();
@@ -531,7 +530,6 @@ impl Render for ShellLayout {
                     None => panel_empty(empty_p3.0.clone(), empty_p3.1.clone()).into_any_element(),
                 },
                 _ => {
-                    let app = self.app.clone();
                     let body = self
                         .content
                         .tool
@@ -566,11 +564,9 @@ impl Render for ShellLayout {
                                                 .child(tool_label.clone()),
                                         ),
                                 )
-                                .right(
-                                    icon_button("ptb-close-tools", "close", close_tools.clone()).muted(true)
-                                        .size(ControlSize::Sm)
-                                        .on_click(move |_, _, cx| app.update(cx, |a, cx| a.toggle(PanelId::Tools, cx))),
-                                ),
+                                // Tanpa tombol tutup: label alat (Git, Terminal, …) butuh ruang di samping klaster
+                                // titlebar. Panel tetap ditutup lewat ikon Rel yang aktif atau toggle panel.
+                                ,
                         )
                         .child(div().flex().flex_1().flex_col().min_h_0().child(body))
                         .into_any_element()
