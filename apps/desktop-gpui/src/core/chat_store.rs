@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 /// (opencode menahan ±50 MB per folder sampai di-dispose). Dibuka lagi otomatis saat sesi dibuka/dikirimi pesan.
 const IDLE_DIR: Duration = Duration::from_secs(10 * 60);
 const SWEEP_EVERY: Duration = Duration::from_secs(60);
+/// Riwayat sesi yang tidak dilihat & tidak bekerja selama ini dilepas dari memori (dimuat ulang saat dibuka lagi).
+const EVICT_AFTER: Duration = Duration::from_secs(15 * 60);
 
 enum Msg {
     Event(EngineEvent),
@@ -47,6 +49,10 @@ pub struct ChatStore {
     /// Folder yang dilepas `sweep_idle`. Saat dilanggan lagi, muat ulang riwayat dilewati: folder itu menganggur
     /// (tidak ada event terlewat) dan muat ulang bisa berbalapan dengan pesan yang baru dikirim.
     released: std::collections::HashSet<String>,
+    /// Terakhir sesi dibuka/dilihat/menerima event (lihat `evict_idle`).
+    touched: HashMap<String, Instant>,
+    /// Sesi yang riwayatnya dilepas `evict_idle`; dimuat ulang saat dibuka lagi.
+    evicted: std::collections::HashSet<String>,
     tx:futures::channel::mpsc::UnboundedSender<Msg>,
     pub model: Option<ModelRef>,
     /// Log aktivitas: (waktu ms, ringkasan event) terbaru, maks 500.
@@ -214,6 +220,11 @@ fn idle_chat_dirs<'a>(subs: impl Iterator<Item = &'a String>, roots: &[String], 
     .collect()
 }
 
+/// Sesi di `touched` yang terakhir disentuh ≥ `after` lalu dan tidak `keep`.
+fn evictable(touched: &HashMap<String, Instant>, now: Instant, after: Duration, keep: impl Fn(&str) -> bool) -> Vec<String> {
+    touched.iter().filter(|(sid, t)| now.saturating_duration_since(**t) >= after && !keep(sid)).map(|(sid, _)| sid.clone()).collect()
+}
+
 fn model_key(m: &ModelRef) -> String {
     format!("{}/{}", m.provider_id, m.model_id)
 }
@@ -238,7 +249,7 @@ fn is_transient_load_error(e: &str) -> bool {
 impl ChatStore {
     pub fn init(cx: &mut App) -> Entity<ChatStore> {
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<Msg>();
-        let e = cx.new(|_| ChatStore { delta_pending: false, api: None, sessions: HashMap::new(), dirs: HashMap::new(), subs: HashMap::new(), seen: HashMap::new(), released: Default::default(), tx, model: None, activity: Default::default(), permission_mode: read_pref("zandor.permissionMode").filter(|m| super::composer::PERMISSION_MODES.contains(&m.as_str())).unwrap_or_else(|| super::composer::DEFAULT_PERMISSION_MODE.into()), variant: read_pref("zandor.variant").filter(|v| !v.is_empty()), session_models: HashMap::new(), session_permission: HashMap::new(), work_modes: parse_work_modes(read_pref(WORK_MODES_PREF).as_deref()), draft_mode: Default::default(), work_prev_perm: HashMap::new(), turn_modes: HashMap::new(), model_extras: read_pref(MODEL_EXTRAS_PREF).and_then(|r| serde_json::from_str(&r).ok()).unwrap_or_default(), compact_tokens: read_pref(COMPACT_TOKENS_PREF).and_then(|r| serde_json::from_str(&r).ok()).unwrap_or_default(), queues: HashMap::new(), queue_paused: Default::default(), force_next: Default::default(), q_seq: 0, pinned_messages: parse_pinned(read_pref(PINNED_MSG_PREF).as_deref()), pinned_models: parse_keys(read_pref("zandor.pinnedModels").as_deref()), recent_models: parse_keys(read_pref("zandor.recentModels").as_deref()).into_iter().take(MAX_RECENT).collect(), retitled_at: HashMap::new(), next_steps: HashMap::new(), ns_for: HashMap::new(), ctx: ContextState::default(), last_models: read_pref(LAST_MODELS_PREF).map(|r| parse_last_models(&r)).unwrap_or_default(), model_probe: Default::default(), load_retries: HashMap::new() });
+        let e = cx.new(|_| ChatStore { delta_pending: false, api: None, sessions: HashMap::new(), dirs: HashMap::new(), subs: HashMap::new(), seen: HashMap::new(), released: Default::default(), touched: HashMap::new(), evicted: Default::default(), tx, model: None, activity: Default::default(), permission_mode: read_pref("zandor.permissionMode").filter(|m| super::composer::PERMISSION_MODES.contains(&m.as_str())).unwrap_or_else(|| super::composer::DEFAULT_PERMISSION_MODE.into()), variant: read_pref("zandor.variant").filter(|v| !v.is_empty()), session_models: HashMap::new(), session_permission: HashMap::new(), work_modes: parse_work_modes(read_pref(WORK_MODES_PREF).as_deref()), draft_mode: Default::default(), work_prev_perm: HashMap::new(), turn_modes: HashMap::new(), model_extras: read_pref(MODEL_EXTRAS_PREF).and_then(|r| serde_json::from_str(&r).ok()).unwrap_or_default(), compact_tokens: read_pref(COMPACT_TOKENS_PREF).and_then(|r| serde_json::from_str(&r).ok()).unwrap_or_default(), queues: HashMap::new(), queue_paused: Default::default(), force_next: Default::default(), q_seq: 0, pinned_messages: parse_pinned(read_pref(PINNED_MSG_PREF).as_deref()), pinned_models: parse_keys(read_pref("zandor.pinnedModels").as_deref()), recent_models: parse_keys(read_pref("zandor.recentModels").as_deref()).into_iter().take(MAX_RECENT).collect(), retitled_at: HashMap::new(), next_steps: HashMap::new(), ns_for: HashMap::new(), ctx: ContextState::default(), last_models: read_pref(LAST_MODELS_PREF).map(|r| parse_last_models(&r)).unwrap_or_default(), model_probe: Default::default(), load_retries: HashMap::new() });
         cx.set_global(ChatHandle(e.clone()));
         super::acp::host().set_permission_mode(&e.read(cx).permission_mode);
         super::acp::host().set_model_extras(e.read(cx).model_extras.clone());
@@ -308,6 +319,9 @@ impl ChatStore {
                             if let Some(d) = s.dirs.get(&sid) {
                                 s.seen.insert(d.clone(), Instant::now());
                             }
+                            if s.touched.contains_key(&sid) {
+                                s.touched.insert(sid.clone(), Instant::now());
+                            }
                             let is_delta = matches!(ev, EngineEvent::PartDelta { .. });
                             if let Some(st) = s.sessions.get_mut(&sid) {
                                 if st.apply(&ev) {
@@ -355,7 +369,7 @@ impl ChatStore {
                                 return;
                             }
                             let ids: Vec<String> =
-                                s.dirs.iter().filter(|(_, d)| **d == dir).map(|(id, _)| id.clone()).collect();
+                                s.dirs.iter().filter(|(id, d)| **d == dir && !s.evicted.contains(*id)).map(|(id, _)| id.clone()).collect();
                             for id in ids {
                                 s.load(&id, cx);
                             }
@@ -369,7 +383,12 @@ impl ChatStore {
         cx.spawn(async move |cx| loop {
             cx.background_executor().timer(SWEEP_EVERY).await;
             let Some(e) = weak.upgrade() else { break };
-            cx.update(|cx| e.update(cx, |s, cx| s.sweep_idle(cx)));
+            cx.update(|cx| {
+                e.update(cx, |s, cx| {
+                    s.sweep_idle(cx);
+                    s.evict_idle(cx);
+                })
+            });
         })
         .detach();
         e
@@ -392,6 +411,48 @@ impl ChatStore {
     /// Klien engine, atau klien offline bila engine belum menyala (untuk sesi lokal dan agent ACP).
     fn api_or_offline(&self) -> EngineApi {
         self.api.clone().unwrap_or_else(EngineApi::offline)
+    }
+
+    /// Tandai sesi sedang dilihat (panel Chat, Arena) agar riwayatnya tidak dilepas `evict_idle`. Murah: tanpa notify.
+    pub fn touch(&mut self, sid: &str) {
+        if let Some(t) = self.touched.get_mut(sid) {
+            *t = Instant::now();
+        }
+    }
+
+    /// Riwayat sesi ini sudah dilepas dari memori (lihat `evict_idle`); `open` memuatnya ulang.
+    pub fn is_evicted(&self, sid: &str) -> bool {
+        self.evicted.contains(sid)
+    }
+
+    /// Lepas riwayat pesan sesi engine yang ≥ `EVICT_AFTER` tidak dibuka/dilihat/menerima event, tidak sedang bekerja
+    /// atau menunggu, dan bukan anak tugas Orkestrator yang masih aktif. Tanpa ini setiap sesi yang pernah dibuka
+    /// (termasuk keluaran tool yang besar) tertahan di RAM sampai aplikasi ditutup. Sesi lokal/ACP dilewati: riwayatnya
+    /// juga dipegang host ACP.
+    fn evict_idle(&mut self, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        let active_children: std::collections::HashSet<String> =
+            super::orchestrator::OrchestratorStore::try_global(cx).map(|o| o.read(cx).active_child_sessions()).unwrap_or_default();
+        // Sesi terpilih tetap tampil di panel Chat walau lama tidak dirender ulang.
+        let selected = super::projects::ProjectStore::try_global(cx).and_then(|p| p.read(cx).selection.session_id.clone());
+        let ids = evictable(&self.touched, now, EVICT_AFTER, |sid| {
+            selected.as_deref() == Some(sid)
+                || super::local_sessions::is_local(sid)
+                || self.session_hot(sid)
+                || active_children.contains(sid)
+                || self.sessions.get(sid).is_none_or(|st| !st.loaded || st.messages.is_empty())
+        });
+        if ids.is_empty() {
+            return;
+        }
+        for sid in ids {
+            if let Some(st) = self.sessions.get_mut(&sid) {
+                st.unload();
+            }
+            self.touched.remove(&sid);
+            self.evicted.insert(sid);
+        }
+        cx.notify();
     }
 
     fn session_hot(&self, sid: &str) -> bool {
@@ -764,7 +825,7 @@ impl ChatStore {
         self.api = api;
         // Engine tidur/mati: langganan dipasang ulang dengan klien offline agar event agent ACP tetap masuk.
         {
-            let opened: Vec<(String, String)> = self.dirs.iter().map(|(a, b)| (a.clone(), b.clone())).collect();
+            let opened: Vec<(String, String)> = self.dirs.iter().filter(|(a, _)| !self.evicted.contains(*a)).map(|(a, b)| (a.clone(), b.clone())).collect();
             for (id, dir) in opened {
                 self.open(&dir, &id, cx);
             }
@@ -803,6 +864,8 @@ impl ChatStore {
         }
         self.dirs.insert(id.to_string(), dir.to_string());
         self.sessions.entry(id.to_string()).or_insert_with(|| ChatState::new(id));
+        self.evicted.remove(id);
+        self.touched.insert(id.to_string(), Instant::now());
         self.ensure_sub(dir);
         if !self.sessions[id].loaded {
             self.load(id, cx);
@@ -815,6 +878,8 @@ impl ChatStore {
         self.dirs.insert(id.to_string(), dir.to_string());
         let st = self.sessions.entry(id.to_string()).or_insert_with(|| ChatState::new(id));
         st.loaded = true;
+        self.evicted.remove(id);
+        self.touched.insert(id.to_string(), Instant::now());
         self.ensure_sub(dir);
     }
 
@@ -1738,6 +1803,30 @@ pub(crate) fn resolve_effective_permission<'a>(
 #[cfg(test)]
 mod keys_tests {
     use super::*;
+
+    #[test]
+    fn hanya_sesi_lama_tak_disentuh_yang_dilepas() {
+        let now = Instant::now();
+        let after = Duration::from_secs(15 * 60);
+        let ago = |s: u64| now.checked_sub(Duration::from_secs(s)).unwrap_or(now);
+        let touched: HashMap<String, Instant> =
+            [("lama", ago(20 * 60)), ("baru", ago(60)), ("lama-sibuk", ago(30 * 60)), ("pas", ago(15 * 60))].into_iter().map(|(k, t)| (k.to_string(), t)).collect();
+        let mut ids = evictable(&touched, now, after, |sid| sid == "lama-sibuk");
+        ids.sort();
+        assert_eq!(ids, vec!["lama".to_string(), "pas".to_string()]);
+    }
+
+    #[test]
+    fn unload_melepas_riwayat_tapi_status_tetap() {
+        let mut st = ChatState::new("ses_1");
+        st.loaded = true;
+        st.status = crate::core::types::SessionRunStatus::Busy;
+        let rev = st.rev;
+        st.unload();
+        assert!(!st.loaded && st.messages.is_empty() && st.messages.capacity() == 0);
+        assert!(st.busy());
+        assert!(st.rev > rev, "rev naik agar cache giliran tampilan tidak dipakai ulang");
+    }
 
     #[test]
     fn hanya_subfolder_chat_menganggur_yang_dilepas() {

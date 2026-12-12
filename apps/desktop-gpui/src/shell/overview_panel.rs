@@ -188,14 +188,17 @@ impl Render for OverviewPanel {
             (st.bool("autoCompact"), st.num("autoCompactAt").clamp(1., 100.))
         };
         let max = SettingsStore::global(cx).read(cx).num("contextMax").max(0.) as u64;
-        let chat = ChatStore::global(cx).read(cx);
-        let cur = chat.model.clone();
-        let msgs = chat.sessions.get(&env.sid).map(|c| c.messages.clone()).unwrap_or_default();
-        let last = msgs.iter().rev().find(|m| m.info.role == crate::core::types::Role::Assistant && m.info.model_id.is_some());
-        let by_cur = self.models.iter().find(|m| cur.as_ref().is_some_and(|c| c.provider_id == m.provider_id && c.model_id == m.model_id));
-        let model = by_cur.or_else(|| self.models.iter().find(|m| last.is_some_and(|l| l.info.provider_id.as_deref() == Some(m.provider_id.as_str()) && l.info.model_id.as_deref() == Some(m.model_id.as_str()))));
-        let limit = crate::core::context_policy::effective_limit(model.and_then(|m| m.context_limit), max).map(|v| v as f64);
-        let u = session_usage(&msgs, limit, None);
+        // Dibaca lewat pinjaman (tanpa clone seluruh riwayat tiap render).
+        let (limit, u) = {
+            let chat = ChatStore::global(cx).read(cx);
+            let cur = chat.model.clone();
+            let msgs: &[crate::core::types::ChatMessage] = chat.sessions.get(&env.sid).map_or(&[], |c| c.messages.as_slice());
+            let last = msgs.iter().rev().find(|m| m.info.role == crate::core::types::Role::Assistant && m.info.model_id.is_some());
+            let by_cur = self.models.iter().find(|m| cur.as_ref().is_some_and(|c| c.provider_id == m.provider_id && c.model_id == m.model_id));
+            let model = by_cur.or_else(|| self.models.iter().find(|m| last.is_some_and(|l| l.info.provider_id.as_deref() == Some(m.provider_id.as_str()) && l.info.model_id.as_deref() == Some(m.model_id.as_str()))));
+            let limit = crate::core::context_policy::effective_limit(model.and_then(|m| m.context_limit), max).map(|v| v as f64);
+            (limit, session_usage(msgs, limit, None))
+        };
 
         let mut context = div().flex().flex_col().gap(t.space(2)).child(section_title(&t, i.t("ov.context")));
         match (u.context_tokens, limit) {

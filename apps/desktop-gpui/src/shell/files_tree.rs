@@ -160,26 +160,26 @@ impl FilesTree {
             self.chat_sig = None;
             return;
         };
-        let Some(chat) = ChatStore::global(cx).read(cx).sessions.get(&sid).cloned() else {
-            return;
+        // Dipanggil tiap ChatStore berubah (sampai ±30×/detik saat streaming): baca lewat pinjaman, jangan clone riwayat.
+        let (fs_done, n_msgs, is_idle, started) = {
+            let store = ChatStore::global(cx).read(cx);
+            let Some(chat) = store.sessions.get(&sid) else {
+                return;
+            };
+            let fs_done = chat
+                .messages
+                .iter()
+                .flat_map(|m| &m.parts)
+                .filter(|p| matches!(&p.kind, PartKind::Tool { tool, state, .. } if state.status == ToolStatus::Completed && is_fs_tool(tool)))
+                .count();
+            // Jawaban mulai mengalir = giliran sudah terkirim ke agent; lampiran (ACP) sudah disalin ke folder sesi.
+            let started = chat.messages.last().is_some_and(|m| !m.parts.is_empty());
+            (fs_done, chat.messages.len(), chat.status == SessionRunStatus::Idle, started)
         };
-        let mut fs_done = 0usize;
-        for m in &chat.messages {
-            for p in &m.parts {
-                if let PartKind::Tool { tool, state, .. } = &p.kind {
-                    if state.status == ToolStatus::Completed && is_fs_tool(tool) {
-                        fs_done += 1;
-                    }
-                }
-            }
-        }
-        let is_idle = chat.status == SessionRunStatus::Idle;
-        // Jawaban mulai mengalir = giliran sudah terkirim ke agent; lampiran (ACP) sudah disalin ke folder sesi.
-        let started = chat.messages.last().is_some_and(|m| !m.parts.is_empty());
-        let next = (sid.clone(), fs_done, chat.messages.len(), is_idle, started);
+        let next = (sid.clone(), fs_done, n_msgs, is_idle, started);
         let should_refresh = match &self.chat_sig {
             Some((prev_sid, prev_done, prev_len, prev_idle, prev_started)) if prev_sid == &sid => {
-                fs_done > *prev_done || (is_idle && !*prev_idle) || chat.messages.len() > *prev_len || (started && !*prev_started)
+                fs_done > *prev_done || (is_idle && !*prev_idle) || n_msgs > *prev_len || (started && !*prev_started)
             }
             _ => false,
         };

@@ -15,21 +15,25 @@ use crate::ui::{button, card, progress_bar_colored, select, ButtonVariant, Contr
 use gpui::{div, prelude::*, AnyElement, App, Context, IntoElement, SharedString, Window};
 use std::collections::HashSet;
 
-/// Sesi terpilih: (id, judul, folder kerja, nama project, path project, state chat).
+/// Sesi terpilih: (id, judul, folder kerja, nama project, path project). State chat dibaca lewat [`chat_of`].
 struct Sel {
     id: String,
     title: Option<String>,
     dir: String,
     project_name: Option<String>,
     project_path: Option<String>,
-    chat: ChatState,
 }
 
 fn selected(cx: &App) -> Option<Sel> {
     let st = ProjectStore::global(cx).read(cx);
     let (_, s, p) = st.selected()?;
-    let chat = ChatStore::global(cx).read(cx).sessions.get(&s.id).cloned().unwrap_or_else(|| ChatState::new(s.id.clone()));
-    Some(Sel { title: session_title(&s).map(str::to_string), dir: s.directory.clone(), project_name: p.as_ref().map(|p| p.name.clone()), project_path: p.map(|p| p.path), id: s.id, chat })
+    Some(Sel { title: session_title(&s).map(str::to_string), dir: s.directory.clone(), project_name: p.as_ref().map(|p| p.name.clone()), project_path: p.map(|p| p.path), id: s.id })
+}
+
+/// State chat sesi `id` sebagai pinjaman (dulu di-clone seluruh riwayatnya tiap render/notify ChatStore).
+fn chat_of<'a>(cx: &'a App, id: &str) -> &'a ChatState {
+    static EMPTY: std::sync::OnceLock<ChatState> = std::sync::OnceLock::new();
+    ChatStore::global(cx).read(cx).sessions.get(id).unwrap_or_else(|| EMPTY.get_or_init(|| ChatState::new("")))
 }
 
 fn notice(t: &Theme, ic: &'static str, text: String) -> AnyElement {
@@ -113,7 +117,7 @@ impl Render for InfoPanel {
         let Some(sel) = selected(cx) else { return notice(&t, "info", i.t("info.empty")) };
         let chat = ChatStore::global(cx).read(cx);
         let (cur_model, mode) = (chat.model.clone(), chat.permission_mode.clone());
-        let s = &sel.chat;
+        let s = chat_of(cx, &sel.id);
         let model = self.models.iter().find(|m| cur_model.as_ref().is_some_and(|c| c.provider_id == m.provider_id && c.model_id == m.model_id));
         let last = s.messages.iter().rev().find(|m| m.info.role == Role::Assistant && m.info.model_id.is_some());
         let used = model.or_else(|| self.models.iter().find(|m| last.is_some_and(|l| l.info.provider_id.as_deref() == Some(m.provider_id.as_str()) && l.info.model_id.as_deref() == Some(m.model_id.as_str()))));
@@ -256,8 +260,11 @@ impl SessionFiles {
     /// Snapshot engine menangkap berkas yang dibuat lewat bash; dimuat ulang tiap giliran selesai.
     fn sync(&mut self, cx: &mut Context<Self>) {
         let Some(sel) = selected(cx) else { return };
-        let b = busy(&sel.chat) || false;
-        let trig = (sel.id.clone(), sel.chat.messages.len(), b);
+        let (b, n) = {
+            let c = chat_of(cx, &sel.id);
+            (busy(c), c.messages.len())
+        };
+        let trig = (sel.id.clone(), n, b);
         if self.trigger.as_ref() == Some(&trig) {
             return;
         }
@@ -288,10 +295,11 @@ impl Render for SessionFiles {
         let t = cx.global::<Theme>().clone();
         let i = cx.global::<I18n>().clone();
         let Some(sel) = selected(cx) else { return notice(&t, "files", i.t("info.empty")) };
-        let touched = touched_files(&sel.chat.messages);
+        let chat = chat_of(cx, &sel.id);
+        let touched = touched_files(&chat.messages);
         let files = match &self.snap {
             Some((id, diffs)) if *id == sel.id => {
-                let last_at = sel.chat.messages.last().map(|m| m.info.created).unwrap_or(0.);
+                let last_at = chat.messages.last().map(|m| m.info.created).unwrap_or(0.);
                 merge_snapshot_files(touched, diffs, &sel.dir, last_at)
             }
             _ => touched,
@@ -378,7 +386,10 @@ impl Render for SessionActivity {
         let t = cx.global::<Theme>().clone();
         let i = cx.global::<I18n>().clone();
         let Some(sel) = selected(cx) else { return notice(&t, "activity", i.t("info.empty")) };
-        let timeline = build_timeline(&sel.chat.messages, &sel.chat.permissions, &sel.chat.questions);
+        let timeline = {
+            let c = chat_of(cx, &sel.id);
+            build_timeline(&c.messages, &c.permissions, &c.questions)
+        };
         let shown: Vec<Entry> = timeline.into_iter().filter(|e| matches(e, &self.filter)).collect();
         let me = cx.entity().downgrade();
         let bar = div()

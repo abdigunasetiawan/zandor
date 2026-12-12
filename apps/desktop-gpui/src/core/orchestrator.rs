@@ -1230,6 +1230,11 @@ impl OrchestratorStore {
         self.is_orchestrator(project_id) && !self.is_child(sid) && !self.is_plain_session(sid)
     }
 
+    /// Sesi anak dari tugas yang masih aktif (riwayatnya dibaca untuk hasil tugas; jangan dilepas dari memori).
+    pub fn active_child_sessions(&self) -> HashSet<String> {
+        self.tasks.iter().filter(|t| t.status.is_active()).map(|t| t.child_session_id.clone()).collect()
+    }
+
     /// Semua tugas anak milik sesi induk `parent_sid` (urut dari paling lama dibuat).
     pub fn tasks_of_parent(&self, parent_sid: &str) -> Vec<DelegatedTask> {
         self.tasks.iter().filter(|t| t.parent_session_id == parent_sid).cloned().collect()

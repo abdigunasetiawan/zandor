@@ -59,6 +59,16 @@ impl ChatState {
         slim
     }
 
+    /// Lepas riwayat pesan dari memori (sesi lama tidak dilihat). Status, izin, pertanyaan, dan todo tetap; `loaded`
+    /// kembali false sehingga pembukaan berikutnya memuat ulang riwayat penuh dari engine.
+    pub fn unload(&mut self) {
+        self.rev += 1;
+        self.loaded = false;
+        self.messages = Vec::new();
+        self.n_messages = 0;
+        self.pending = HashMap::new();
+    }
+
     /// Giliran tampilan (asisten berurutan digabung) dari pesan yang terlihat.
     pub fn turns(&self) -> Vec<Turn> {
         merge_assistant_turns(self.visible())

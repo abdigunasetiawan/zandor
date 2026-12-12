@@ -412,7 +412,7 @@ impl ToolsHost {
     fn render_trajectory(&mut self, t: &Theme, i: &I18n, cx: &mut Context<Self>) -> AnyElement {
         let st = ProjectStore::global(cx).read(cx);
         let Some((_, s, _)) = st.selected() else { return super::widgets::tool_notice(t, "trajectory", i.t("info.empty")) };
-        let Some(chat) = ChatStore::global(cx).read(cx).sessions.get(&s.id).cloned() else { return note(t, i.t("traj.empty")) };
+        let Some(chat) = ChatStore::global(cx).read(cx).sessions.get(&s.id) else { return note(t, i.t("traj.empty")) };
         if chat.messages.is_empty() {
             return note(t, i.t("traj.empty"));
         }

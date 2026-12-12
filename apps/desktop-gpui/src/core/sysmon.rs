@@ -123,13 +123,14 @@ pub fn snapshot() -> Option<Snapshot> {
 }
 
 fn run() {
-    use sysinfo::{ProcessesToUpdate, System};
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
     let me = sysinfo::get_current_pid().ok();
     let mut sys = System::new();
     loop {
         sys.refresh_cpu_usage();
         sys.refresh_memory();
-        sys.refresh_processes(ProcessesToUpdate::All);
+        // Hanya CPU + memori (bawaan juga membaca I/O disk & path exe setiap proses tiap 2 detik — tidak dipakai di sini).
+        sys.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new().with_cpu().with_memory());
         let cores = sys.cpus().len().max(1);
         // Pohon proses: BFS dari proses sendiri lewat peta induk → anak.
         let mut children: HashMap<sysinfo::Pid, Vec<sysinfo::Pid>> = HashMap::new();

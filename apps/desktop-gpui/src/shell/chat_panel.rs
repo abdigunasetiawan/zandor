@@ -1484,6 +1484,17 @@ impl Render for ChatPanel {
         }
         let engine_ready = self.engine.read(cx).state.info.is_some();
         let engine_sleeping = self.engine.read(cx).state.status == "sleeping";
+        // Sesi yang tampil tidak boleh dilepas dari memori; bila sudah dilepas (lama tak dilihat), muat ulang riwayatnya.
+        if let Some((_, id, dir, _)) = cur.as_ref() {
+            let (id, dir) = (id.clone(), dir.clone());
+            self.chat.update(cx, |c, cx| {
+                if c.is_evicted(&id) && !dir.is_empty() {
+                    c.open(&dir, &id, cx);
+                } else {
+                    c.touch(&id);
+                }
+            });
+        }
         // Salinan ringan (tanpa riwayat pesan) + giliran yang sudah digabung: satu kali clone pesan per frame, bukan dua.
         // Giliran tergabung di-cache per (sesi, rev, revert): ketikan di composer dan notify lain tidak lagi meng-clone riwayat.
         let (state, turns): (Option<ChatState>, std::rc::Rc<Vec<crate::core::chat::Turn>>) = {

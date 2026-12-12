@@ -1476,7 +1476,7 @@ impl Render for ArenaView {
         let need_open = {
             let chat = ChatStore::global(cx);
             let c = chat.read(cx);
-            arena.participants.iter().any(|p| p.child_session_id.as_ref().is_some_and(|s| !c.sessions.contains_key(s)))
+            arena.participants.iter().any(|p| p.child_session_id.as_ref().is_some_and(|s| !c.sessions.contains_key(s) || c.is_evicted(s)))
         };
         if need_open {
             let aid = arena.id.clone();

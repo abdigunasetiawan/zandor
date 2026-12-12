@@ -1265,7 +1265,9 @@ impl ArenaStore {
         let mut need = vec![];
         for p in &arena.participants {
             let Some(sid) = p.child_session_id.clone() else { continue };
-            if chat.read(cx).sessions.contains_key(&sid) || self.opened.contains(&sid) {
+            // Riwayat yang dilepas dari memori (`ChatStore::evict_idle`) dibuka ulang agar metrik peserta muncul lagi.
+            let evicted = chat.read(cx).is_evicted(&sid);
+            if !evicted && (chat.read(cx).sessions.contains_key(&sid) || self.opened.contains(&sid)) {
                 continue;
             }
             let dir = p
