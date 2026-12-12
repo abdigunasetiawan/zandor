@@ -706,8 +706,9 @@ impl Render for ShellLayout {
                 .w(t.rem(rem::RAIL_WIDTH))
                 .ml(gap)
                 // Rel dimulai di bawah tombol jendela (tidak bersentuhan dengan klaster titlebar).
-                .mt(t.rem(rem::PANEL_HEADER_HEIGHT) + gap)
-                .when(flush, |d| d.rounded_none().border_0().border_l_1().border_color(c.border_soft))
+                // Rapat: border rel menyambung tepat dengan garis bawah kepala panel. Pulau: kartu rel berjarak.
+                .mt(if flush { t.rem(rem::PANEL_HEADER_HEIGHT) - px(1.) } else { t.rem(rem::PANEL_HEADER_HEIGHT) + gap })
+                .when(flush, |d| d.rounded_none().border_0().border_l_1().border_t_1().border_color(c.border_soft))
                 .py(t.space(2))
                 .capture_any_mouse_down({
                     let app = self.app.clone();

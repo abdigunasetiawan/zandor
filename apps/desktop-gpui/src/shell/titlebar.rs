@@ -78,7 +78,8 @@ impl TitleBar {
         let flush = crate::core::settings::SettingsStore::try_global(cx).is_some_and(|s| s.read(cx).str("panelStyle") == "flush");
         let (btn_w_rem, close_w_rem, close_pr_rem) = window_control_metrics_for(if flush { 0. } else { rem::SEPARATOR });
         let w = t.rem(btn_w_rem);
-        let close_w = t.rem(close_w_rem);
+        let _ = close_w_rem;
+        let radius = t.rem(rem::RADIUS_LG);
         let close_pr = t.rem(close_pr_rem);
         let (hover, danger, on_accent, fg, muted) = (t.colors.hover, t.colors.danger, t.colors.on_accent, t.colors.fg, t.colors.fg_muted);
         let ctl = |id: &'static str, glyph: &'static str, label: String, close: bool| {
@@ -88,8 +89,10 @@ impl TitleBar {
                 .items_center()
                 .justify_center()
                 .h_full()
-                .w(if close { close_w } else { w })
-                .when(close, |d| d.pr(close_pr))
+                // Semua tombol selebar Rel; Tutup tepat di atas kolom Rel (jarak tepi kanan lewat padding wadah),
+                // jadi latar hover-nya sama lebar dan segaris dengan kartu Rel. Gaya pulau: sudut membulat seperti kartu.
+                .w(w)
+                .when(!flush, |d| d.rounded(radius))
                 // Redup seperti ikon titlebar lain; terang saat di-hover.
                 .text_color(muted)
                 .tooltip(crate::ui::tooltip::text_tooltip(label.into()))
@@ -104,6 +107,7 @@ impl TitleBar {
             .flex()
             .flex_none()
             .self_stretch()
+            .pr(close_pr)
             .child(ctl("win-min", "minimize", i.t("window.minimize"), false).on_click(|_, window, _| window.minimize_window()))
             .child(
                 ctl("win-max", if maximized { "restore" } else { "maximize" }, i.t(if maximized { "window.restore" } else { "window.maximize" }), false)
@@ -429,12 +433,11 @@ impl Render for TitleBar {
                 .flex()
                 .items_stretch()
                 .h(gap + t.rem(rem::PANEL_HEADER_HEIGHT))
-                // Latar pejal: tombol jendela tidak tertimpa tepi/kepala panel di bawahnya.
-                .bg(if t.colors.frame.a == 0. { t.colors.frame } else { t.colors.bg })
                 .text_color(t.colors.fg)
                 .child(measure)
                 .child(left)
-                .child(controls)
+                // Tombol jendela setinggi kepala panel (di bawah jarak tepi), tidak menyentuh kartu Rel.
+                .child(div().flex().pt(gap).child(controls))
                 .children(dim)
                 .into_any_element();
         }

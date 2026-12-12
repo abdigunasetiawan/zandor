@@ -183,7 +183,7 @@ impl RenderOnce for PanelHeader {
                     .child(r),
             )
         })
-        .when(reserve > px(0.), |d| d.child(div().flex_none().w(reserve).h_full().window_control_area(gpui::WindowControlArea::Drag)))
+        .when(reserve > px(0.), |d| d.child(div().flex_none().w(reserve).h_full()))
     }
 }
 

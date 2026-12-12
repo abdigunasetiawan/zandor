@@ -1166,7 +1166,7 @@ impl Render for DocsPanel {
                 cx.notify();
             }))).children(custom))
             .child(div().flex_none().pr(t.space(2)).child(close_panel_button(&i)))
-            .child(div().flex_none().w(crate::ui::header_reserve("docs", cx)).h(t.rem(rem::PANEL_HEADER_HEIGHT)).window_control_area(gpui::WindowControlArea::Drag));
+            .child(div().flex_none().w(crate::ui::header_reserve("docs", cx)).h(t.rem(rem::PANEL_HEADER_HEIGHT)));
         let (a_mode, a3, a4, a5, a6, a7) = (active.clone(), active.clone(), active.clone(), active.clone(), active.clone(), active.clone());
         let mut bar = div().flex().flex_wrap().flex_none().items_center().gap(t.space(1)).px(t.space(2)).py(t.space(1)).border_b_1().border_color(t.colors.border_soft);
         if has_raw_mode(kind) {
