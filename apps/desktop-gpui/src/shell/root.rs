@@ -849,11 +849,15 @@ impl Render for Root {
             .size_full()
             .overflow_hidden()
             // aktivitas pengguna: catat & bangunkan engine yang tertidur (lihat services::touch)
-            .capture_any_mouse_down(|_, _, cx| crate::core::services::touch(cx))
+            .capture_any_mouse_down(|e, window, cx| {
+                crate::core::services::touch(cx);
+                // Klik di luar composer/kolom teks melepas fokusnya, agar pintasan angka (toggle panel) bisa dipakai.
+                crate::ui::blur_input_outside(e.position, window, cx);
+            })
             .on_scroll_wheel(|_, _, cx| crate::core::services::touch(cx))
             // Esc saat konfirmasi aksi browser agent tampil = tolak (pilihan aman).
             .capture_key_down(cx.listener(|r, e: &gpui::KeyDownEvent, window, cx| {
-                // Numpad 1–5 = buka/tutup Sidebar, Chat, Dokumen, Alat, Rel (saat tidak mengetik di kolom teks).
+                // Angka 1–5 = buka/tutup Sidebar, Chat, Dokumen, Alat, Rel (saat tidak mengetik di kolom teks).
                 if let Some(p) = numpad_panel(&e.keystroke, window) {
                     r.app.update(cx, |a, cx| a.toggle(p, cx));
                     cx.stop_propagation();
@@ -1245,24 +1249,12 @@ mod tests {
     }
 }
 
-/// Tombol numpad 1–5 tanpa modifier → panel yang dibuka/ditutup. GPUI Windows tidak membedakan angka numpad dari
-/// angka baris atas, jadi tombol fisik numpad diperiksa langsung lewat `GetKeyState`.
+/// Tombol angka 1–5 (baris atas maupun numpad) tanpa modifier → panel yang dibuka/ditutup, hanya saat tidak mengetik.
 fn numpad_panel(k: &gpui::Keystroke, window: &Window) -> Option<PanelId> {
     let n: u16 = k.key.parse().ok().filter(|n| (1..=5).contains(n))?;
     if k.modifiers.modified() || crate::ui::text_input_focused(window) {
         return None;
     }
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_NUMPAD0};
-        // SAFETY: GetKeyState hanya membaca status tombol thread ini.
-        if unsafe { GetKeyState((VK_NUMPAD0 + n) as i32) } as u16 & 0x8000 == 0 {
-            return None;
-        }
-    }
-    #[cfg(not(windows))]
-    return None;
-    #[allow(unreachable_code)]
     Some(match n {
         1 => PanelId::Sidebar,
         2 => PanelId::Chat,

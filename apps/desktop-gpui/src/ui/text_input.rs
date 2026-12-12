@@ -1717,7 +1717,7 @@ impl Element for TextElement {
         .unwrap();
 
         if focus_handle.is_focused(window) {
-            LAST_FOCUSED_INPUT.with(|l| *l.borrow_mut() = Some(focus_handle.clone()));
+            LAST_FOCUSED_INPUT.with(|l| *l.borrow_mut() = Some((focus_handle.clone(), bounds)));
         }
         if focus_handle.is_focused(window)
             && let Some(cursor) = prepaint.cursor.take()
@@ -2136,10 +2136,19 @@ mod paste_tests {
 
 thread_local! {
     /// Kolom teks yang terakhir digambar dalam keadaan fokus (dipakai pintasan tanpa modifier, mis. numpad).
-    static LAST_FOCUSED_INPUT: std::cell::RefCell<Option<gpui::FocusHandle>> = const { std::cell::RefCell::new(None) };
+    static LAST_FOCUSED_INPUT: std::cell::RefCell<Option<(gpui::FocusHandle, gpui::Bounds<gpui::Pixels>)>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Apakah fokus keyboard sedang berada di kolom teks (pintasan satu tombol tidak boleh menelan ketikan).
 pub fn text_input_focused(window: &gpui::Window) -> bool {
-    LAST_FOCUSED_INPUT.with(|l| l.borrow().as_ref().is_some_and(|h| h.is_focused(window)))
+    LAST_FOCUSED_INPUT.with(|l| l.borrow().as_ref().is_some_and(|(h, _)| h.is_focused(window)))
+}
+
+/// Klik di luar kolom teks yang sedang fokus → lepaskan fokusnya (pintasan keyboard kembali aktif). Elemen yang
+/// diklik tetap bisa mengambil fokus sendiri sesudahnya (dipanggil di fase capture).
+pub fn blur_input_outside(pos: gpui::Point<gpui::Pixels>, window: &mut gpui::Window, cx: &mut gpui::App) {
+    let hit = LAST_FOCUSED_INPUT.with(|l| l.borrow().as_ref().map(|(h, b)| (h.is_focused(window), b.contains(&pos))));
+    if let Some((true, false)) = hit {
+        window.blur(cx);
+    }
 }
