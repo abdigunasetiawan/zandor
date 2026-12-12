@@ -1063,7 +1063,7 @@ mod tests {
             "s1",
             "anthropic",
             "claude-sonnet-4-5",
-            TokenUsage { input: 200.0, output: 80.0, reasoning: 20.0, cache_read: 5000.0, cache_write: 400.0, total: 5700.0, cache_reported: true },
+            TokenUsage { input: 200.0, output: 80.0, reasoning: 20.0, cache_read: 5000.0, cache_write: 400.0, total: 5700.0, cache_reported: true, ..Default::default() },
             Some(0.015),
             Some(1_760_000_010_000.0),
         );
@@ -1083,7 +1083,7 @@ mod tests {
             "s1",
             "acp-claude",
             "claude-sonnet-4-5",
-            TokenUsage { input: 39_151.0, output: 120.0, reasoning: 15.0, cache_read: 10.0, cache_write: 39_139.0, total: 39_286.0, cache_reported: true },
+            TokenUsage { input: 39_151.0, output: 120.0, reasoning: 15.0, cache_read: 10.0, cache_write: 39_139.0, total: 39_286.0, cache_reported: true, ..Default::default() },
             Some(0.0),
             Some(1_760_000_020_000.0),
         );
@@ -1101,7 +1101,7 @@ mod tests {
             "s1",
             "acp-codex",
             "gpt-5.2-codex",
-            TokenUsage { input: 100.0, output: 50.0, reasoning: 0.0, cache_read: 500.0, cache_write: 0.0, total: 150.0, cache_reported: true },
+            TokenUsage { input: 100.0, output: 50.0, reasoning: 0.0, cache_read: 500.0, cache_write: 0.0, total: 150.0, cache_reported: true, ..Default::default() },
             None,
             Some(1_760_000_030_000.0),
         );
@@ -1114,7 +1114,7 @@ mod tests {
             "s1",
             "acp-antigravity",
             "gemini-4-argon",
-            TokenUsage { input: 50_000.0, output: 500.0, reasoning: 0.0, cache_read: 0.0, cache_write: 0.0, total: 50_500.0, cache_reported: false },
+            TokenUsage { input: 50_000.0, output: 500.0, reasoning: 0.0, cache_read: 0.0, cache_write: 0.0, total: 50_500.0, cache_reported: false, ..Default::default() },
             None,
             Some(1_760_000_040_000.0),
         );
@@ -1127,7 +1127,7 @@ mod tests {
             "s1",
             "acp-claude",
             "haiku",
-            TokenUsage { input: 500.0, output: 50.0, reasoning: 0.0, cache_read: 0.0, cache_write: 0.0, total: 550.0, cache_reported: true },
+            TokenUsage { input: 500.0, output: 50.0, reasoning: 0.0, cache_read: 0.0, cache_write: 0.0, total: 550.0, cache_reported: true, ..Default::default() },
             None,
             Some(1_760_000_050_000.0),
         );

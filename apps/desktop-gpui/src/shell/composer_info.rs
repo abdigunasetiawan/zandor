@@ -142,6 +142,7 @@ impl ChatPanel {
         let msgs = st.map(|s| s.messages.as_slice()).unwrap_or(&[]);
         let last = msgs.iter().rev().find(|m| m.info.role == Role::Assistant && m.info.model_id.is_some());
         // Batas konteks mengikuti model AKTIF (permintaan berikutnya berjalan di model itu), bukan model giliran terakhir.
+        let last_acp_tokens = last.is_some_and(|l| l.info.tokens.is_some() && l.info.provider_id.as_deref().is_some_and(crate::core::acp::is_acp_provider));
         let used = self
             .models
             .iter()
@@ -189,7 +190,11 @@ impl ChatPanel {
             .map(|m| m.name.clone())
             .or_else(|| model.as_ref().map(|m| m.model_id.clone()))
             .unwrap_or_else(|| i.t("usage.noModel"));
+        // Agent ACP yang tidak melaporkan isi konteks (`usage_update.used`): jangan tampilkan total per giliran.
+        let agent_ctx_unknown = u.context_tokens.is_none()
+            && last_acp_tokens;
         let context_text = match (u.context_tokens, u.context_limit) {
+            (None, _) if agent_ctx_unknown => i.t("usage.contextAgentUnknown"),
             (None, _) => i.t("usage.contextNone"),
             (Some(ct), Some(l)) => format!("{} / {} ({:.0}%)", fmt(ct), fmt(l), u.context_percent.unwrap_or(0.)),
             (Some(ct), None) => i.tp("usage.contextTokensOnly", &[("tokens", &fmt(ct))]),
@@ -435,7 +440,13 @@ impl ChatPanel {
                 ctx_sec = ctx_sec.child(
                     div()
                         .text_color(if ctx_level == "high" { t.colors.danger } else { t.colors.warning })
-                        .child(i.t(if ctx_level == "high" { "usage.warnHigh" } else { "usage.warnSoon" })),
+                        .child(i.t(if u.context_percent.is_some_and(|p| p > 100.) {
+                            "usage.warnOver"
+                        } else if ctx_level == "high" {
+                            "usage.warnHigh"
+                        } else {
+                            "usage.warnSoon"
+                        })),
                 );
             }
             if u.total > 0. {
@@ -472,6 +483,9 @@ impl ChatPanel {
                             }),
                     ),
                 );
+                if session_busy {
+                    ctx_sec = ctx_sec.child(div().small(t).text_color(t.colors.fg_subtle).child(i.t("usage.compactBusy")));
+                }
             }
 
             // --- Bagian 3: Rincian sesi (dilipat secara bawaan agar popup pendek dan bebas scroll)

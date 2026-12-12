@@ -1914,6 +1914,14 @@ impl AcpHost {
                         .or_else(|| res.pointer("/_meta/quota/token_count"))
                         .and_then(convert::tokens_from_usage)
                     {
+                        // `usage` ACP = jumlah semua panggilan model dalam giliran; isi konteks asli (`used` dari
+                        // `usage_update`) dipertahankan terpisah.
+                        let ctx = m.pointer("/info/tokens/context").cloned();
+                        let mut tk = tk;
+                        tk["perTurn"] = json!(true);
+                        if let Some(c) = ctx.filter(|c| !c.is_null()) {
+                            tk["context"] = c;
+                        }
                         m["info"]["tokens"] = tk;
                     }
                     if stop == "cancelled" || turn.cancelled {
@@ -2120,6 +2128,15 @@ impl AcpHost {
                 }
             }
             "usage_update" => {
+                // `used` = token yang sedang mengisi jendela konteks; dicatat di pesan giliran berjalan.
+                if let (Some(used), Some(mid)) = (upd.get("used").and_then(Value::as_f64).filter(|v| *v > 0.), s.turn.as_ref().map(|t| t.mid.clone())) {
+                    if let Some(m) = s.messages.iter_mut().find(|m| m.pointer("/info/id").and_then(Value::as_str) == Some(mid.as_str())) {
+                        if !m["info"]["tokens"].is_object() {
+                            m["info"]["tokens"] = json!({ "perTurn": true });
+                        }
+                        m["info"]["tokens"]["context"] = json!(used);
+                    }
+                }
                 // ukuran jendela konteks model aktif (Claude/Codex melaporkannya); simpan ke models.json bila berubah
                 let model = s.messages.last().and_then(|m| m.pointer("/info/modelID")).and_then(Value::as_str).map(String::from);
                 if let (Some(size), Some(agent), Some(model)) = (upd.get("size").and_then(Value::as_u64).filter(|&v| v > 0), s.agent.clone(), model) {

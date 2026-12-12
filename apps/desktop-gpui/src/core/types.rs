@@ -16,6 +16,24 @@ pub struct TokenUsage {
     /// `true` bila objek token sumber memuat rincian cache (`cache.{read,write}` atau `cache_read`/`cache_write`),
     /// termasuk saat nilainya `0`. `false` bila sumber atau transkrip lama tidak melaporkannya.
     pub cache_reported: bool,
+    /// Isi jendela konteks pada permintaan model terakhir, bila sumber melaporkannya terpisah (agent ACP:
+    /// `usage_update.used`). `None` = pakai `input`. Untuk agent ACP `input` adalah JUMLAH semua panggilan model dalam
+    /// satu giliran, jadi tidak boleh dibaca sebagai isi konteks.
+    pub context: Option<f64>,
+    /// `input` adalah total per giliran (agent ACP), bukan isi konteks satu permintaan.
+    pub per_turn: bool,
+}
+
+impl TokenUsage {
+    /// Token isi konteks terakhir yang bisa dipercaya.
+    pub fn context_tokens(&self) -> Option<f64> {
+        match self.context {
+            Some(c) if c > 0. => Some(c),
+            _ if self.per_turn => None,
+            _ if self.input > 0. => Some(self.input),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -307,6 +325,8 @@ fn usage(v: Option<&Obj>) -> TokenUsage {
         cache_write,
         total: n(o, "total", default_total),
         cache_reported,
+        context: o.get("context").and_then(Value::as_f64).filter(|v| v.is_finite() && *v > 0.),
+        per_turn: o.get("perTurn").and_then(Value::as_bool).unwrap_or(false),
     }
 }
 

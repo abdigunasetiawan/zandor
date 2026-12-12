@@ -38,8 +38,11 @@ pub fn session_usage(messages: &[ChatMessage], context_limit: Option<f64>, outpu
             u.output += k.output;
             u.reasoning += k.reasoning;
             u.total += k.total;
-            if k.input > 0. {
-                u.context_tokens = Some(k.input);
+            // Pesan terakhir yang melaporkan token menentukan isi konteks; agent ACP tanpa `used` = tidak diketahui.
+            if k.input > 0. || k.context.is_some() {
+                // Transkrip ACP lama belum bertanda `perTurn`: kenali dari penyedianya.
+                let acp = m.info.provider_id.as_deref().is_some_and(super::acp::is_acp_provider);
+                u.context_tokens = if acp && k.context.is_none() { None } else { k.context_tokens() };
             }
         }
         if let Some(c) = m.info.cost {
@@ -57,7 +60,8 @@ pub fn session_usage(messages: &[ChatMessage], context_limit: Option<f64>, outpu
         }
     }
     if let (Some(lim), Some(ct)) = (context_limit.filter(|l| *l > 0.), u.context_tokens) {
-        u.context_percent = Some((ct / lim * 100.).min(100.));
+        // Tidak dipotong di 100%: konteks yang melewati jendela harus terlihat apa adanya.
+        u.context_percent = Some(ct / lim * 100.);
         u.context_remaining = Some((lim - ct).max(0.));
     }
     u
@@ -108,5 +112,29 @@ mod tests {
         assert_eq!(duration(75_000.), "1 mnt 15 dtk");
         let u = session_usage(&[], Some(1000.), None);
         assert_eq!(u.context_percent, None);
+    }
+
+    fn asst(provider: &str, tokens: TokenUsage) -> ChatMessage {
+        ChatMessage {
+            info: MessageInfo { id: "m".into(), session_id: "s".into(), role: Role::Assistant, created: 0., completed: None, parent_id: None, agent: None, provider_id: Some(provider.into()), variant: None, model_id: Some("x".into()), finish: None, error: None, tokens: Some(tokens), cost: None },
+            parts: vec![],
+        }
+    }
+
+    #[test]
+    fn konteks_acp_bukan_total_giliran() {
+        // Total per giliran ACP (2,1M) tanpa `used` → konteks tidak diketahui, bukan 2,1M.
+        let big = TokenUsage { input: 2_100_000., per_turn: true, ..Default::default() };
+        assert_eq!(session_usage(&[asst("acp-claude", big.clone())], Some(1_000_000.), None).context_tokens, None);
+        // Transkrip lama tanpa penanda tetap dikenali dari penyedianya.
+        let old = TokenUsage { input: 2_100_000., ..Default::default() };
+        assert_eq!(session_usage(&[asst("acp-claude", old)], Some(1_000_000.), None).context_tokens, None);
+        // `used` dari agent dipakai.
+        let with = TokenUsage { context: Some(180_000.), ..big };
+        let u = session_usage(&[asst("acp-claude", with)], Some(1_000_000.), None);
+        assert_eq!(u.context_tokens, Some(180_000.));
+        // Engine biasa: input = konteks; melewati jendela tidak dipotong 100%.
+        let u = session_usage(&[asst("opencode", TokenUsage { input: 1_200_000., ..Default::default() })], Some(1_000_000.), None);
+        assert_eq!(u.context_percent.map(|p| p.round()), Some(120.));
     }
 }

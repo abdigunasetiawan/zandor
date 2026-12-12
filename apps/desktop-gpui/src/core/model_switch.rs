@@ -205,7 +205,7 @@ isi", crate::core::acp::convert::SUMMARY_TITLE))])));
         let ai = |input: f64, output: f64| {
             let mut i = info("opencode", "a", None);
             i.role = Role::Assistant;
-            i.tokens = Some(TokenUsage { input, output, cache_read: 0., cache_write: 0., reasoning: 0., total: input + output, cache_reported: false });
+            i.tokens = Some(TokenUsage { input, output, cache_read: 0., cache_write: 0., reasoning: 0., total: input + output, cache_reported: false, ..Default::default() });
             i
         };
         let (old, sum, next) = (ai(360_000., 8_000.), ai(368_000., 4_000.), ai(16_000., 600.));

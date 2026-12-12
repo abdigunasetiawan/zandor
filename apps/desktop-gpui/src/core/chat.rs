@@ -356,6 +356,8 @@ pub fn add_usage(a: Option<TokenUsage>, b: Option<&TokenUsage>) -> Option<TokenU
             cache_write: a.cache_write + b.cache_write,
             total: a.total + b.total,
             cache_reported: a.cache_reported || b.cache_reported,
+            context: b.context.or(a.context),
+            per_turn: a.per_turn || b.per_turn,
         }),
     }
 }

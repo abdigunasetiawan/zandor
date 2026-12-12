@@ -153,7 +153,7 @@ impl Render for InfoPanel {
         let mut ctx_el = div().flex().flex_col().gap(t.space(1)).child(ctx);
         if let Some(p) = u.context_percent {
             let fill = if p >= 90. { t.colors.danger } else if p >= 70. { t.colors.warning } else { t.colors.accent };
-            ctx_el = ctx_el.child(progress_bar_colored(&t, (p / 100.) as f32, fill));
+            ctx_el = ctx_el.child(progress_bar_colored(&t, (p.min(100.) / 100.) as f32, fill));
         }
         rows.push((i.t("info.context"), ctx_el.into_any_element()));
         rows.push((i.t("info.tokens"), txt(i.tp("info.tokensValue", &[("input", &nf(u.input)), ("output", &nf(u.output)), ("reasoning", &nf(u.reasoning))]))));
