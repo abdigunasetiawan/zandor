@@ -845,11 +845,13 @@ impl RenderOnce for Banner {
             BannerTone::Warning => ("triangle_alert", c.warning),
             BannerTone::Danger => ("octagon_x", c.danger),
         };
-        // Linear netral (Obsidian Pro): latar kartu + border hairline netral; status HANYA lewat pendaran pojok kiri
-        // atas + warna ikon (tanpa border/latar/teks berwarna).
-        let glow = if matches!(self.tone, BannerTone::Neutral) { 0.05 } else { 0.16 };
-        let tint = t.semantic_glow(gpui::Hsla { a: 1., ..c.surface }, icon_color, glow);
-        let edge = c.border;
+        let (tint, edge) = match self.tone {
+            BannerTone::Neutral => (c.hover, c.border_soft),
+            BannerTone::Info => (c.focus.opacity(0.07), c.focus.opacity(0.18)),
+            BannerTone::Success => (c.success.opacity(0.08), c.success.opacity(0.2)),
+            BannerTone::Warning => (c.warning.opacity(0.09), c.warning.opacity(0.22)),
+            BannerTone::Danger => (c.danger.opacity(0.08), c.danger.opacity(0.2)),
+        };
         let ic = self.icon_name.unwrap_or(default_icon);
         div()
             .flex()
