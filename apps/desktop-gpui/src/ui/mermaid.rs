@@ -120,6 +120,16 @@ struct Svc {
     dirty: bool,
     view: Option<wry::WebView>,
     failed: Option<String>,
+    /// Terakhir ada pekerjaan render/snapshot; webview dibuang setelah `VIEW_IDLE` tanpa pekerjaan.
+    last_work: Option<Instant>,
+}
+
+/// WebView2 tersembunyi (puluhan–ratusan MB di proses msedgewebview2) dibuang bila selama ini tidak ada diagram
+/// baru; diagram yang sudah tampil tetap (hasilnya di cache). Dibuat ulang otomatis saat ada diagram berikutnya.
+const VIEW_IDLE: Duration = Duration::from_secs(2 * 60);
+
+fn view_idle(has_view: bool, has_work: bool, last_work: Option<Instant>, now: Instant) -> bool {
+    has_view && !has_work && last_work.is_none_or(|t| now.saturating_duration_since(t) >= VIEW_IDLE)
 }
 
 thread_local! {
@@ -220,9 +230,19 @@ fn build(window: &Window) -> Result<wry::WebView, String> {
 pub fn pump(window: &mut Window, cx: &mut gpui::App) {
     let mut refresh = false;
     let mut done = Vec::new();
+    let mut idle_view = None;
     SVC.with(|s| {
         let mut s = s.borrow_mut();
-        if s.jobs.is_empty() && s.snaps.is_empty() && !s.dirty {
+        let now = Instant::now();
+        let has_work = !s.jobs.is_empty() || !s.snaps.is_empty();
+        if has_work {
+            s.last_work = Some(now);
+        }
+        if view_idle(s.view.is_some(), has_work, s.last_work, now) {
+            idle_view = s.view.take();
+            s.ready = false;
+        }
+        if !has_work && !s.dirty {
             return;
         }
         if let Some(e) = s.failed.clone() {
@@ -276,6 +296,15 @@ pub fn pump(window: &mut Window, cx: &mut gpui::App) {
         }
         // pekerjaan yang belum jatuh tempo: periksa lagi pada detak berikutnya
     });
+    if let Some(v) = idle_view {
+        // Di luar pinjaman SVC dan sedikit ditunda: membuang WebView2 memompa pesan Windows (lihat browser.rs).
+        let _ = v.set_visible(false);
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(Duration::from_millis(150)).await;
+            drop(v);
+        })
+        .detach();
+    }
     for (action, res) in done {
         finish_snap(action, res, cx);
     }
@@ -392,3 +421,18 @@ pub fn block(t: &Theme, i: &crate::i18n::I18n, code: &str) -> AnyElement {
 }
 
 use super::TypeExt;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn webview_dibuang_setelah_lama_tanpa_diagram() {
+        let now = Instant::now();
+        let ago = |n: u64| now.checked_sub(Duration::from_secs(n)).unwrap_or(now);
+        assert!(view_idle(true, false, Some(ago(121)), now));
+        assert!(!view_idle(true, false, Some(ago(30)), now), "baru saja dipakai");
+        assert!(!view_idle(true, true, Some(ago(500)), now), "masih ada pekerjaan");
+        assert!(!view_idle(false, false, Some(ago(500)), now), "tidak ada webview");
+    }
+}

@@ -25,8 +25,20 @@ pub type EventFn = Arc<dyn Fn(EngineEvent) + Send + Sync>;
 
 const PROTOCOL_VERSION: u64 = 1;
 /// Proses agent untuk sesi yang menganggur selama ini dimatikan (dinyalakan lagi otomatis saat prompt berikutnya;
-/// sesi dilanjutkan lewat `session/resume`/`session/load`, riwayat tetap ada di transkrip Zandor).
+/// sesi dilanjutkan lewat `session/resume`/`session/load`, riwayat tetap ada di transkrip Zandor). Bawaan sebelum
+/// pengaturan terbaca; sesudahnya mengikuti "Tidurkan engine" lewat [`set_session_idle`].
 const IDLE_SESSION: Duration = Duration::from_secs(10 * 60);
+/// Batas menganggur sesi agent yang berlaku (detik); `u64::MAX` = tidak pernah dimatikan.
+static SESSION_IDLE_SECS: AtomicU64 = AtomicU64::new(10 * 60);
+
+/// Atur batas menganggur proses agent sesi (`None` = jangan pernah dimatikan). Dipanggil penidur engine.
+pub fn set_session_idle(limit: Option<Duration>) {
+    SESSION_IDLE_SECS.store(limit.map_or(u64::MAX, |d| d.as_secs()), Ordering::Relaxed);
+}
+
+fn session_idle() -> Duration {
+    Duration::from_secs(SESSION_IDLE_SECS.load(Ordering::Relaxed))
+}
 /// Proses agent di folder scratch (judul otomatis, uji ping, daftar model, perpanjang token kuota) cepat dimatikan.
 const IDLE_SCRATCH: Duration = Duration::from_secs(2 * 60);
 const REAP_EVERY: Duration = Duration::from_secs(30);
@@ -907,7 +919,7 @@ impl AcpHost {
         Ok((conn, caps, epoch))
     }
 
-    /// Thread latar yang mematikan proses agent menganggur (lihat `IDLE_SESSION`/`IDLE_SCRATCH`).
+    /// Thread latar yang mematikan proses agent menganggur (lihat `set_session_idle`/`IDLE_SCRATCH`).
     fn start_reaper(&self) {
         let weak: Weak<Inner> = Arc::downgrade(&self.0);
         let _ = std::thread::Builder::new().name("zandor-acp-reaper".into()).spawn(move || loop {
@@ -927,7 +939,7 @@ impl AcpHost {
                 .agents
                 .iter()
                 .filter(|(_, rt)| {
-                    let limit = if rt.scratch { IDLE_SCRATCH } else { IDLE_SESSION };
+                    let limit = if rt.scratch { IDLE_SCRATCH } else { session_idle() };
                     let turn = st.sessions.values().any(|s| s.live_gen == Some(rt.epoch) && s.turn.is_some());
                     let perm = st.perms.values().any(|p| p.epoch == rt.epoch);
                     idle_victim(now.saturating_duration_since(rt.last_used), limit, rt.conn.in_flight(), turn || perm, live_jobs.contains(&rt.dir_key))

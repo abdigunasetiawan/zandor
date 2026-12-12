@@ -264,6 +264,12 @@ struct LastActivity(std::time::Instant);
 impl Global for LastActivity {}
 
 /// Toleransi menganggur sebelum engine ditidurkan (`engineSleep`). None = tidak pernah.
+/// Batas menganggur proses agent ACP dari toleransi "Tidurkan engine": dijepit 2–10 menit (menyalakan ulang agent
+/// seperti Claude Code makan waktu, jadi tidak ikut 30 detik). `None` ("Jangan pernah") = tidak pernah dimatikan.
+pub fn acp_idle(tol: Option<std::time::Duration>) -> Option<std::time::Duration> {
+    tol.map(|d| d.clamp(std::time::Duration::from_secs(2 * 60), std::time::Duration::from_secs(10 * 60)))
+}
+
 pub fn sleep_after(st: &super::settings::SettingsStore) -> Option<std::time::Duration> {
     let secs = match st.str("engineSleep").as_str() {
         "off" => return None,
@@ -382,6 +388,7 @@ fn start_sleeper(cx: &mut App) {
     cx.spawn(async move |cx| loop {
         cx.background_executor().timer(std::time::Duration::from_secs(15)).await;
         cx.update(|cx| {
+            super::acp::host::set_session_idle(acp_idle(sleep_after(super::settings::SettingsStore::global(cx).read(cx))));
             let Some(h) = cx.try_global::<EngineHandle>().map(|h| h.0.clone()) else { return };
             if h.read(cx).state.status != "ready" {
                 return;
@@ -440,6 +447,15 @@ pub fn engine_ready<T>(cx: &Context<T>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn batas_acp_ikut_toleransi_dijepit_2_sampai_10_menit() {
+        let m = |n: u64| std::time::Duration::from_secs(n * 60);
+        assert_eq!(acp_idle(Some(std::time::Duration::from_secs(30))), Some(m(2)), "Instan tidak mematikan agent tiap 30 detik");
+        assert_eq!(acp_idle(Some(m(5))), Some(m(5)));
+        assert_eq!(acp_idle(Some(m(30))), Some(m(10)));
+        assert_eq!(acp_idle(None), None, "Jangan pernah = agent tidak dimatikan");
+    }
 
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("zandor-data-{name}-{}", std::process::id()));

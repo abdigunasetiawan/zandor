@@ -3799,7 +3799,7 @@
   "cmd.tabGo7": "Go to tab 7",
   "cmd.tabGo8": "Go to tab 8",
   "settings.engineSleep": "Put the engine to sleep when idle",
-  "settings.engineSleepBody": "Stop the AI engine and release the browser after Zandor has been unused for this long to free up RAM. Everything wakes automatically when you come back (about 2–5 seconds). Running sessions, terminals, and automations are never interrupted.",
+  "settings.engineSleepBody": "The engine, browser, and agents shut down when Zandor has been unused for this long to free up RAM, then start again automatically when you come back. Running work is never interrupted.",
   "settings.engineSleep.off": "Never",
   "settings.engineSleep.instant": "Instant (about 30 seconds)",
   "settings.engineSleep.10": "10 minutes",

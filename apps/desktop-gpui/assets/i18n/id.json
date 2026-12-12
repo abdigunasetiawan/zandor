@@ -3799,7 +3799,7 @@
   "cmd.tabGo7": "Ke tab 7",
   "cmd.tabGo8": "Ke tab 8",
   "settings.engineSleep": "Tidurkan engine saat menganggur",
-  "settings.engineSleepBody": "Hentikan engine AI dan lepas browser setelah Zandor tidak dipakai selama waktu ini agar RAM lega. Semuanya menyala lagi otomatis saat Anda kembali (±2–5 detik). Sesi yang sedang berjalan, terminal, dan otomasi tidak terganggu.",
+  "settings.engineSleepBody": "Engine, browser, dan agent dimatikan saat Zandor tidak dipakai selama waktu ini agar RAM lega, lalu menyala lagi otomatis saat Anda kembali. Pekerjaan yang sedang berjalan tidak terganggu.",
   "settings.engineSleep.off": "Jangan pernah",
   "settings.engineSleep.instant": "Instan (±30 detik)",
   "settings.engineSleep.10": "10 menit",

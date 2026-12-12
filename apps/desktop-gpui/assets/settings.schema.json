@@ -1565,7 +1565,7 @@
     "engineSleep": {
       "type": "string",
       "title": "Tidurkan engine saat menganggur",
-      "description": "Hentikan engine AI setelah Zandor tidak dipakai selama waktu ini agar RAM lega. Engine menyala lagi otomatis saat Anda kembali (±2–5 detik).",
+      "description": "Engine, browser, dan agent dimatikan saat Zandor tidak dipakai selama waktu ini agar RAM lega, lalu menyala lagi otomatis saat Anda kembali. Pekerjaan yang sedang berjalan tidak terganggu.",
       "enum": [
         "off",
         "instant",
