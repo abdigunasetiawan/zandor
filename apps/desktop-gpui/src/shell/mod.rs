@@ -46,6 +46,7 @@ pub mod project_style_dialog;
 pub mod orchestrator_dialog;
 pub mod arena_dialog;
 pub mod arena_view;
+pub mod dev_probe;
 pub mod model_picker;
 pub mod root;
 pub mod sidebar;

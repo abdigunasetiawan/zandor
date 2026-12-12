@@ -33,6 +33,8 @@ pub struct ArenaView {
     open_output: HashSet<String>,
     ticking: bool,
     sending: bool,
+    /// Sedang mengulang pembersihan worktree yang tertinggal.
+    cleaning: bool,
     /// Kolom ubah perintah cek (terbuka dari kepala Arena).
     check_edit: Option<Entity<TextInput>>,
 }
@@ -84,7 +86,7 @@ impl ArenaView {
             cx.observe(&o, |_, _, cx| cx.notify()).detach();
         }
         cx.observe(&ChatStore::global(cx), |_, _, cx| cx.notify()).detach();
-        Self { arena_id, input, target: "".into(), width: 0., finish: None, open_output: HashSet::new(), ticking: false, sending: false, check_edit: None }
+        Self { arena_id, input, target: "".into(), width: 0., finish: None, open_output: HashSet::new(), ticking: false, sending: false, cleaning: false, check_edit: None }
     }
 
     pub fn arena_id(&self) -> &str {
@@ -111,6 +113,7 @@ impl ArenaView {
         let aid = self.arena_id.clone();
         if self.target.is_empty() {
             self.sending = true;
+            let orig = text.clone();
             let task = store.update(cx, |a, cx| a.broadcast(&aid, text, cx));
             self.input.update(cx, |inp, cx| inp.set_text("", cx));
             cx.spawn(async move |this, cx| {
@@ -119,6 +122,11 @@ impl ArenaView {
                     s.sending = false;
                     if !errs.is_empty() {
                         toast(ToastTone::Danger, i.t("arena.err.send"), Some(errs.join("\n")), cx);
+                        // Siaran pertama gagal total (Arena kembali ke draft): prompt dikembalikan agar bisa dikirim ulang.
+                        let draft = ArenaStore::global(cx).read(cx).arena(&s.arena_id).is_some_and(|a| a.status == crate::core::arena::ArenaStatus::Draft);
+                        if draft && s.input.read(cx).text().trim().is_empty() {
+                            s.input.update(cx, |inp, cx| inp.set_text(orig, cx));
+                        }
                     }
                     cx.notify();
                 })
@@ -220,13 +228,43 @@ impl ArenaView {
                         toast(ToastTone::Success, i.t("arena.finish.done"), Some(note), cx);
                     }
                     Err(e) => {
-                        if let Some(f) = s.finish.as_mut() {
+                        // Arena sudah diselesaikan tetapi ada worktree yang belum terhapus: tutup dialog, beri peringatan
+                        // (banner di atas grid menyediakan "Coba bersihkan lagi").
+                        let finished = ArenaStore::global(cx).read(cx).arena(&s.arena_id).is_some_and(|a| a.status == crate::core::arena::ArenaStatus::Finished);
+                        if finished {
+                            s.close_finish(cx);
+                            toast(ToastTone::Warning, i.t("arena.cleanup.title"), Some(e), cx);
+                        } else if let Some(f) = s.finish.as_mut() {
                             f.busy = false;
                             f.err = Some(e);
                         }
                         cx.notify();
                     }
                 }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn retry_cleanup(&mut self, cx: &mut Context<Self>) {
+        if self.cleaning {
+            return;
+        }
+        self.cleaning = true;
+        let aid = self.arena_id.clone();
+        let task = ArenaStore::global(cx).update(cx, |a, cx| a.retry_cleanup(&aid, cx));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            this.update(cx, |s, cx| {
+                s.cleaning = false;
+                let i = cx.global::<I18n>().clone();
+                match r {
+                    Ok(()) => toast(ToastTone::Success, i.t("arena.cleanup.done"), None, cx),
+                    Err(e) => toast(ToastTone::Warning, i.t("arena.cleanup.title"), Some(e), cx),
+                }
+                cx.notify();
             })
             .ok();
         })
@@ -302,7 +340,8 @@ impl ArenaView {
                         .child(i.t("arena.cell.assisted")),
                 )
             })
-            .child(super::sidebar::task_dot(t, i, status, &format!("arc-{}-{}", arena.id, p.id)));
+            // Draft (belum ada tugas, belum didaftarkan): tanpa indikator kerja agar tidak tampak sedang berjalan.
+            .when(task.is_some() || p.error.is_some() || (starting && p.task_id.is_none()), |d| d.child(super::sidebar::task_dot(t, i, status, &format!("arc-{}-{}", arena.id, p.id))));
         // Langkah terakhir (atau status bila belum ada aktivitas).
         let (step_icon, step_text) = match (&metrics.last_step, status.is_active()) {
             (Some(s), _) => (metrics.last_step_icon, s.clone()),
@@ -753,7 +792,22 @@ impl Render for ArenaView {
                 ArenaOutcome::Kept => i.t("arena.outcome.kept"),
                 ArenaOutcome::Discarded => i.t("arena.outcome.discarded"),
             };
-            banners.push(banner(BannerTone::Success, i.t("arena.outcome.title")).description(text).icon("check").into_any_element());
+            if arena.cleanup_errors.is_empty() {
+                banners.push(banner(BannerTone::Success, i.t("arena.outcome.title")).description(text).icon("check").into_any_element());
+            } else {
+                let n = arena.cleanup_errors.len().to_string();
+                let desc = format!("{text} {}", i.tp("arena.cleanup.body", &[("n", &n)]));
+                let me = cx.entity().downgrade();
+                let retry = button("arena-cleanup-retry")
+                    .label(i.t("arena.cleanup.retry"))
+                    .size(ControlSize::Sm)
+                    .disabled(self.cleaning)
+                    .tooltip_text(arena.cleanup_errors.join("\n"))
+                    .on_click(move |_, _, cx| {
+                        me.update(cx, |s, cx| s.retry_cleanup(cx)).ok();
+                    });
+                banners.push(banner(BannerTone::Warning, i.t("arena.cleanup.title")).description(desc).icon("triangle_alert").action(retry).into_any_element());
+            }
         }
         let prompt_card = arena.first_prompt.clone().map(|p| {
             surface(&t, SurfaceKind::Inset)

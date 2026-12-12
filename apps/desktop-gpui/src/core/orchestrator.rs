@@ -875,13 +875,28 @@ pub fn discard_git_worktree(project_dir: &Path, wt: &WorktreeInfo, task_id: &str
     if !wt.branch.starts_with("zandor/agent/") {
         return Err(format!("Menolak menghapus branch yang bukan milik agent Zandor: {}", wt.branch));
     }
-    if Path::new(&wt.path).exists() {
-        run_git(project_dir, &["worktree", "remove", "--force", &wt.path])?;
-    } else {
-        let _ = run_git(project_dir, &["worktree", "prune"]);
+    let dir = Path::new(&wt.path);
+    let mut leftover = None;
+    if dir.exists()
+        && let Err(e) = run_git(project_dir, &["worktree", "remove", "--force", &wt.path])
+    {
+        // Folder bisa terkunci sebentar oleh proses yang baru selesai memakainya (perintah cek, pemantau berkas engine):
+        // git sudah mengosongkan isinya tetapi gagal menghapus folder. Coba ulang beberapa kali.
+        leftover = Some(e);
+        for _ in 0..8 {
+            std::thread::sleep(std::time::Duration::from_millis(750));
+            if !dir.exists() || std::fs::remove_dir_all(dir).is_ok() {
+                leftover = None;
+                break;
+            }
+        }
     }
+    let _ = run_git(project_dir, &["worktree", "prune"]);
     let _ = run_git(project_dir, &["branch", "-D", &wt.branch]);
-    Ok(())
+    match leftover {
+        Some(e) if dir.exists() => Err(format!("Branch dihapus, tetapi folder {} masih dipakai proses lain; hapus nanti. ({e})", wt.path)),
+        _ => Ok(()),
+    }
 }
 
 // =============================================================================
@@ -1716,7 +1731,14 @@ impl OrchestratorStore {
             return Task::ready(Err("Folder project tidak ditemukan.".into()));
         };
         let tid = task.id.clone();
-        let work = cx.background_spawn(async move { discard_git_worktree(Path::new(&project_dir), &wt, &tid) });
+        // Lepas folder worktree dari memori engine dulu agar pemantau berkasnya tidak mengunci folder.
+        let api = ProjectStore::global(cx).read(cx).api();
+        let work = cx.background_spawn(async move {
+            if let Some(api) = api {
+                let _ = api.dispose_instance(&wt.path);
+            }
+            discard_git_worktree(Path::new(&project_dir), &wt, &tid)
+        });
         let tid = task.id.clone();
         cx.spawn(async move |this, cx| {
             work.await?;

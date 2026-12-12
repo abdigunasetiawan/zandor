@@ -147,9 +147,12 @@ fn main() {
             })
             .detach();
             let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
+            // Build debug: `ZANDOR_NO_FOCUS=1` membuka jendela tanpa merebut fokus (uji otomatis saat pemilik bekerja).
+            let no_focus = cfg!(debug_assertions) && std::env::var("ZANDOR_NO_FOCUS").as_deref() == Ok("1");
             cx.open_window(
                 WindowOptions {
-                    window_bounds: Some(WindowBounds::Maximized(bounds)), // langsung penuh layar kerja; `bounds` = ukuran saat di-restore
+                    window_bounds: Some(if no_focus { WindowBounds::Windowed(bounds) } else { WindowBounds::Maximized(bounds) }),
+                    focus: !no_focus, // bawaan: langsung penuh layar kerja; `bounds` = ukuran saat di-restore
                     // Tanpa bingkai (sama dengan tauri.conf.json `decorations: false`).
                     titlebar: Some(TitlebarOptions {
                         title: Some(if cfg!(debug_assertions) { "Zandor Dev" } else { "Zandor" }.into()),
@@ -164,6 +167,8 @@ fn main() {
             )
             .expect("buka jendela");
             tray::init(cx);
-            cx.activate(true);
+            if !no_focus {
+                cx.activate(true);
+            }
         });
 }

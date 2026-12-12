@@ -3960,5 +3960,9 @@
   "arena.head.editCheck": "Edit check command",
   "arena.head.editCheckDesc": "Applies to players that finish next; run the check again in a cell for older results.",
   "cmd.arenaNew": "New Arena (compare models)…",
-  "arena.needProject": "Select a project in the Sidebar first: Arena needs a project that is a Git repository."
+  "arena.needProject": "Select a project in the Sidebar first: Arena needs a project that is a Git repository.",
+  "arena.cleanup.title": "Some worktrees were not removed",
+  "arena.cleanup.body": "{n} worktree folder(s) are still in use by another process; try cleaning up again shortly.",
+  "arena.cleanup.retry": "Try cleanup again",
+  "arena.cleanup.done": "Worktrees cleaned up"
 }

@@ -162,6 +162,9 @@ pub struct Arena {
     /// Prompt pertama (ditampilkan di atas grid).
     #[serde(default)]
     pub first_prompt: Option<String>,
+    /// Worktree yang gagal dibersihkan saat Arena diselesaikan (kosong = bersih).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cleanup_errors: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -413,6 +416,11 @@ pub fn fmt_cost(c: f64) -> String {
 }
 
 /// Tabel peringkat sebagai Markdown (untuk disalin).
+/// Ringkasan kegagalan pembersihan worktree.
+pub fn cleanup_summary(n: usize) -> String {
+    format!("Arena diselesaikan, tetapi {n} worktree belum terhapus.")
+}
+
 pub fn ranking_markdown(title: &str, rows: &[RankRow]) -> String {
     let mut out = format!("## Arena: {title}\n\n| # | Model | Status | Cek | Hijau | Kerja | Giliran | Biaya | Diff |\n|---|---|---|---|---|---|---|---|---|\n");
     for (n, r) in rows.iter().enumerate() {
@@ -826,7 +834,39 @@ impl ArenaStore {
         self.changed(cx);
         let aid = arena_id.to_string();
         let brief = if first { text } else { arena.first_prompt.clone().unwrap_or(text) };
+        // Engine bisa tertidur (mis. model composer agent ACP): bangunkan dan tunggu siap sebelum mendaftarkan peserta,
+        // karena pendaftaran tugas butuh klien engine.
+        let ready = super::services::ready_api(cx);
         cx.spawn(async move |this, cx| {
+            let wake_err = match ready.await {
+                Err(e) => Some(e),
+                Ok(_) => {
+                    // Klien engine di ProjectStore diperbarui sesaat setelah engine siap.
+                    let mut err = Some("Engine belum siap.".to_string());
+                    for _ in 0..50 {
+                        if cx.update(|cx| ProjectStore::global(cx).read(cx).api().is_some()) {
+                            err = None;
+                            break;
+                        }
+                        cx.background_executor().timer(std::time::Duration::from_millis(200)).await;
+                    }
+                    err
+                }
+            };
+            let pending = if wake_err.is_some() { vec![] } else { pending };
+            if let Some(e) = wake_err {
+                let ok = this.update(cx, |a, _| {
+                    if let Some(ar) = a.arena_mut(&aid) {
+                        for pp in ar.participants.iter_mut().filter(|x| x.task_id.is_none()) {
+                            pp.error = Some(e.clone());
+                            errors.push(format!("{}: {e}", pp.display_name()));
+                        }
+                    }
+                });
+                if ok.is_err() {
+                    return errors;
+                }
+            }
             for p in pending {
                 let req = DelegateRequest {
                     parent_session_id: arena.session_id.clone(),
@@ -872,6 +912,17 @@ impl ArenaStore {
             }
             this.update(cx, |a, cx| {
                 a.starting.remove(&aid);
+                // Siaran pertama gagal untuk semua peserta (mis. engine belum siap): kembali ke draft agar prompt
+                // berikutnya tetap menjadi prompt pertama, bukan Arena "berjalan" tanpa satu pun peserta.
+                if first
+                    && let Some(ar) = a.arena_mut(&aid)
+                    && ar.participants.iter().all(|p| p.task_id.is_none())
+                {
+                    ar.status = ArenaStatus::Draft;
+                    ar.started_at = None;
+                    ar.first_prompt = None;
+                    ar.broadcasts = 0;
+                }
                 a.changed(cx);
             })
             .ok();
@@ -985,7 +1036,9 @@ impl ArenaStore {
                     .as_ref()
                     .map(|t| ((t.finished_at.unwrap_or_else(now_ms) - t.created_at).max(0.) / 1000.) as u64)
                     .unwrap_or(0);
-                let green_secs = match (p.first_green_at, arena.started_at) {
+                // Dihitung dari mulainya tugas peserta itu sendiri (adil bila peserta didaftarkan pada siaran berbeda).
+                let started = task.as_ref().map(|t| t.created_at).or(arena.started_at);
+                let green_secs = match (p.first_green_at, started) {
                     (Some(g), Some(s)) => Some(((g - s).max(0.) / 1000.) as u64),
                     _ => None,
                 };
@@ -1057,6 +1110,7 @@ impl ArenaStore {
         let aid = arena_id.to_string();
         cx.spawn(async move |this, cx| {
             let mut notes: Vec<String> = vec![];
+            let winner_rm = winner.clone();
             if let Some(tid) = winner {
                 let merge = this.update(cx, |_, cx| OrchestratorStore::global(cx).update(cx, |o, cx| o.merge(&tid, cx))).map_err(|e| e.to_string())?;
                 let r = merge.await?;
@@ -1065,33 +1119,69 @@ impl ArenaStore {
                     return Err(format!("Gabung gagal, Arena belum diselesaikan.\n{detail}"));
                 }
                 notes.push(r.message);
-                // Worktree pemenang sudah tergabung: hapus dengan aman (tanpa paksa).
-                if let Ok(rm) = this.update(cx, |_, cx| OrchestratorStore::global(cx).update(cx, |o, cx| o.remove_worktree(&tid, cx)))
-                    && let Err(e) = rm.await
-                {
-                    notes.push(format!("Worktree pemenang tidak dihapus: {e}"));
-                }
+                // Worktree pemenang sudah tergabung: dihapus dengan aman (tanpa paksa) di `cleanup`.
             }
-            let mut failed = 0;
-            for tid in others {
-                let Ok(t) = this.update(cx, |_, cx| OrchestratorStore::global(cx).update(cx, |o, cx| o.discard_worktree(&tid, cx))) else { break };
-                if let Err(e) = t.await {
-                    failed += 1;
-                    notes.push(e);
-                }
-            }
+            let cleanup = Self::cleanup(&this, winner_rm, others, cx).await;
             this.update(cx, |a, cx| {
                 if let Some(ar) = a.arena_mut(&aid) {
                     ar.status = ArenaStatus::Finished;
                     ar.outcome = Some(outcome.clone());
+                    ar.cleanup_errors = cleanup.clone();
                 }
                 a.changed(cx);
             })
             .map_err(|e| e.to_string())?;
-            if failed > 0 {
-                notes.insert(0, format!("{failed} worktree gagal dibuang."));
+            if !cleanup.is_empty() {
+                return Err(format!("{}\n{}", cleanup_summary(cleanup.len()), cleanup.join("\n")));
             }
             Ok(notes.join("\n"))
+        })
+    }
+
+    /// Hapus worktree pemenang (aman, sudah tergabung) dan buang worktree lain; kembalikan pesan kegagalan.
+    async fn cleanup(this: &gpui::WeakEntity<Self>, winner: Option<String>, others: Vec<String>, cx: &mut gpui::AsyncApp) -> Vec<String> {
+        let mut errs = vec![];
+        if let Some(tid) = winner
+            && let Ok(rm) = this.update(cx, |_, cx| OrchestratorStore::global(cx).update(cx, |o, cx| o.remove_worktree(&tid, cx)))
+            && let Err(e) = rm.await
+        {
+            errs.push(e);
+        }
+        for tid in others {
+            let Ok(t) = this.update(cx, |_, cx| OrchestratorStore::global(cx).update(cx, |o, cx| o.discard_worktree(&tid, cx))) else { break };
+            if let Err(e) = t.await {
+                errs.push(e);
+            }
+        }
+        errs
+    }
+
+    /// Ulangi pembersihan worktree yang tertinggal setelah Arena diselesaikan.
+    pub fn retry_cleanup(&mut self, arena_id: &str, cx: &mut Context<Self>) -> Task<Result<(), String>> {
+        let Some(arena) = self.arena(arena_id).cloned() else {
+            return Task::ready(Err("Arena tidak ditemukan.".into()));
+        };
+        let orch = OrchestratorStore::global(cx);
+        let with_wt = |p: &Participant| p.task_id.clone().filter(|t| orch.read(cx).task_by_id(t).is_some_and(|t| t.worktree.is_some()));
+        let (winner, others): (Option<String>, Vec<String>) = match &arena.outcome {
+            Some(ArenaOutcome::Merged { participant }) => (
+                arena.participants.iter().find(|p| &p.id == participant).and_then(with_wt),
+                arena.participants.iter().filter(|p| &p.id != participant).filter_map(with_wt).collect(),
+            ),
+            Some(ArenaOutcome::Discarded) => (None, arena.participants.iter().filter_map(with_wt).collect()),
+            _ => (None, vec![]),
+        };
+        let aid = arena_id.to_string();
+        cx.spawn(async move |this, cx| {
+            let errs = Self::cleanup(&this, winner, others, cx).await;
+            this.update(cx, |a, cx| {
+                if let Some(ar) = a.arena_mut(&aid) {
+                    ar.cleanup_errors = errs.clone();
+                }
+                a.changed(cx);
+            })
+            .map_err(|e| e.to_string())?;
+            if errs.is_empty() { Ok(()) } else { Err(errs.join("\n")) }
         })
     }
 

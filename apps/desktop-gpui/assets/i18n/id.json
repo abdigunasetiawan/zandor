@@ -3960,5 +3960,9 @@
   "arena.head.editCheck": "Ubah perintah cek",
   "arena.head.editCheckDesc": "Berlaku untuk peserta yang selesai berikutnya; jalankan cek lagi di sel untuk hasil lama.",
   "cmd.arenaNew": "Arena baru (bandingkan model)…",
-  "arena.needProject": "Pilih project dulu di Sidebar: Arena butuh project berupa repositori Git."
+  "arena.needProject": "Pilih project dulu di Sidebar: Arena butuh project berupa repositori Git.",
+  "arena.cleanup.title": "Ada worktree yang belum terhapus",
+  "arena.cleanup.body": "{n} folder worktree masih dipakai proses lain; coba bersihkan lagi sebentar lagi.",
+  "arena.cleanup.retry": "Coba bersihkan lagi",
+  "arena.cleanup.done": "Worktree sudah dibersihkan"
 }

@@ -4,7 +4,7 @@ use crate::core::arena::{parse_budget, ArenaStore, NewParticipant, MAX_PARTICIPA
 use crate::core::engine::{ModelOption, ModelRef};
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
-use crate::ui::{button, icon, icon_button, ButtonVariant, IconSize, InputChanged, TextInput, ToastInput, ToastTone, Toasts, TypeExt};
+use crate::ui::{button, icon, icon_button, ButtonVariant, IconSize, InputChanged, TextInput, TypeExt};
 use super::model_picker::{ModelPicker, ModelPickerEvent};
 use gpui::{div, prelude::*, AnyElement, Context, Entity, EventEmitter, IntoElement, SharedString, Window};
 
@@ -357,9 +357,4 @@ impl Render for ArenaDialog {
                     ),
             )
     }
-}
-
-/// Toast error ringkas (dipakai tampilan Arena).
-pub(crate) fn toast_error(title: String, desc: Option<String>, cx: &mut gpui::App) {
-    Toasts::show(ToastInput { title: title.into(), description: desc.map(Into::into), tone: ToastTone::Danger, timeout_ms: None, action: None }, cx);
 }

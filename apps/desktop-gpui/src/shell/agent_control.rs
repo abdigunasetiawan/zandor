@@ -230,6 +230,10 @@ fn fail(s: impl Into<String>) -> Outcome {
 
 /// Jalankan satu permintaan (port executeControl). `run` menjalankan perintah palet.
 pub fn execute(req: &ControlRequest, window: &mut Window, cx: &mut App, run: &mut dyn FnMut(&str, &mut Window, &mut App)) -> Outcome {
+    // Kait uji build debug (`ZANDOR_DEV_PROBE=1`), lihat dev_probe.rs.
+    if let Some(out) = super::dev_probe::execute(req, window, cx, run) {
+        return out;
+    }
     // Kartu pertanyaan tidak bergantung pada izin kontrol aplikasi: padanan tool `question` bawaan OpenCode.
     if req.action == "question" {
         return match question_request(req) {
@@ -702,7 +706,7 @@ pub fn finish(req: &ControlRequest, res: Result<Value, String>, cx: &mut App) {
             Toasts::show(ToastInput { tone: ToastTone::Danger, timeout_ms: Some(6000), ..ToastInput::new(i.tp("agent.failed", &[("error", e)])) }, cx);
         }
         // aksi browser & orkestrator tidak memunculkan toast teks biasa (UI orkestrator menampilkan kartu tugasnya)
-        Ok(Value::String(s)) if !QUIET.contains(&req.action.as_str()) && !req.action.starts_with("browser_") && !req.action.starts_with("agent_") => {
+        Ok(Value::String(s)) if !QUIET.contains(&req.action.as_str()) && !req.action.starts_with("browser_") && !req.action.starts_with("agent_") && !req.action.starts_with("dev_") => {
             Toasts::show(ToastInput { timeout_ms: Some(3500), ..ToastInput::new(i.tp("agent.toast", &[("what", s)])) }, cx);
         }
         _ => {}

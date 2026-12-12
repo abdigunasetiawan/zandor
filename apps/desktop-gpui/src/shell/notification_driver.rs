@@ -108,6 +108,16 @@ impl Attention {
         {
             return;
         }
+        // Peserta Arena selesai saat grid Arena-nya sedang dilihat: hasilnya sudah tampil di sel, tanpa toast per peserta.
+        if matches!(ev, AttentionEvent::Done { .. })
+            && active
+            && viewing.is_some_and(|v| {
+                crate::core::arena::ArenaStore::try_global(cx)
+                    .is_some_and(|a| a.read(cx).arena_of_session(v).is_some_and(|ar| ar.participants.iter().any(|p| p.child_session_id.as_deref() == Some(sid.as_str()))))
+            })
+        {
+            return;
+        }
         let watching = viewing == Some(sid.as_str()) && active;
         if b("notifyOnlyAway") && watching {
             return;
