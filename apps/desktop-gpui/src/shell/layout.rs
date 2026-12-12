@@ -79,7 +79,7 @@ static SIDEBAR_WIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 
 fn min_rem(p: PanelId) -> f32 {
     match p {
-        PanelId::Sidebar if SIDEBAR_WIDE.load(std::sync::atomic::Ordering::Relaxed) => 19.,
+        PanelId::Sidebar if SIDEBAR_WIDE.load(std::sync::atomic::Ordering::Relaxed) => 23.5,
         PanelId::Sidebar => 12.,
         PanelId::Chat => 22.,
         PanelId::Docs => 16.,
