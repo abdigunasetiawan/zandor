@@ -1375,7 +1375,7 @@ fn user_msg(t: &Theme, i: &I18n, m: &ChatMessage, dir: &str, id: SharedString, t
                 el.w(w)
                     .h(h)
                     .hover(|s| s.opacity(0.9))
-                    .child(gpui::img(std::path::PathBuf::from(p)).size_full().rounded(t.rem(rem::RADIUS_LG)).object_fit(gpui::ObjectFit::Cover)),
+                    .child(gpui::img(crate::ui::thumb::source(p.as_str(), crate::ui::thumb::LARGE)).size_full().rounded(t.rem(rem::RADIUS_LG)).object_fit(gpui::ObjectFit::Cover)),
             );
             has_images = true;
             continue;
@@ -1666,7 +1666,7 @@ impl Render for ChatPanel {
                     let img = if f.url.starts_with("data:") {
                         crate::core::gradient::image_of(&f.url).map(|im| gpui::img(im))
                     } else {
-                        crate::core::attachments::path_from_file_url(&f.url).map(|p| gpui::img(std::path::PathBuf::from(p)))
+                        crate::core::attachments::path_from_file_url(&f.url).map(|p| gpui::img(crate::ui::thumb::source(p, crate::ui::thumb::SMALL)))
                     };
                     let fc = f.clone();
                     let side = t.rem(4.);
@@ -1722,7 +1722,7 @@ impl Render for ChatPanel {
                                 let img = if f.url.starts_with("data:") {
                                     crate::core::gradient::image_of(&f.url).map(|im| gpui::img(im))
                                 } else {
-                                    crate::core::attachments::path_from_file_url(&f.url).map(|p| gpui::img(std::path::PathBuf::from(p)))
+                                    crate::core::attachments::path_from_file_url(&f.url).map(|p| gpui::img(crate::ui::thumb::source(p, crate::ui::thumb::SMALL)))
                                 };
                                 match img {
                                     Some(im) => im.size_full().rounded(thumb_r).object_fit(gpui::ObjectFit::Cover).into_any_element(),

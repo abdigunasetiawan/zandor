@@ -11,6 +11,7 @@ pub mod icon;
 pub mod markdown;
 pub mod mascot;
 pub mod text_select;
+pub mod thumb;
 pub mod math;
 pub mod menu;
 pub mod picker;

@@ -1426,7 +1426,7 @@ impl ArenaView {
                 let img = if f.url.starts_with("data:") {
                     crate::core::gradient::image_of(&f.url).map(gpui::img)
                 } else {
-                    crate::core::attachments::path_from_file_url(&f.url).map(|p| gpui::img(std::path::PathBuf::from(p)))
+                    crate::core::attachments::path_from_file_url(&f.url).map(|p| gpui::img(crate::ui::thumb::source(p, crate::ui::thumb::SMALL)))
                 };
                 match img {
                     Some(im) => im.size(t.rem(rem::ICON_LG)).rounded(t.rem(rem::RADIUS_SM)).object_fit(gpui::ObjectFit::Cover).into_any_element(),

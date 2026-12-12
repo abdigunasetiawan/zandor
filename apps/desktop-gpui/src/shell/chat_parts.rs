@@ -451,7 +451,7 @@ fn image_grid(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, paths: &[String],
                     let list = list.clone();
                     me.update(cx, |s, cx| s.open_gallery(list, idx, cx)).ok();
                 })
-                .child(gpui::img(std::path::PathBuf::from(p.as_str())).size_full().rounded(t.rem(rem::RADIUS_MD)).object_fit(gpui::ObjectFit::Cover)),
+                .child(gpui::img(crate::ui::thumb::source(p.as_str(), crate::ui::thumb::LARGE)).size_full().rounded(t.rem(rem::RADIUS_MD)).object_fit(gpui::ObjectFit::Cover)),
         );
     }
     Some(grid.into_any_element())
