@@ -300,6 +300,13 @@ impl RenderOnce for Button {
             .line_height(gpui::relative(t.ty(crate::theme::BUTTON).lh))
             .whitespace_nowrap();
         el = if self.square { el.w(h) } else { el.px(t.space(size.pad_space())) };
+        // Obsidian Pro: tombol utama = permukaan spekular (gradien mikro + sorot atas); outline = sorot atas tipis.
+        if solid && !inert && self.on_surface.is_none() && !self.success_on {
+            let (g, sh) = t.solid_surface();
+            el = el.bg(g).shadow(sh);
+        } else if self.variant == ButtonVariant::Outline && !self.soft_border && self.on_surface.is_none() {
+            el = el.shadow(t.raised_highlight());
+        }
 
         if inert {
             el = if solid { el.cursor_not_allowed() } else { el.opacity(0.42).cursor_not_allowed() };
@@ -307,7 +314,7 @@ impl RenderOnce for Button {
             el = el
                 .cursor_pointer()
                 .hover(move |s| if solid { s.opacity(0.88) } else { s.bg(hover_bg) })
-                .active(move |s| if solid { s.opacity(0.76) } else { s.bg(active_bg) });
+                .active(move |s| if solid { s.opacity(0.9) } else { s.bg(active_bg) });
             if let Some(f) = self.on_click {
                 el = el.on_click(f);
             }

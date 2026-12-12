@@ -1759,7 +1759,7 @@ impl Render for TextInput {
                 }
             })
             .when(self.multiline, |d| d.min_h(t.rem(self.min_height_rem.unwrap_or_else(|| self.size.input_height_rem()))).py(t.space(2)).items_start())
-            .when(!self.bare, |d| d.px(t.space(3)).border_1().border_color(border).rounded(t.rem(crate::theme::rem::RADIUS_MD)).bg(t.colors.surface))
+            .when(!self.bare, |d| d.px(t.space(3)).border_1().border_color(border).rounded(t.rem(crate::theme::rem::RADIUS_MD)).bg(t.input_bg()).shadow(t.well_shadow()))
             .when(self.bare && self.multiline, |d| d.py_0().min_h(t.rem(crate::theme::rem::CONTROL_LG * 1.2)))
             .text_color(if self.lang.is_some() { t.colors.code_fg.unwrap_or(t.colors.fg) } else { t.colors.fg })
             .when(!self.inherit_text_style, |d| {

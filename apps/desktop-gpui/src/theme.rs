@@ -91,34 +91,37 @@ impl Colors {
     /// Sistem Desain v2 (redesign 12-2026): latar #0b0b0c, kartu = latar + ±3% putih (lebih terang dari kanvas),
     /// hover/active/border = alpha putih (bukan abu solid), teks dua tingkat. Tema Zandor tetap MONOKROM: `accent` =
     /// hitam/putih (tombol utama); biru hanya di `focus` = aksen hemat (toggle/checkbox aktif, centang, fokus, info).
+    ///
+    /// Desember 2026: palet "Obsidian Pro" (monokrom) — kanvas #08090C, kartu #111216, popover #15171C,
+    /// track cekung #0C0D11, hairline #23262E, teks #F0F1F4 / #9296A0, tombol utama porselen #F2F3F6.
     pub fn dark() -> Self {
-        let bg = c(0x0b0b0c);
-        let fg = c(0xededed);
+        let bg = c(0x08090c);
+        let fg = c(0xf0f1f4);
         Self {
             frame: mix(bg, 0.6, c(0)),
             bg,
-            surface: c(0x111113),
-            chrome: c(0x080809),
-            raised: c(0x141416),
-            hover: a(0xffffff, 0.05),
-            active: a(0xffffff, 0.08),
-            border: a(0xffffff, 0.08),
-            segment: c(0x18181b),
-            segment_active: c(0x26262a),
-            border_soft: a(0xffffff, 0.06),
-            composer: c(0x141416),
+            surface: c(0x111216),
+            chrome: c(0x060709),
+            raised: c(0x15171c),
+            hover: a(0xffffff, 0.06),
+            active: a(0xffffff, 0.09),
+            border: c(0x23262e),
+            segment: c(0x0c0d11),
+            segment_active: c(0x1b1d23),
+            border_soft: a(0xffffff, 0.07),
+            composer: c(0x121419),
             bubble: mix(fg, 0.075, bg),
             scrollbar: a(0xffffff, 0.14),
             scrollbar_hover: a(0xffffff, 0.26),
-            border_strong: c(0x63636b),
+            border_strong: c(0x5c606b),
             fg,
-            fg_muted: c(0xa1a1aa),
-            fg_subtle: c(0x8b8b94),
-            accent: c(0xededed),
-            on_accent: c(0x0b0b0c),
+            fg_muted: c(0x9296a0),
+            fg_subtle: c(0x868a94),
+            accent: c(0xf2f3f6),
+            on_accent: c(0x0b0c0f),
             focus: c(0x4a78f0),
             backdrop: a(0, 0.66),
-            danger: c(0xff6b6b),
+            danger: c(0xff6363),
             success: c(0x5ccf8b),
             warning: c(0xe0b341),
             shadow: a(0, 0.6),
@@ -138,34 +141,36 @@ impl Colors {
     }
 
     /// Terang v2: kanvas #fafafa, kartu/composer putih (lebih terang dari kanvas), alpha untuk hover/border.
+    /// Desember 2026: "Obsidian Pro" terang — kanvas #F4F5F7, kartu putih, track #E3E5EC, hairline #DCDEE6,
+    /// teks #121316 / #5F626C, tombol utama tinta obsidian #17181C.
     pub fn light() -> Self {
-        let bg = c(0xfafafa);
-        let fg = c(0x18181b);
+        let bg = c(0xf4f5f7);
+        let fg = c(0x121316);
         Self {
             frame: mix(bg, 0.95, c(0)),
             bg,
-            surface: c(0xf4f4f5),
-            chrome: c(0xf6f6f7),
+            surface: c(0xffffff),
+            chrome: c(0xeef0f3),
             raised: c(0xffffff),
-            hover: a(0x18181b, 0.05),
-            active: a(0x18181b, 0.08),
-            border: a(0x18181b, 0.09),
-            segment: c(0xefeff1),
+            hover: a(0x121316, 0.05),
+            active: a(0x121316, 0.08),
+            border: c(0xdcdee6),
+            segment: c(0xe3e5ec),
             segment_active: c(0xffffff),
-            border_soft: a(0x18181b, 0.07),
+            border_soft: a(0x121316, 0.07),
             composer: c(0xffffff),
             bubble: mix(fg, 0.05, bg),
             scrollbar: a(0, 0.14),
             scrollbar_hover: a(0, 0.26),
-            border_strong: c(0x8e8e96),
+            border_strong: c(0x8a8e99),
             fg,
-            fg_muted: c(0x6b6b74),
-            fg_subtle: c(0x71717a),
-            accent: c(0x18181b),
+            fg_muted: c(0x5f626c),
+            fg_subtle: c(0x6b6e78),
+            accent: c(0x17181c),
             on_accent: c(0xffffff),
             focus: c(0x2f5fe0),
             backdrop: a(0, 0.46),
-            danger: c(0xc62828),
+            danger: c(0xe5484d),
             success: c(0x1b7a43),
             warning: c(0x8a6100),
             shadow: a(0, 0.12),
@@ -390,7 +395,77 @@ impl Theme {
     /// Elevasi kartu (`elev_card`): tanpa drop shadow di kedua tema (pemisah oleh
     /// warna kartu + border hairline).
     pub fn shadow_1(&self) -> Vec<gpui::BoxShadow> {
-        vec![] // v2: kartu tanpa drop shadow (gelap + terang)
+        // Obsidian Pro: kartu menangkap cahaya dari atas (garis spekular inset 1px); gelap + bayangan jatuh lembut.
+        if self.dark {
+            vec![self.sh(0., 1., 0., 0., 0xffffff, 0.08, true), self.sh(0., 14., 36., -12., 0, 0.78, false)]
+        } else {
+            vec![self.sh(0., 1., 0., 0., 0xffffff, 0.92, true)]
+        }
+    }
+    fn sh(&self, x: f32, y: f32, blur: f32, spread: f32, rgb: u32, alpha: f32, inset: bool) -> gpui::BoxShadow {
+        gpui::BoxShadow {
+            color: a(rgb, alpha),
+            offset: gpui::point(self.rem(x / 16.), self.rem(y / 16.)),
+            blur_radius: self.rem(blur / 16.),
+            spread_radius: self.rem(spread / 16.),
+            inset,
+        }
+    }
+    /// Permukaan spekular tombol utama (Raycast): gradien mikro vertikal dari `accent` + sorot atas inset.
+    pub fn solid_surface(&self) -> (gpui::Background, Vec<gpui::BoxShadow>) {
+        let acc = self.colors.accent;
+        let (top, bottom) = if self.dark { (mix(c(0xffffff), 0.75, acc), mix(acc, 0.94, c(0x6a7080))) } else { (mix(c(0xffffff), 0.1, acc), mix(acc, 0.85, c(0))) };
+        let bg = gpui::linear_gradient(180., gpui::linear_color_stop(top, 0.), gpui::linear_color_stop(bottom, 1.));
+        let sh = if self.dark {
+            vec![self.sh(0., 1., 0., 0., 0xffffff, 0.95, true), self.sh(0., 1., 2., 0., 0, 0.55, false), self.sh(0., 6., 18., -6., 0xffffff, 0.12, false)]
+        } else {
+            vec![self.sh(0., 1., 0., 0., 0xffffff, 0.18, true), self.sh(0., 1., 2., 0., 0, 0.25, false), self.sh(0., 6., 14., -6., 0, 0.22, false)]
+        };
+        (bg, sh)
+    }
+    /// Sorot atas tombol sekunder/outline (garis cahaya inset 1px).
+    pub fn raised_highlight(&self) -> Vec<gpui::BoxShadow> {
+        if self.dark { vec![self.sh(0., 1., 0., 0., 0xffffff, 0.07, true)] } else { vec![self.sh(0., 1., 0., 0., 0xffffff, 0.9, true)] }
+    }
+    /// Latar sumur cekung (input): sedikit lebih dalam dari kartu.
+    pub fn input_bg(&self) -> Hsla {
+        let c = &self.colors;
+        if c.surface.a < 0.99 { c.surface } else { mix(c.bg, if self.dark { 0.6 } else { 0.4 }, c.surface) }
+    }
+    /// Bayangan sumur cekung (input, kolom cari): inset lembut di atas + garis cahaya tipis di bawah.
+    pub fn well_shadow(&self) -> Vec<gpui::BoxShadow> {
+        if self.dark {
+            vec![self.sh(0., 2., 6., 0., 0, 0.62, true), self.sh(0., 1., 0., 0., 0xffffff, 0.06, false)]
+        } else {
+            vec![self.sh(0., 2., 4., 0., 0, 0.1, true), self.sh(0., 1., 0., 0., 0xffffff, 0.55, false)]
+        }
+    }
+    /// Track tab terukir (Brushed Metal): inset dalam + garis cahaya bawah.
+    pub fn track_shadow(&self) -> Vec<gpui::BoxShadow> {
+        if self.dark {
+            vec![self.sh(0., 2., 6., 0., 0, 0.78, true), self.sh(0., -1., 0., 0., 0xffffff, 0.08, true)]
+        } else {
+            vec![self.sh(0., 2., 5., 0., 0, 0.2, true), self.sh(0., -1., 0., 0., 0xffffff, 0.78, true)]
+        }
+    }
+    /// Tab aktif = pelat beveled timbul di dalam track.
+    pub fn tab_plate(&self) -> (gpui::Background, Vec<gpui::BoxShadow>) {
+        if self.dark {
+            let base = self.colors.segment;
+            (
+                gpui::linear_gradient(180., gpui::linear_color_stop(mix(c(0xffffff), 0.13, base), 0.), gpui::linear_color_stop(mix(c(0xffffff), 0.06, base), 1.)),
+                vec![self.sh(0., 1., 0., 0., 0xffffff, 0.2, true), self.sh(0., -1.5, 2., 0., 0, 0.64, true), self.sh(0., 2., 6., 0., 0, 0.48, false)],
+            )
+        } else {
+            (
+                gpui::linear_gradient(180., gpui::linear_color_stop(c(0xffffff), 0.), gpui::linear_color_stop(c(0xf1f3f6), 1.)),
+                vec![self.sh(0., 1., 0., 0., 0xffffff, 0.96, true), self.sh(0., -1.5, 2., 0., 0, 0.16, true), self.sh(0., 2., 5., 0., 0, 0.12, false)],
+            )
+        }
+    }
+    /// Latar notifikasi netral ala Linear: status hanya lewat pendaran halus dari pojok kiri atas.
+    pub fn semantic_glow(&self, base: Hsla, tone: Hsla, strength: f32) -> gpui::Background {
+        gpui::linear_gradient(135., gpui::linear_color_stop(mix(tone, strength, base), 0.), gpui::linear_color_stop(base, 0.62))
     }
     /// Elevasi popover/menu (`elev_popover`): gelap = dua lapis lembut; terang = tanpa shadow (pemilik, 05-12-2026).
     pub fn shadow_2(&self) -> Vec<gpui::BoxShadow> {
@@ -458,11 +533,11 @@ mod tests {
 
         let mut t_light = Theme::new(ThemeMode::Light, false, 1.0);
         assert_eq!(t_light.side_panel_bg(), t_light.colors.bg);
-        assert!(t_light.colors.bg.l >= 0.97);
+        assert!(t_light.colors.bg.l >= 0.95, "kanvas terang Obsidian Pro #F4F5F7");
         assert!(t_light.colors.raised.l > t_light.colors.bg.l, "kartu lebih terang dari kanvas (v2)");
         assert!(t_light.colors.surface.l >= 0.95);
-        assert!(t_light.colors.frame.l >= 0.92);
-        assert!(t_light.colors.chrome.l < t_light.colors.bg.l && t_light.colors.chrome.l > t_light.colors.surface.l);
+        assert!(t_light.colors.frame.l >= 0.9);
+        assert!(t_light.colors.chrome.l < t_light.colors.bg.l);
         t_light.distinct_chrome = true;
         assert_eq!(t_light.side_panel_bg(), t_light.colors.chrome);
     }

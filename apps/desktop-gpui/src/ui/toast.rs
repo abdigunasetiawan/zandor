@@ -217,9 +217,11 @@ impl Render for Toasts {
                     .border_1()
                     .border_color(c.border_soft)
                     .rounded(t.rem(rem::RADIUS_LG))
-                    .bg(c.composer)
+                    // Linear netral: latar/border/teks netral; status hanya lewat pendaran pojok kiri atas + warna ikon.
+                    .bg(t.semantic_glow(c.composer, tone_fg, if matches!(inp.tone, ToastTone::Neutral) { 0.06 } else { 0.16 }))
+                    .shadow(t.shadow_2())
                     .text_color(c.fg)
-                    .child(div().size(t.rem(2.)).flex_none().flex().items_center().justify_center().rounded_full().bg(tone_fg.opacity(0.16)).child(icon(glyph).color(tone_fg)))
+                    .child(div().size(t.rem(2.)).flex_none().flex().items_center().justify_center().child(icon(glyph).color(tone_fg)))
                     .child(content)
                     .child(
                         div()

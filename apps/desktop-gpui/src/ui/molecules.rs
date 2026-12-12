@@ -252,6 +252,10 @@ impl RenderOnce for Tabs {
                 d.p(if self.compact { t.space(1) * 0.5 } else { t.space(1) })
                     .rounded(t.rem(if self.compact { rem::RADIUS_MD } else { rem::RADIUS_LG }))
                     .bg(c.segment)
+                    // Obsidian Pro: track terukir ke dalam panel.
+                    .border_1()
+                    .border_color(if t.dark { gpui::Hsla { a: 0.06, ..gpui::white() } } else { gpui::Hsla { a: 0.08, ..gpui::black() } })
+                    .shadow(t.track_shadow())
             })
             .when(self.nav, |d| d.gap(t.space(1) * 0.5).pr(t.space(2)).min_h_full().w_full().border_r_1().border_color(c.border_soft))
             .when(self.vertical, |d| d.flex_col());
@@ -283,7 +287,10 @@ impl RenderOnce for Tabs {
                 .text_size(t.rem(t.ty(if self.compact { crate::theme::SMALL } else { crate::theme::BUTTON }).size))
                 .font_weight(FontWeight(t.ty(crate::theme::BUTTON).weight))
                 .text_color(if active { c.fg } else { c.fg_muted })
-                .when(active && !self.nav, |d| d.bg(c.segment_active).shadow(t.shadow_1()))
+                .when(active && !self.nav, |d| {
+                    let (g, sh) = t.tab_plate();
+                    d.bg(g).shadow(sh)
+                })
                 .when(active && self.nav, |d| d.bg(c.active).font_weight(FontWeight::MEDIUM));
             if let Some(l) = self.leads.as_ref().and_then(|f| f(&it.value)) {
                 tab = tab.child(l);
