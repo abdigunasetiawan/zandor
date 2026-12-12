@@ -44,6 +44,8 @@ pub mod image_dialog;
 pub mod signin_tab;
 pub mod project_style_dialog;
 pub mod orchestrator_dialog;
+pub mod arena_dialog;
+pub mod arena_view;
 pub mod model_picker;
 pub mod root;
 pub mod sidebar;

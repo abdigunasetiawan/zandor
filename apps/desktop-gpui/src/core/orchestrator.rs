@@ -268,6 +268,9 @@ pub struct DelegatedTask {
     /// sesudahnya, karena status `idle` bisa datang sebelum engine memulai giliran (mis. instance worktree baru).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompted_at: Option<f64>,
+    /// Tugas milik peserta Arena (ADR-090): hasilnya tidak dikirim ke sesi induk (sesi Arena hanya wadah grid).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arena_id: Option<String>,
 }
 
 impl DelegatedTask {
@@ -300,6 +303,20 @@ pub struct DelegateRequest {
     pub model: Option<String>,
     pub variant: Option<String>,
     pub isolation: Option<Isolation>,
+    /// Jalur internal Arena (ADR-090), hanya disetel dari Rust (`ArenaStore`), tidak pernah dari alat agent:
+    /// melewati syarat mode orkestrator/sesi utama/roster, isolasi selalu worktree, hasil tidak dikirim ke induk.
+    pub arena: Option<ArenaDelegation>,
+}
+
+/// Data tambahan delegasi peserta Arena.
+#[derive(Clone, Debug)]
+pub struct ArenaDelegation {
+    pub arena_id: String,
+    /// Nama tampilan peserta (nama model) untuk judul sesi anak & kartu.
+    pub display_name: String,
+    /// Instruksi tambahan (aturan Arena) sebelum `## Tugas`.
+    pub instructions: String,
+    pub permission_mode: Option<String>,
 }
 
 /// Hasil langsung [`OrchestratorStore::delegate`] (asinkron; tidak menunggu anak selesai).
@@ -842,6 +859,31 @@ pub fn remove_git_worktree(project_dir: &Path, wt: &WorktreeInfo) -> Result<(), 
     Ok(())
 }
 
+/// Jalankan git (dipakai modul Arena untuk statistik diff di worktree peserta).
+pub(crate) fn git_in(dir: &Path, args: &[&str]) -> Result<String, String> {
+    run_git(dir, args)
+}
+
+/// Buang worktree peserta Arena beserta branch-nya (ADR-090, "Buang semua" setelah konfirmasi pengguna).
+/// Berbeda dengan [`remove_git_worktree`], ini memakai `--force` karena isinya hasil kerja agent yang memang dipilih
+/// untuk dibuang. Pengaman: hanya worktree yang lokasinya persis buatan Zandor untuk `task_id` dan branch `zandor/agent/…`.
+pub fn discard_git_worktree(project_dir: &Path, wt: &WorktreeInfo, task_id: &str) -> Result<(), String> {
+    let expected = worktree_path_for(project_dir, task_id)?;
+    if path_key(&expected.to_string_lossy()) != path_key(&wt.path) {
+        return Err(format!("Menolak membuang folder di luar lokasi worktree Zandor: {}", wt.path));
+    }
+    if !wt.branch.starts_with("zandor/agent/") {
+        return Err(format!("Menolak menghapus branch yang bukan milik agent Zandor: {}", wt.branch));
+    }
+    if Path::new(&wt.path).exists() {
+        run_git(project_dir, &["worktree", "remove", "--force", &wt.path])?;
+    } else {
+        let _ = run_git(project_dir, &["worktree", "prune"]);
+    }
+    let _ = run_git(project_dir, &["branch", "-D", &wt.branch]);
+    Ok(())
+}
+
 // =============================================================================
 // OrchestratorStore (GPUI Global Entity)
 // =============================================================================
@@ -1222,12 +1264,16 @@ impl OrchestratorStore {
         if self.is_child(&req.parent_session_id) {
             return Task::ready(Err("Agent anak tidak boleh mendelegasikan tugas lagi (kedalaman maksimal 1).".into()));
         }
-        if self.is_plain_session(&req.parent_session_id) {
+        let arena = req.arena.clone();
+        if arena.is_none() && self.is_plain_session(&req.parent_session_id) {
             return Task::ready(Err("Sesi ini adalah sesi biasa, bukan sesi utama orkestrator.".into()));
         }
         let cfg = self.config(&req.project_id);
-        if cfg.mode != ProjectMode::Orchestrator {
+        if arena.is_none() && cfg.mode != ProjectMode::Orchestrator {
             return Task::ready(Err("Project ini tidak berada dalam Mode Orkestrator.".into()));
+        }
+        if arena.is_some() && req.model.as_deref().map(str::trim).unwrap_or("").is_empty() {
+            return Task::ready(Err("Peserta Arena wajib menyebut model (`provider/model`).".into()));
         }
 
         // 2. Validasi title & brief
@@ -1237,7 +1283,7 @@ impl OrchestratorStore {
         };
 
         // 3. Validasi batas paralel (termasuk yang sedang in-flight)
-        if self.active_count_of_parent(&req.parent_session_id) >= cfg.max_parallel {
+        if arena.is_none() && self.active_count_of_parent(&req.parent_session_id) >= cfg.max_parallel {
             return Task::ready(Err(format!(
                 "Batas paralel tercapai ({} tugas aktif). Tunggu tugas lain selesai atau batalkan salah satunya.",
                 cfg.max_parallel
@@ -1276,7 +1322,7 @@ impl OrchestratorStore {
         let explicit_model = match req.model.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             Some(spec) => match parse_model_spec(spec) {
                 Some(m) => {
-                    if !cfg.allow_any_model {
+                    if arena.is_none() && !cfg.allow_any_model {
                         let in_roster = cfg.roster.iter().any(|r| {
                             r.enabled
                                 && r.model_ref()
@@ -1313,8 +1359,13 @@ impl OrchestratorStore {
         let chosen_perm = role
             .as_ref()
             .and_then(|r| r.permission_mode.clone())
+            .or_else(|| arena.as_ref().and_then(|a| a.permission_mode.clone()))
             .filter(|m| PERMISSION_MODES.contains(&m.as_str()));
-        let isolation = req.isolation.unwrap_or_else(|| role.as_ref().map(|r| r.isolation).unwrap_or(Isolation::Shared));
+        let isolation = if arena.is_some() {
+            Isolation::Worktree
+        } else {
+            req.isolation.unwrap_or_else(|| role.as_ref().map(|r| r.isolation).unwrap_or(Isolation::Shared))
+        };
 
         // 6. Cek project & engine
         let pstore = ProjectStore::global(cx);
@@ -1342,9 +1393,22 @@ impl OrchestratorStore {
             return Task::ready(Err("Isolasi worktree git tidak didukung untuk project remote.".into()));
         }
 
-        let role_id = role.as_ref().map(|r| r.id.clone()).unwrap_or_else(|| "custom".into());
-        let role_name = role.as_ref().map(|r| r.name.clone()).unwrap_or_else(|| "Agent".into());
-        let role_instructions = role.as_ref().map(|r| r.instructions.clone()).unwrap_or_default();
+        let role_id = match (&role, &arena) {
+            (Some(r), _) => r.id.clone(),
+            (None, Some(_)) => "arena".into(),
+            (None, None) => "custom".into(),
+        };
+        let role_name = role
+            .as_ref()
+            .map(|r| r.name.clone())
+            .or_else(|| arena.as_ref().map(|a| a.display_name.clone()).filter(|n| !n.trim().is_empty()))
+            .unwrap_or_else(|| "Agent".into());
+        let role_instructions = role
+            .as_ref()
+            .map(|r| r.instructions.clone())
+            .or_else(|| arena.as_ref().map(|a| a.instructions.clone()))
+            .unwrap_or_default();
+        let arena_id = arena.as_ref().map(|a| a.arena_id.clone());
         let task_id = format!("dt-{}", &super::projects::new_id()[..8]);
         let session_title = format!("{role_name} · {title}");
         let parent_sid = req.parent_session_id.clone();
@@ -1441,6 +1505,7 @@ impl OrchestratorStore {
                     merged: false,
                     permission_mode: chosen_perm.clone(),
                     prompted_at: Some(now_ms()),
+                    arena_id: arena_id.clone(),
                 };
 
                 // Simpan tugas dulu sebelum mengirim prompt agar plugin/MCP anak langsung melihat peran `Child` di `tasks.json`!
@@ -1633,6 +1698,39 @@ impl OrchestratorStore {
         })
     }
 
+    /// Buang paksa worktree peserta Arena (lihat [`discard_git_worktree`]); hanya untuk tugas Arena yang tidak aktif.
+    pub fn discard_worktree(&mut self, task_id: &str, cx: &mut Context<Self>) -> Task<Result<(), String>> {
+        let Some(task) = self.task_by_id(task_id) else {
+            return Task::ready(Err(format!("Tugas \"{task_id}\" tidak ditemukan.")));
+        };
+        if task.arena_id.is_none() {
+            return Task::ready(Err("Buang paksa hanya untuk peserta Arena.".into()));
+        }
+        let Some(wt) = task.worktree.clone() else {
+            return Task::ready(Ok(()));
+        };
+        if task.status.is_active() {
+            return Task::ready(Err("Hentikan atau tunggu peserta selesai sebelum membuang worktree.".into()));
+        }
+        let Some(project_dir) = self.project_dir(&task.project_id, cx) else {
+            return Task::ready(Err("Folder project tidak ditemukan.".into()));
+        };
+        let tid = task.id.clone();
+        let work = cx.background_spawn(async move { discard_git_worktree(Path::new(&project_dir), &wt, &tid) });
+        let tid = task.id.clone();
+        cx.spawn(async move |this, cx| {
+            work.await?;
+            let _ = this.update(cx, |o, cx| {
+                if let Some(t) = o.tasks.iter_mut().find(|x| x.id == tid) {
+                    t.worktree = None;
+                    o.save_tasks();
+                    o.emit_changed(cx);
+                }
+            });
+            Ok(())
+        })
+    }
+
     // ---------- Observer ChatStore: deteksi selesai & bangun induk ----------
 
     fn on_chat_changed(&mut self, cx: &mut Context<Self>) {
@@ -1680,6 +1778,9 @@ impl OrchestratorStore {
                     t.status = TaskStatus::Failed;
                     t.error = Some(e);
                     t.finished_at = Some(now_ms());
+                    if t.arena_id.is_some() {
+                        t.delivered = true;
+                    }
                     self.was_busy.remove(&t.child_session_id);
                     self.reconcile_pending.remove(&t.id);
                     dirty = true;
@@ -1728,6 +1829,10 @@ impl OrchestratorStore {
                     t.error = None;
                 }
                 t.finished_at = Some(now_ms());
+                // Hasil peserta Arena tidak dikirim ke induk (sesi Arena bukan agent).
+                if t.arena_id.is_some() {
+                    t.delivered = true;
+                }
                 self.was_busy.remove(&t.child_session_id);
                 self.reconcile_pending.remove(&t.id);
                 dirty = true;
@@ -1754,7 +1859,7 @@ impl OrchestratorStore {
         // Kelompokkan indeks tugas yang siap dikirim per parent_session_id (urut stabil).
         let mut by_parent: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         for (i, t) in self.tasks.iter().enumerate() {
-            if matches!(t.status, TaskStatus::Done | TaskStatus::Failed) && !t.delivered {
+            if matches!(t.status, TaskStatus::Done | TaskStatus::Failed) && !t.delivered && t.arena_id.is_none() {
                 by_parent.entry(t.parent_session_id.clone()).or_default().push(i);
             }
         }
@@ -1951,6 +2056,7 @@ mod tests {
             merged: false,
             prompted_at: None,
             permission_mode: None,
+            arena_id: None,
         };
         let t2 = DelegatedTask {
             id: "dt-2".into(),
@@ -2052,6 +2158,7 @@ mod tests {
             merged: false,
             prompted_at: None,
             permission_mode: None,
+            arena_id: None,
         };
         let tf = TasksFile { version: 1, tasks: vec![task], plain_sessions: vec!["ses_plain".into()] };
         write_json_atomic(&root.join("tasks.json"), &tf).unwrap();

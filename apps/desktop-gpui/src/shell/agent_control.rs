@@ -571,6 +571,7 @@ fn execute_orchestrator(req: &ControlRequest, cx: &mut App) -> Outcome {
                         model,
                         variant,
                         isolation,
+                        arena: None,
                     },
                     cx,
                 )

@@ -379,9 +379,13 @@ impl ChatPanel {
                         .truncate()
                         .small(&t)
                         .text_color(t.colors.fg_muted)
-                        .child(i.tp("orch.childBanner", &[("role", tk.display_role()), ("parent", &parent_title)])),
+                        .child(if tk.arena_id.is_some() {
+                            i.tp("arena.childBanner", &[("name", tk.display_role()), ("arena", &parent_title)])
+                        } else {
+                            i.tp("orch.childBanner", &[("role", tk.display_role()), ("parent", &parent_title)])
+                        }),
                 )
-                .child(button("orch-to-main").label(i.t("orch.toMain")).leading_icon("arrow_left").on_click(move |_, _, cx| open_session(k.clone(), p.clone(), cx)))
+                .child(button("orch-to-main").label(i.t(if tk.arena_id.is_some() { "arena.backToGrid" } else { "orch.toMain" })).leading_icon("arrow_left").on_click(move |_, _, cx| open_session(k.clone(), p.clone(), cx)))
                 .into_any_element(),
         )
     }
@@ -505,6 +509,7 @@ mod tests {
             merged: false,
             prompted_at: None,
             permission_mode: None,
+            arena_id: None,
         };
         let v = parse_agent_results(&format_agent_results(&[&t]));
         assert_eq!(v.len(), 1);

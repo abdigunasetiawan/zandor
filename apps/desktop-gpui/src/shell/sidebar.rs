@@ -50,6 +50,8 @@ pub struct Sidebar {
     pstyle: Option<Entity<super::project_style_dialog::ProjectStyleDialog>>,
     /// Dialog pengaturan orkestrator project yang terbuka (ADR-086).
     orch_dlg: Option<Entity<super::orchestrator_dialog::OrchestratorDialog>>,
+    /// Dialog "Arena baru" yang terbuka (ADR-090).
+    arena_dlg: Option<Entity<super::arena_dialog::ArenaDialog>>,
     /// Lipatan sesi anak per sesi induk (pilihan pengguna); tanpa entri = terbuka bila ada tugas aktif.
     nest: std::collections::HashMap<String, bool>,
     files: Entity<super::files_tree::FilesTree>,
@@ -83,6 +85,9 @@ impl Sidebar {
         if let Some(o) = crate::core::orchestrator::OrchestratorStore::try_global(cx) {
             cx.observe(&o, |_, _, cx| cx.notify()).detach();
         }
+        if let Some(a) = crate::core::arena::ArenaStore::try_global(cx) {
+            cx.subscribe(&a, |_, _, _: &crate::core::arena::ArenaEvent, cx| cx.notify()).detach();
+        }
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&search, |_, _, _: &crate::ui::InputChanged, cx| cx.notify()).detach();
         if let Some(a) = crate::core::archive::ArchiveStore::global(cx) {
@@ -107,6 +112,7 @@ impl Sidebar {
             dialog_modal: None,
             pstyle: None,
             orch_dlg: None,
+            arena_dlg: None,
             nest: Default::default(),
             files: cx.new(super::files_tree::FilesTree::new),
         }
@@ -201,6 +207,19 @@ impl Sidebar {
         self.app.update(cx, |a, cx| a.push("/", cx));
     }
 
+    pub(crate) fn open_arena(&mut self, id: String, name: String, cx: &mut Context<Self>) {
+        let d = cx.new(|cx| super::arena_dialog::ArenaDialog::new(id, name, cx));
+        cx.subscribe(&d, |sb, _, _: &super::arena_dialog::ArenaClosed, cx| {
+            sb.arena_dlg = None;
+            cx.notify();
+            super::browser::refresh(cx);
+        })
+        .detach();
+        self.arena_dlg = Some(d);
+        cx.notify();
+        super::browser::refresh(cx);
+    }
+
     fn open_orchestrator(&mut self, id: String, name: String, cx: &mut Context<Self>) {
         let d = cx.new(|cx| super::orchestrator_dialog::OrchestratorDialog::new(id, name, cx));
         cx.subscribe(&d, |sb, _, _: &super::orchestrator_dialog::OrchClosed, cx| {
@@ -287,6 +306,8 @@ struct OrchView {
     children: std::collections::HashMap<String, Vec<crate::core::orchestrator::DelegatedTask>>,
     /// Sesi utama project orkestrator.
     main: HashSet<String>,
+    /// Sesi wadah Arena (ADR-090): ikon trofi menggantikan titik status.
+    arena: HashSet<String>,
     nest: std::collections::HashMap<String, bool>,
 }
 
@@ -827,9 +848,22 @@ fn session_row(cx: &Ctx, key: &str, s: &SessionInfo) -> AnyElement {
         .tooltip(session_tooltip(title.clone(), (key != CHAT_KEY).then(|| cx.project_names.get(key).cloned()).flatten(), s.id.clone(), s.directory.clone()))
         .child({
             let st = cx.ind.get(&s.id).copied().unwrap_or(crate::core::attention::Indicator::Idle);
+            if cx.orch.arena.contains(&s.id) {
+                div()
+                    .id(SharedString::from(format!("sarena-{}", s.id)))
+                    .flex_none()
+                    .size(t.space(3))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .tooltip(crate::ui::tooltip::text_tooltip(cx.i.t("arena.sidebarTip").into()))
+                    .child(icon("trophy").size(IconSize::Sm).color(t.colors.fg_muted))
+                    .into_any_element()
+            } else {
             match cx.logos.get(&s.id) {
                 Some(l) => session_logo(t, cx.i, st, &s.id, l.clone()),
                 None => session_dot(t, cx.i, st, &s.id),
+            }
             }
         })
         .child(div().flex_1().min_w_0().truncate().child(title.clone()))
@@ -1050,6 +1084,9 @@ impl Render for Sidebar {
                 }
             }
         }
+        if let Some(a) = crate::core::arena::ArenaStore::try_global(cx) {
+            orch.arena = a.read(cx).arenas().iter().map(|x| x.session_id.clone()).collect();
+        }
         let ctx = Ctx { t: &t, i: &i, me: me.clone(), open_menu: self.open_menu.clone(), hovered_row: self.hovered_row.clone(), sel, query, ind, pinned: self.pinned.clone(), order: self.order.clone(), orch, project_names: projects.iter().map(|p| (p.id.clone(), p.name.clone())).collect(), logos };
         let mut projects = projects;
         arrange(&mut projects, |p| p.id.clone(), self.order.get("projects").map(Vec::as_slice).unwrap_or(&[]), |p| self.pinned.contains(&format!("p:{}", p.id)));
@@ -1238,6 +1275,7 @@ impl Render for Sidebar {
                             super::browser::refresh(cx);
                         }))
                         .icon("image"),
+                        entry(i.t("arena.menu"), mkp(|sb, id, n, _, cx| sb.open_arena(id, n, cx))).icon("trophy"),
                         entry(i.t("orch.menu"), mkp(|sb, id, n, _, cx| sb.open_orchestrator(id, n, cx))).icon("bot"),
                         entry(i.t("sb.refresh"), mkp(|sb, id, _, _, cx| sb.store.update(cx, |s, cx| s.refresh(&id, cx)))).icon("refresh"),
                         MenuEntry::Separator,
@@ -1569,5 +1607,6 @@ impl Render for Sidebar {
             .children(dlg)
             .children(self.pstyle.clone())
             .children(self.orch_dlg.clone())
+            .children(self.arena_dlg.clone())
     }
 }

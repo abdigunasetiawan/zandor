@@ -1,0 +1,889 @@
+//! Tampilan Arena (ADR-090) di panel Chat: kepala (judul, biaya, aksi), grid sel peserta (status, langkah terakhir,
+//! metrik, diff, hasil cek, izin/pertanyaan), tabel peringkat, composer "Kirim ke: Semua / peserta", dan dialog
+//! Selesaikan (gabungkan pemenang / simpan semua / buang semua).
+use crate::core::arena::{fmt_cost, fmt_secs, ranking_markdown, Arena, ArenaOutcome, ArenaStatus, ArenaStore, Participant, RankRow};
+use crate::core::chat_store::ChatStore;
+use crate::core::orchestrator::{DelegatedTask, OrchestratorStore, TaskStatus};
+use crate::core::types::PermissionReply;
+use crate::i18n::I18n;
+use crate::theme::{rem, Theme};
+use crate::ui::{
+    banner, button, icon, icon_button, select, surface, BannerTone, ButtonVariant, ControlSize, IconSize, InputSubmit, SurfaceKind, TextInput, ToastInput,
+    ToastTone, Toasts, TypeExt,
+};
+use gpui::{div, prelude::*, AnyElement, App, ClipboardItem, Context, Entity, FontWeight, IntoElement, SharedString, Window};
+use std::collections::HashSet;
+
+struct FinishState {
+    _modal: crate::ui::ModalGuard,
+    choice: SharedString,
+    winner: SharedString,
+    busy: bool,
+    err: Option<String>,
+}
+
+pub struct ArenaView {
+    arena_id: String,
+    input: Entity<TextInput>,
+    /// Sasaran composer: kosong = semua peserta, atau id peserta.
+    target: SharedString,
+    width: f32,
+    finish: Option<FinishState>,
+    /// Peserta yang keluaran ceknya dibuka.
+    open_output: HashSet<String>,
+    ticking: bool,
+    sending: bool,
+    /// Kolom ubah perintah cek (terbuka dari kepala Arena).
+    check_edit: Option<Entity<TextInput>>,
+}
+
+fn now_ms() -> f64 {
+    crate::core::projects::now_ms()
+}
+
+fn fmt_tokens(n: f64) -> String {
+    if n >= 1_000_000. {
+        format!("{:.1}M", n / 1_000_000.)
+    } else if n >= 1_000. {
+        format!("{:.1}k", n / 1_000.)
+    } else {
+        format!("{}", n as u64)
+    }
+}
+
+fn open_session(key: String, sid: String, cx: &mut App) {
+    crate::core::projects::ProjectStore::global(cx).update(cx, |s, cx| s.select(Some(key), Some(sid), cx));
+}
+
+fn toast(tone: ToastTone, title: String, desc: Option<String>, cx: &mut App) {
+    Toasts::show(ToastInput { title: title.into(), description: desc.filter(|d| !d.trim().is_empty()).map(Into::into), tone, timeout_ms: None, action: None }, cx);
+}
+
+/// Status tampilan peserta (gabungan status tugas dan keadaan pendaftaran).
+fn cell_status(p: &Participant, task: Option<&DelegatedTask>) -> TaskStatus {
+    match task {
+        Some(t) => t.status,
+        None if p.error.is_some() => TaskStatus::Failed,
+        None => TaskStatus::Pending,
+    }
+}
+
+impl ArenaView {
+    pub fn new(arena_id: String, cx: &mut Context<Self>) -> Self {
+        let i = cx.global::<I18n>().clone();
+        let input = cx.new(|cx| {
+            let mut ti = TextInput::new(cx, i.t("arena.composer.ph"));
+            ti.multiline = true;
+            ti.wrap = true;
+            ti
+        });
+        cx.subscribe(&input, |s, _, e: &InputSubmit, cx| s.send(e.0.to_string(), cx)).detach();
+        cx.observe(&input, |_, _, cx| cx.notify()).detach();
+        cx.observe(&ArenaStore::global(cx), |_, _, cx| cx.notify()).detach();
+        if let Some(o) = OrchestratorStore::try_global(cx) {
+            cx.observe(&o, |_, _, cx| cx.notify()).detach();
+        }
+        cx.observe(&ChatStore::global(cx), |_, _, cx| cx.notify()).detach();
+        Self { arena_id, input, target: "".into(), width: 0., finish: None, open_output: HashSet::new(), ticking: false, sending: false, check_edit: None }
+    }
+
+    pub fn arena_id(&self) -> &str {
+        &self.arena_id
+    }
+
+    /// Fokus kolom composer Arena.
+    pub fn focus_handle(&self, cx: &App) -> gpui::FocusHandle {
+        gpui::Focusable::focus_handle(self.input.read(cx), cx)
+    }
+
+    pub fn focus(&self, w: &mut Window, cx: &mut App) {
+        let fh = self.focus_handle(cx);
+        fh.focus(w, cx);
+    }
+
+    fn send(&mut self, text: String, cx: &mut Context<Self>) {
+        let text = text.trim().to_string();
+        if text.is_empty() || self.sending {
+            return;
+        }
+        let i = cx.global::<I18n>().clone();
+        let store = ArenaStore::global(cx);
+        let aid = self.arena_id.clone();
+        if self.target.is_empty() {
+            self.sending = true;
+            let task = store.update(cx, |a, cx| a.broadcast(&aid, text, cx));
+            self.input.update(cx, |inp, cx| inp.set_text("", cx));
+            cx.spawn(async move |this, cx| {
+                let errs = task.await;
+                this.update(cx, |s, cx| {
+                    s.sending = false;
+                    if !errs.is_empty() {
+                        toast(ToastTone::Danger, i.t("arena.err.send"), Some(errs.join("\n")), cx);
+                    }
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
+        } else {
+            let pid = self.target.to_string();
+            match store.update(cx, |a, cx| a.send_one(&aid, &pid, text, cx)) {
+                Ok(()) => self.input.update(cx, |inp, cx| inp.set_text("", cx)),
+                Err(e) => toast(ToastTone::Danger, i.t("arena.err.send"), Some(e), cx),
+            }
+        }
+        cx.notify();
+    }
+
+    fn edit_check(&mut self, current: &str, w: &mut Window, cx: &mut Context<Self>) {
+        let ph = cx.global::<I18n>().t("arena.new.checkPh");
+        let v = current.to_string();
+        let e = cx.new(|cx| {
+            let mut ti = TextInput::new(cx, ph);
+            ti.set_text(v, cx);
+            ti
+        });
+        cx.subscribe(&e, |s, _, _: &InputSubmit, cx| s.save_check(cx)).detach();
+        let fh = gpui::Focusable::focus_handle(e.read(cx), cx);
+        fh.focus(w, cx);
+        self.check_edit = Some(e);
+        cx.notify();
+    }
+
+    fn save_check(&mut self, cx: &mut Context<Self>) {
+        let Some(e) = self.check_edit.take() else { return };
+        let cmd = e.read(cx).text().to_string();
+        let aid = self.arena_id.clone();
+        ArenaStore::global(cx).update(cx, |a, cx| a.set_check_command(&aid, cmd, cx));
+        cx.notify();
+    }
+
+    fn ensure_tick(&mut self, active: bool, cx: &mut Context<Self>) {
+        if !active || self.ticking {
+            return;
+        }
+        self.ticking = true;
+        let aid = self.arena_id.clone();
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+            let go = this.update(cx, |s, cx| {
+                let active = ArenaStore::global(cx).read(cx).any_active(&aid, cx);
+                if !active {
+                    s.ticking = false;
+                }
+                cx.notify();
+                active
+            });
+            if !matches!(go, Ok(true)) {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    fn open_finish(&mut self, arena: &Arena, cx: &mut Context<Self>) {
+        let rows = ArenaStore::global(cx).read(cx).ranking(&arena.id, cx);
+        let winner = rows.iter().find(|r| r.status == TaskStatus::Done).or(rows.first()).map(|r| r.participant_id.clone()).unwrap_or_default();
+        self.finish = Some(FinishState { _modal: crate::ui::ModalGuard::new(), choice: "merge".into(), winner: winner.into(), busy: false, err: None });
+        cx.notify();
+        super::browser::refresh(cx);
+    }
+
+    fn close_finish(&mut self, cx: &mut Context<Self>) {
+        self.finish = None;
+        cx.notify();
+        super::browser::refresh(cx);
+    }
+
+    fn run_finish(&mut self, cx: &mut Context<Self>) {
+        let Some(f) = self.finish.as_mut() else { return };
+        if f.busy {
+            return;
+        }
+        let outcome = match f.choice.as_ref() {
+            "merge" => ArenaOutcome::Merged { participant: f.winner.to_string() },
+            "discard" => ArenaOutcome::Discarded,
+            _ => ArenaOutcome::Kept,
+        };
+        f.busy = true;
+        f.err = None;
+        let aid = self.arena_id.clone();
+        let task = ArenaStore::global(cx).update(cx, |a, cx| a.finish(&aid, outcome, cx));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            this.update(cx, |s, cx| {
+                let i = cx.global::<I18n>().clone();
+                match r {
+                    Ok(note) => {
+                        s.close_finish(cx);
+                        toast(ToastTone::Success, i.t("arena.finish.done"), Some(note), cx);
+                    }
+                    Err(e) => {
+                        if let Some(f) = s.finish.as_mut() {
+                            f.busy = false;
+                            f.err = Some(e);
+                        }
+                        cx.notify();
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Setujui (atau tolak) semua izin yang menunggu di seluruh peserta.
+    fn reply_all(&mut self, arena: &Arena, reply: PermissionReply, cx: &mut Context<Self>) {
+        let chat = ChatStore::global(cx);
+        let mut items = vec![];
+        for p in &arena.participants {
+            let Some(sid) = &p.child_session_id else { continue };
+            if let Some(st) = chat.read(cx).sessions.get(sid) {
+                for r in &st.permissions {
+                    items.push((sid.clone(), r.id.clone()));
+                }
+            }
+        }
+        chat.update(cx, |c, cx| {
+            for (sid, rid) in items {
+                c.reply_permission(&sid, &rid, reply, cx);
+            }
+        });
+    }
+
+    fn status_text(i: &I18n, p: &Participant, task: Option<&DelegatedTask>, arena: &Arena, starting: bool) -> String {
+        if let Some(e) = &p.error {
+            return e.clone();
+        }
+        match task {
+            None if starting => i.t("arena.cell.registering"),
+            None if arena.status == ArenaStatus::Draft => i.t("arena.cell.waitingPrompt"),
+            None => i.t("arena.cell.notRegistered"),
+            Some(t) if p.budget_stopped && t.status == TaskStatus::Cancelled => i.t("arena.cell.budgetStopped"),
+            Some(t) => i.t(&format!("orch.status.{}", t.status.as_str())),
+        }
+    }
+
+    fn cell(&self, t: &Theme, i: &I18n, arena: &Arena, p: &Participant, cx: &mut Context<Self>) -> AnyElement {
+        let store = ArenaStore::global(cx);
+        let orch = OrchestratorStore::try_global(cx);
+        let task = p.task_id.as_ref().and_then(|tid| orch.as_ref().and_then(|o| o.read(cx).task_by_id(tid)));
+        let status = cell_status(p, task.as_ref());
+        let starting = store.read(cx).is_starting(&arena.id);
+        let evaluating = store.read(cx).is_evaluating(&arena.id, &p.id);
+        let metrics = ArenaStore::metrics(p, cx).unwrap_or_default();
+        let (perms, questions) = p
+            .child_session_id
+            .as_ref()
+            .and_then(|sid| ChatStore::global(cx).read(cx).sessions.get(sid).map(|st| (st.permissions.clone(), st.questions.clone())))
+            .unwrap_or_default();
+        let running = status == TaskStatus::Running;
+        let logo = super::widgets::model_logo_sized(t, cx, Some(&p.provider_id), Some(&p.model_id), &p.provider_name, running, &format!("arl-{}", p.id), rem::ICON_MD);
+        let engine = super::arena_dialog::engine_label(i, &p.provider_id, &p.provider_name);
+        let head = div()
+            .flex()
+            .items_center()
+            .gap(t.space(2))
+            .min_w_0()
+            .child(logo)
+            .child(div().flex_1().min_w_0().flex().items_baseline().gap(t.space(2)).child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(p.display_name())).child(div().flex_none().small(t).text_color(t.colors.fg_muted).child(engine)))
+            .when(p.assisted, |d| {
+                d.child(
+                    div()
+                        .id(SharedString::from(format!("arc-as-{}", p.id)))
+                        .flex_none()
+                        .px(t.space(2))
+                        .rounded_full()
+                        .bg(t.colors.hover)
+                        .small(t)
+                        .text_color(t.colors.fg_muted)
+                        .tooltip(crate::ui::tooltip::text_tooltip(i.t("arena.cell.assistedTip").into()))
+                        .child(i.t("arena.cell.assisted")),
+                )
+            })
+            .child(super::sidebar::task_dot(t, i, status, &format!("arc-{}-{}", arena.id, p.id)));
+        // Langkah terakhir (atau status bila belum ada aktivitas).
+        let (step_icon, step_text) = match (&metrics.last_step, status.is_active()) {
+            (Some(s), _) => (metrics.last_step_icon, s.clone()),
+            (None, true) if metrics.last_step_icon == "brain" => ("brain", i.t("arena.cell.thinking")),
+            _ => ("info", Self::status_text(i, p, task.as_ref(), arena, starting)),
+        };
+        let step_color = if p.error.is_some() || task.as_ref().is_some_and(|t| t.status == TaskStatus::Failed) { t.colors.danger } else { t.colors.fg_muted };
+        let err_text = task.as_ref().and_then(|t| t.error.clone());
+        let step = div()
+            .flex()
+            .items_center()
+            .gap(t.space(2))
+            .min_w_0()
+            .small(t)
+            .text_color(step_color)
+            .child(icon(step_icon).size(IconSize::Sm).color(step_color))
+            .child(div().flex_1().min_w_0().truncate().child(step_text));
+        // Metrik: waktu · giliran · token · biaya.
+        let secs = task.as_ref().map(|t| ((t.finished_at.unwrap_or_else(now_ms) - t.created_at).max(0.) / 1000.) as u64);
+        let mut metric_parts: Vec<String> = vec![];
+        if let Some(s) = secs {
+            metric_parts.push(fmt_secs(s));
+        }
+        if metrics.turns > 0 {
+            metric_parts.push(i.tp("arena.cell.turns", &[("n", &metrics.turns.to_string())]));
+        }
+        if metrics.tokens > 0. {
+            metric_parts.push(i.tp("arena.cell.tokens", &[("n", &fmt_tokens(metrics.tokens))]));
+        }
+        if let Some(c) = metrics.cost {
+            metric_parts.push(fmt_cost(c));
+        }
+        let metrics_row = (!metric_parts.is_empty()).then(|| div().small(t).font_family(t.font_code.clone()).text_color(t.colors.fg_subtle).truncate().child(metric_parts.join(" · ")));
+        // Diff + hasil cek.
+        let diff = p.diff.as_ref().map(|d| {
+            div()
+                .flex()
+                .items_center()
+                .gap(t.space(1))
+                .small(t)
+                .font_family(t.font_code.clone())
+                .child(icon("diff").size(IconSize::Sm).color(t.colors.fg_muted))
+                .child(div().text_color(t.colors.success).child(format!("+{}", d.added)))
+                .child(div().text_color(t.colors.danger).child(format!("−{}", d.removed)))
+                .child(div().text_color(t.colors.fg_muted).child(i.tp("arena.cell.files", &[("n", &d.files.to_string())])))
+        });
+        let output_open = self.open_output.contains(&p.id);
+        let check_chip = if evaluating {
+            Some(div().flex().items_center().gap(t.space(1)).small(t).text_color(t.colors.fg_muted).child(crate::ui::spinner(IconSize::Sm)).child(i.t(if arena.check_command.is_empty() { "arena.cell.measuring" } else { "arena.cell.checking" })).into_any_element())
+        } else {
+            p.check.as_ref().map(|c| {
+                let (label, color) = if c.ok { (i.t("arena.cell.checkOk"), t.colors.success) } else if c.timed_out { (i.t("arena.cell.checkTimeout"), t.colors.warning) } else { (i.t("arena.cell.checkFail"), t.colors.danger) };
+                let pid = p.id.clone();
+                div()
+                    .id(SharedString::from(format!("arc-ck-{}", p.id)))
+                    .flex()
+                    .items_center()
+                    .gap(t.space(1))
+                    .px(t.space(2))
+                    .rounded_full()
+                    .bg(t.colors.hover)
+                    .cursor_pointer()
+                    .small(t)
+                    .text_color(color)
+                    .tooltip(crate::ui::tooltip::text_tooltip(format!("{} · {}", arena.check_command, c.summary).into()))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if !s.open_output.remove(&pid) {
+                            s.open_output.insert(pid.clone());
+                        }
+                        cx.notify();
+                    }))
+                    .child(icon(if c.ok { "check" } else { "triangle_alert" }).size(IconSize::Sm).color(color))
+                    .child(label)
+                    .child(icon(if output_open { "chevron_down" } else { "chevron_right" }).size(IconSize::Sm).color(t.colors.fg_muted))
+                    .into_any_element()
+            })
+        };
+        let evidence = (diff.is_some() || check_chip.is_some()).then(|| div().flex().flex_wrap().items_center().gap(t.space(3)).children(diff).children(check_chip));
+        let output = (output_open).then(|| p.check.as_ref()).flatten().map(|c| {
+            surface(t, SurfaceKind::Inset)
+                .id(SharedString::from(format!("arc-out-{}", p.id)))
+                .max_h(t.rem(12.))
+                .overflow_y_scroll()
+                .p(t.space(2))
+                .small(t)
+                .font_family(t.font_code.clone())
+                .text_color(t.colors.fg_muted)
+                .child(if c.output.trim().is_empty() { c.summary.clone() } else { c.output.clone() })
+        });
+        // Izin & pertanyaan yang menunggu.
+        let perm_card = perms.first().cloned().map(|r| {
+            let sid = r.session_id.clone();
+            let (s1, s2, rid1, rid2) = (sid.clone(), sid, r.id.clone(), r.id.clone());
+            let what = if r.patterns.is_empty() { r.permission.clone() } else { format!("{} · {}", r.permission, r.patterns.join(", ")) };
+            surface(t, SurfaceKind::Inset)
+                .flex()
+                .flex_col()
+                .gap(t.space(2))
+                .p(t.space(2))
+                .child(div().flex().items_center().gap(t.space(2)).small(t).child(icon("shield").size(IconSize::Sm).color(t.colors.warning)).child(div().flex_1().min_w_0().font_weight(FontWeight::MEDIUM).child(i.tp("arena.cell.permission", &[("n", &perms.len().to_string())]))))
+                .child(div().small(t).font_family(t.font_code.clone()).text_color(t.colors.fg_muted).truncate().child(what))
+                .child(
+                    div()
+                        .flex()
+                        .gap(t.space(2))
+                        .child(button(SharedString::from(format!("arc-allow-{}", p.id))).label(i.t("arena.cell.allow")).size(ControlSize::Sm).variant(ButtonVariant::Solid).on_click(move |_, _, cx| {
+                            ChatStore::global(cx).update(cx, |c, cx| c.reply_permission(&s1, &rid1, PermissionReply::Once, cx));
+                        }))
+                        .child(button(SharedString::from(format!("arc-deny-{}", p.id))).label(i.t("arena.cell.deny")).size(ControlSize::Sm).on_click(move |_, _, cx| {
+                            ChatStore::global(cx).update(cx, |c, cx| c.reply_permission(&s2, &rid2, PermissionReply::Reject, cx));
+                        })),
+                )
+        });
+        let q_card = (perms.is_empty()).then(|| questions.first().cloned()).flatten().map(|q| {
+            let text = q.questions.first().map(|x| x.question.clone()).unwrap_or_default();
+            let (k, s) = (arena.project_id.clone(), q.session_id.clone());
+            surface(t, SurfaceKind::Inset)
+                .flex()
+                .items_center()
+                .gap(t.space(2))
+                .p(t.space(2))
+                .child(icon("chat").size(IconSize::Sm).color(t.colors.warning))
+                .child(div().flex_1().min_w_0().small(t).truncate().child(i.tp("arena.cell.question", &[("q", &text)])))
+                .child(button(SharedString::from(format!("arc-ans-{}", p.id))).label(i.t("arena.cell.answer")).size(ControlSize::Sm).on_click(move |_, _, cx| open_session(k.clone(), s.clone(), cx)))
+        });
+        let err_line = err_text.filter(|_| status == TaskStatus::Failed).map(|e| div().small(t).text_color(t.colors.danger).max_h(t.rem(4.)).overflow_hidden().child(e));
+        // Aksi.
+        let mut actions = div().flex().flex_wrap().items_center().gap(t.space(1));
+        if let Some(sid) = p.child_session_id.clone() {
+            let k = arena.project_id.clone();
+            actions = actions.child(button(SharedString::from(format!("arc-open-{}", p.id))).label(i.t("arena.cell.open")).leading_icon("external_link").size(ControlSize::Sm).variant(ButtonVariant::Ghost).on_click(move |_, _, cx| open_session(k.clone(), sid.clone(), cx)));
+        }
+        if p.task_id.is_some() && arena.status != ArenaStatus::Finished {
+            let pid: SharedString = p.id.clone().into();
+            let me = cx.entity().downgrade();
+            actions = actions.child(
+                button(SharedString::from(format!("arc-to-{}", p.id)))
+                    .label(i.t("arena.cell.sendHere"))
+                    .leading_icon("arrow_up")
+                    .size(ControlSize::Sm)
+                    .variant(ButtonVariant::Ghost)
+                    .pressed(self.target == pid)
+                    .on_click(move |_, w, cx| {
+                        let pid = pid.clone();
+                        me.update(cx, |s, cx| {
+                            s.target = if s.target == pid { "".into() } else { pid };
+                            s.focus(w, cx);
+                            cx.notify();
+                        })
+                        .ok();
+                    }),
+            );
+        }
+        if task.as_ref().is_some_and(|t| t.status.is_active()) {
+            let (aid, pid) = (arena.id.clone(), p.id.clone());
+            actions = actions.child(icon_button(SharedString::from(format!("arc-stop-{}", p.id)), "stop", i.t("arena.cell.stop")).size(ControlSize::Sm).variant(ButtonVariant::Ghost).on_click(move |_, _, cx| {
+                ArenaStore::global(cx).update(cx, |a, cx| a.stop(&aid, Some(&pid), cx));
+            }));
+        }
+        if task.as_ref().is_some_and(|t| t.status.is_terminal() && t.worktree.is_some()) && !evaluating && arena.status != ArenaStatus::Finished {
+            let (aid, pid) = (arena.id.clone(), p.id.clone());
+            actions = actions.child(icon_button(SharedString::from(format!("arc-re-{}", p.id)), "refresh", i.t("arena.cell.recheck")).size(ControlSize::Sm).variant(ButtonVariant::Ghost).on_click(move |_, _, cx| {
+                ArenaStore::global(cx).update(cx, |a, cx| a.rerun_check(&aid, &pid, cx));
+            }));
+        }
+        surface(t, SurfaceKind::Chrome)
+            .id(SharedString::from(format!("arc-cell-{}", p.id)))
+            .flex()
+            .flex_col()
+            .gap(t.space(2))
+            .p(t.space(3))
+            .min_w_0()
+            .min_h(t.rem(9.))
+            .when(self.target.as_ref() == p.id, |d| d.bg(t.colors.active))
+            .child(head)
+            .child(step)
+            .children(metrics_row)
+            .children(evidence)
+            .children(output)
+            .children(perm_card)
+            .children(q_card)
+            .children(err_line)
+            .child(div().flex_1())
+            .child(actions)
+            .into_any_element()
+    }
+
+    fn ranking_table(&self, t: &Theme, i: &I18n, arena: &Arena, rows: &[RankRow]) -> AnyElement {
+        let md = ranking_markdown(&arena.title, rows);
+        let head = div()
+            .flex()
+            .items_center()
+            .gap(t.space(2))
+            .mt(t.space(5))
+            .mb(t.space(2))
+            .px(t.space(1))
+            .child(div().flex_1().flex().flex_col().gap(t.rem(0.125)).child(div().typo(t, crate::theme::H3).child(i.t("arena.rank.title"))).child(div().small(t).text_color(t.colors.fg_muted).child(i.t("arena.rank.desc"))))
+            .child(button("arena-copy-md").label(i.t("arena.rank.copy")).leading_icon("copy").variant(ButtonVariant::Ghost).on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(md.clone()));
+                let i = cx.global::<I18n>().clone();
+                toast(ToastTone::Success, i.t("arena.rank.copied"), None, cx);
+            }));
+        let col = |w: f32, right: bool| div().flex_none().w(t.rem(w)).when(right, |d| d.text_right());
+        let header = div()
+            .flex()
+            .items_center()
+            .gap(t.space(3))
+            .px(t.space(4))
+            .py(t.space(2))
+            .typo(t, crate::theme::LABEL)
+            .text_color(t.colors.fg_muted)
+            .child(col(1.25, false).child("#"))
+            .child(div().flex_1().min_w_0().child(i.t("arena.rank.model")))
+            .child(col(5.5, false).child(i.t("arena.rank.check")))
+            .child(col(4.5, true).child(i.t("arena.rank.green")))
+            .child(col(4.5, true).child(i.t("arena.rank.work")))
+            .child(col(3.5, true).child(i.t("arena.rank.turns")))
+            .child(col(4.5, true).child(i.t("arena.rank.cost")))
+            .child(col(6.5, true).child(i.t("arena.rank.diff")));
+        let mut list: Vec<AnyElement> = vec![header.into_any_element()];
+        for (n, r) in rows.iter().enumerate() {
+            let (check, color) = match r.check_ok {
+                Some(true) => (i.t("arena.cell.checkOk"), t.colors.success),
+                Some(false) => (i.t("arena.cell.checkFail"), t.colors.danger),
+                None => (i.t(&format!("orch.status.{}", r.status.as_str())), t.colors.fg_muted),
+            };
+            let name = if r.assisted { format!("{} · {}", r.name, i.t("arena.cell.assisted")) } else { r.name.clone() };
+            let diff = r.diff.as_ref().map(|d| format!("+{} −{}", d.added, d.removed)).unwrap_or_else(|| "—".into());
+            list.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(t.space(3))
+                    .px(t.space(4))
+                    .py(t.space(2))
+                    .child(col(1.25, false).font_family(t.font_code.clone()).text_color(t.colors.fg_muted).child((n + 1).to_string()))
+                    .child(div().flex_1().min_w_0().flex().items_baseline().gap(t.space(2)).child(div().min_w_0().truncate().child(name)).child(div().flex_none().small(t).text_color(t.colors.fg_muted).child(r.provider.clone())))
+                    .child(col(5.5, false).truncate().text_color(color).child(check))
+                    .child(col(4.5, true).font_family(t.font_code.clone()).child(r.green_secs.map(fmt_secs).unwrap_or_else(|| "—".into())))
+                    .child(col(4.5, true).font_family(t.font_code.clone()).child(fmt_secs(r.work_secs)))
+                    .child(col(3.5, true).font_family(t.font_code.clone()).child(r.turns.to_string()))
+                    .child(col(4.5, true).font_family(t.font_code.clone()).child(r.cost.map(fmt_cost).unwrap_or_else(|| "—".into())))
+                    .child(col(6.5, true).font_family(t.font_code.clone()).child(diff))
+                    .into_any_element(),
+            );
+        }
+        div().flex().flex_col().child(head).child(crate::ui::settings_group(t, "", None, list)).into_any_element()
+    }
+
+    fn finish_dialog(&self, t: &Theme, i: &I18n, arena: &Arena, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let f = self.finish.as_ref()?;
+        let me = cx.entity().downgrade();
+        let candidates: Vec<(SharedString, SharedString)> = arena
+            .participants
+            .iter()
+            .filter(|p| p.task_id.is_some())
+            .map(|p| (SharedString::from(p.id.clone()), SharedString::from(p.display_name())))
+            .collect();
+        let choices: Vec<(SharedString, SharedString)> = vec![
+            ("merge".into(), i.t("arena.finish.merge").into()),
+            ("keep".into(), i.t("arena.finish.keep").into()),
+            ("discard".into(), i.t("arena.finish.discard").into()),
+        ];
+        let descs: std::collections::HashMap<String, String> =
+            ["merge", "keep", "discard"].iter().map(|k| (k.to_string(), i.t(&format!("arena.finish.{k}Desc")))).collect();
+        let choice_sel = select("arena-fin-choice", choices, f.choice.clone())
+            .descriptions(move |v| descs.get(v).map(|s| SharedString::from(s.clone())))
+            .on_change({
+                let me = me.clone();
+                move |v, _, cx| {
+                    me.update(cx, |s, cx| {
+                        if let Some(f) = s.finish.as_mut() {
+                            f.choice = v;
+                            f.err = None;
+                        }
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            });
+        let mut rows = vec![crate::ui::settings_row(t, i.t("arena.finish.action"), Some(i.t(&format!("arena.finish.{}Desc", f.choice)).into()), div().w(t.rem(13.)).child(choice_sel), None)];
+        if f.choice.as_ref() == "merge" {
+            let me = me.clone();
+            let win = select("arena-fin-winner", candidates, f.winner.clone()).on_change(move |v, _, cx| {
+                me.update(cx, |s, cx| {
+                    if let Some(f) = s.finish.as_mut() {
+                        f.winner = v;
+                    }
+                    cx.notify();
+                })
+                .ok();
+            });
+            rows.push(crate::ui::settings_row(t, i.t("arena.finish.winner"), Some(i.t("arena.finish.winnerDesc").into()), div().w(t.rem(13.)).child(win), None));
+        }
+        let danger = f.choice.as_ref() != "keep";
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(t.space(3))
+            .child(crate::ui::settings_group(t, "", None, rows))
+            .when(danger, |d| d.child(banner(BannerTone::Warning, i.t("arena.finish.warnTitle")).description(i.t(if f.choice.as_ref() == "merge" { "arena.finish.warnMerge" } else { "arena.finish.warnDiscard" })).icon("triangle_alert")))
+            .children(f.err.clone().map(|e| div().small(t).text_color(t.colors.danger).child(e)));
+        Some(
+            crate::ui::dialog(i.t("arena.finish.title"))
+                .description(i.t("arena.finish.desc"))
+                .width_rem(rem::SPACE[7] * 11.)
+                .on_dismiss(cx.listener(|s, _, _, cx| s.close_finish(cx)))
+                .child(body)
+                .footer(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap(t.space(2))
+                        .child(button("arena-fin-cancel").label(i.t("ui.cancel")).on_click(cx.listener(|s, _, _, cx| s.close_finish(cx))))
+                        .child(
+                            button("arena-fin-go")
+                                .variant(if f.choice.as_ref() == "discard" { ButtonVariant::Danger } else { ButtonVariant::Solid })
+                                .label(i.t("arena.finish.go"))
+                                .loading(f.busy)
+                                .disabled(f.busy || (f.choice.as_ref() == "merge" && f.winner.is_empty()))
+                                .on_click(cx.listener(|s, _, _, cx| s.run_finish(cx))),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+impl Render for ArenaView {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = cx.global::<Theme>().clone();
+        let i = cx.global::<I18n>().clone();
+        let store = ArenaStore::global(cx);
+        let Some(arena) = store.read(cx).arena(&self.arena_id).cloned() else {
+            return div().size_full().child(crate::ui::empty_state("trophy", i.t("arena.missing.title"), i.t("arena.missing.body"))).into_any_element();
+        };
+        // Riwayat sesi peserta dimuat (di luar render) agar metrik & langkah terakhir tersedia.
+        let need_open = {
+            let chat = ChatStore::global(cx);
+            let c = chat.read(cx);
+            arena.participants.iter().any(|p| p.child_session_id.as_ref().is_some_and(|s| !c.sessions.contains_key(s)))
+        };
+        if need_open {
+            let aid = arena.id.clone();
+            cx.defer(move |cx| ArenaStore::global(cx).update(cx, |a, cx| a.ensure_open(&aid, cx)));
+        }
+        let active = store.read(cx).any_active(&arena.id, cx);
+        self.ensure_tick(active, cx);
+        let starting = store.read(cx).is_starting(&arena.id);
+        let finished = arena.status == ArenaStatus::Finished;
+        let (cost, cost_unknown) = store.read(cx).total_cost(&arena.id, cx);
+        let pending_perms: usize = {
+            let chat = ChatStore::global(cx);
+            let c = chat.read(cx);
+            arena.participants.iter().filter_map(|p| p.child_session_id.as_ref()).filter_map(|s| c.sessions.get(s)).map(|s| s.permissions.len()).sum()
+        };
+        // ---- Kepala ----
+        let status_label = match arena.status {
+            ArenaStatus::Draft => i.t("arena.status.draft"),
+            ArenaStatus::Running if active => i.t("arena.status.running"),
+            ArenaStatus::Running => i.t("arena.status.idle"),
+            ArenaStatus::Finished => i.t("arena.status.finished"),
+        };
+        let mut sub = vec![i.tp("arena.head.players", &[("n", &arena.participants.len().to_string())]), status_label];
+        if !arena.check_command.is_empty() {
+            sub.push(i.tp("arena.head.check", &[("cmd", &arena.check_command)]));
+        } else {
+            sub.push(i.t("arena.head.noCheck"));
+        }
+        let cost_text = match arena.budget_usd {
+            Some(b) => i.tp("arena.head.costBudget", &[("cost", &fmt_cost(cost)), ("budget", &fmt_cost(b))]),
+            None => i.tp("arena.head.cost", &[("cost", &fmt_cost(cost))]),
+        };
+        let cost_el = div()
+            .id("arena-cost")
+            .flex_none()
+            .small(&t)
+            .font_family(t.font_code.clone())
+            .text_color(if arena.budget_hit { t.colors.warning } else { t.colors.fg_muted })
+            .when(cost_unknown, |d| d.tooltip(crate::ui::tooltip::text_tooltip(i.t("arena.head.costUnknown").into())))
+            .child(if cost_unknown { format!("{cost_text}*") } else { cost_text });
+        let arena_c = arena.clone();
+        let header = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(t.space(2))
+            .child(icon("trophy").size(IconSize::Md).color(t.colors.fg_muted))
+            .child(div().flex_1().min_w(t.rem(12.)).flex().flex_col().gap(t.rem(0.125)).child(div().typo(&t, crate::theme::H3).truncate().child(arena.title.clone())).child(div().small(&t).text_color(t.colors.fg_muted).truncate().child(sub.join(" · "))))
+            .when(!finished && self.check_edit.is_none(), |d| {
+                let cmd = arena.check_command.clone();
+                d.child(icon_button("arena-edit-check", "edit", i.t("arena.head.editCheck")).size(ControlSize::Sm).variant(ButtonVariant::Ghost).on_click(cx.listener(move |s, _, w, cx| s.edit_check(&cmd, w, cx))))
+            })
+            .child(cost_el)
+            .when(pending_perms > 1, |d| {
+                let a = arena_c.clone();
+                d.child(button("arena-allow-all").label(i.tp("arena.head.allowAll", &[("n", &pending_perms.to_string())])).leading_icon("shield").size(ControlSize::Sm).on_click(cx.listener(move |s, _, _, cx| s.reply_all(&a, PermissionReply::Once, cx))))
+            })
+            .when(active && !starting, |d| {
+                let aid = arena.id.clone();
+                d.child(button("arena-stop-all").label(i.t("arena.head.stopAll")).leading_icon("stop").size(ControlSize::Sm).on_click(move |_, _, cx| {
+                    ArenaStore::global(cx).update(cx, |a, cx| a.stop(&aid, None, cx));
+                }))
+            })
+            .when(arena.status == ArenaStatus::Running && !active, |d| {
+                let a = arena_c.clone();
+                d.child(button("arena-finish").label(i.t("arena.head.finish")).leading_icon("check").size(ControlSize::Sm).variant(ButtonVariant::Solid).on_click(cx.listener(move |s, _, _, cx| s.open_finish(&a, cx))))
+            });
+        // ---- Banner ----
+        let mut banners: Vec<AnyElement> = vec![];
+        if let Some(e) = self.check_edit.clone() {
+            banners.push(
+                crate::ui::settings_group(
+                    &t,
+                    "",
+                    None,
+                    vec![crate::ui::settings_row(
+                        &t,
+                        i.t("arena.new.check"),
+                        Some(i.t("arena.head.editCheckDesc").into()),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(t.space(2))
+                            .child(div().w(t.rem(15.)).child(e))
+                            .child(button("arena-check-cancel").label(i.t("ui.cancel")).match_input().on_click(cx.listener(|s, _, _, cx| {
+                                s.check_edit = None;
+                                cx.notify();
+                            })))
+                            .child(button("arena-check-save").label(i.t("sb.save")).variant(ButtonVariant::Solid).match_input().on_click(cx.listener(|s, _, _, cx| s.save_check(cx)))),
+                        None,
+                    )],
+                ),
+            );
+        }
+        if arena.status == ArenaStatus::Draft {
+            banners.push(banner(BannerTone::Info, i.t("arena.draft.title")).description(i.t("arena.draft.body")).icon("info").into_any_element());
+        }
+        if arena.budget_hit {
+            banners.push(banner(BannerTone::Warning, i.t("arena.budget.title")).description(i.t("arena.budget.body")).icon("triangle_alert").into_any_element());
+        }
+        if let Some(o) = &arena.outcome {
+            let text = match o {
+                ArenaOutcome::Merged { participant } => {
+                    let name = arena.participants.iter().find(|p| &p.id == participant).map(|p| p.display_name()).unwrap_or_default();
+                    i.tp("arena.outcome.merged", &[("name", &name)])
+                }
+                ArenaOutcome::Kept => i.t("arena.outcome.kept"),
+                ArenaOutcome::Discarded => i.t("arena.outcome.discarded"),
+            };
+            banners.push(banner(BannerTone::Success, i.t("arena.outcome.title")).description(text).icon("check").into_any_element());
+        }
+        let prompt_card = arena.first_prompt.clone().map(|p| {
+            surface(&t, SurfaceKind::Inset)
+                .id("arena-prompt")
+                .flex()
+                .gap(t.space(2))
+                .p(t.space(3))
+                .max_h(t.rem(6.))
+                .overflow_y_scroll()
+                .small(&t)
+                .text_color(t.colors.fg_muted)
+                .child(icon("chat").size(IconSize::Sm).color(t.colors.fg_muted))
+                .child(div().flex_1().min_w_0().child(p))
+        });
+        // ---- Grid ----
+        let n = arena.participants.len();
+        let cols = if self.width > 0. && self.width < 560. {
+            1
+        } else if n <= 4 || (self.width > 0. && self.width < 900.) {
+            2
+        } else {
+            3
+        };
+        let mut grid = div().relative().grid().grid_cols(cols as u16).gap(t.space(3)).w_full().child({
+            let me = cx.entity().downgrade();
+            gpui::canvas(
+                move |b, _, cx| {
+                    let w: f32 = b.size.width.into();
+                    let stale = me.read_with(cx, |s, _| (s.width - w).abs() > 1.).unwrap_or(false);
+                    if stale {
+                        let me = me.clone();
+                        cx.defer(move |cx| {
+                            me.update(cx, |s, cx| {
+                                s.width = w;
+                                cx.notify();
+                            })
+                            .ok();
+                        });
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full()
+        });
+        for p in &arena.participants {
+            grid = grid.child(self.cell(&t, &i, &arena, p, cx));
+        }
+        let ranking = (arena.status != ArenaStatus::Draft).then(|| {
+            let rows = store.read(cx).ranking(&arena.id, cx);
+            self.ranking_table(&t, &i, &arena, &rows)
+        });
+        let content = div()
+            .id("arena-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(t.space(3))
+                    .p(t.space(4))
+                    .child(header)
+                    .children(banners)
+                    .children(prompt_card)
+                    .child(grid)
+                    .children(ranking),
+            );
+        // ---- Composer ----
+        let mut targets: Vec<(SharedString, SharedString)> = vec![("".into(), i.t("arena.composer.all").into())];
+        for p in arena.participants.iter().filter(|p| p.task_id.is_some()) {
+            targets.push((p.id.clone().into(), p.display_name().into()));
+        }
+        if !targets.iter().any(|(k, _)| *k == self.target) {
+            self.target = "".into();
+        }
+        let me = cx.entity().downgrade();
+        let target_sel = select("arena-target", targets, self.target.clone())
+            .pill(true)
+            .up(true)
+            .lead_icon(if self.target.is_empty() { "list" } else { "user" })
+            .disabled(finished || arena.status == ArenaStatus::Draft)
+            .on_change(move |v, _, cx| {
+                me.update(cx, |s, cx| {
+                    s.target = v;
+                    cx.notify();
+                })
+                .ok();
+            });
+        let has_text = !self.input.read(cx).text().trim().is_empty();
+        let send_disabled = finished || starting || self.sending || !has_text;
+        let note = if finished {
+            Some(i.t("arena.composer.finished"))
+        } else if !self.target.is_empty() {
+            Some(i.t("arena.composer.assistedNote"))
+        } else if arena.status == ArenaStatus::Draft {
+            Some(i.t("arena.composer.firstNote"))
+        } else {
+            None
+        };
+        let composer = div().w_full().px(t.space(3)).pb(t.space(3)).child(
+            surface(&t, SurfaceKind::Composer)
+                .flex()
+                .flex_col()
+                .gap(t.space(2))
+                .p(t.space(3))
+                .child(self.input.clone())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(t.space(2))
+                        .min_w_0()
+                        .child(target_sel)
+                        .child(div().flex_1().min_w_0().truncate().small(&t).text_color(t.colors.fg_muted).children(note))
+                        .child(
+                            icon_button("arena-send", "arrow_up", i.t("arena.composer.send"))
+                                .variant(ButtonVariant::Solid)
+                                .round(true)
+                                .disabled(send_disabled)
+                                .on_click(cx.listener(|s, _, _, cx| {
+                                    let text = s.input.read(cx).text().to_string();
+                                    s.send(text, cx);
+                                })),
+                        ),
+                ),
+        );
+        let dlg = self.finish_dialog(&t, &i, &arena, cx);
+        let _ = w;
+        div().flex().flex_col().size_full().relative().child(content).child(composer).children(dlg).into_any_element()
+    }
+}

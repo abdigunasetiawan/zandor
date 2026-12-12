@@ -190,6 +190,8 @@ pub struct ChatPanel {
     suggest: project_suggest::SuggestState,
     nav: chat_scrollbar::NavState,
     orch: orch_dock::OrchUiState,
+    /// Tampilan grid Arena (ADR-090) untuk sesi Arena yang sedang dibuka.
+    arena_view: Option<Entity<super::arena_view::ArenaView>>,
 }
 
 impl ChatPanel {
@@ -247,6 +249,16 @@ impl ChatPanel {
         cx.observe(&chat, |_, _, cx| cx.notify()).detach();
         if let Some(o) = crate::core::orchestrator::OrchestratorStore::try_global(cx) {
             cx.observe(&o, |_, _, cx| cx.notify()).detach();
+        }
+        if let Some(a) = crate::core::arena::ArenaStore::try_global(cx) {
+            // Hanya ganti tampilan saat sesi aktif menjadi/berhenti menjadi sesi Arena (grid mengamati sendiri).
+            cx.observe(&a, |s, a, cx| {
+                let is_arena = s.current(cx).is_some_and(|c| a.read(cx).is_arena_session(&c.1));
+                if is_arena != s.arena_view.is_some() {
+                    cx.notify();
+                }
+            })
+            .detach();
         }
         if let Some(q) = crate::core::quota::QuotaStore::try_global(cx) {
             cx.observe(&q, |_, _, cx| cx.notify()).detach();
@@ -463,6 +475,7 @@ impl ChatPanel {
             suggest: Default::default(),
             nav: Default::default(),
             orch: Default::default(),
+            arena_view: None,
         };
         me.sync(cx);
         me
@@ -1435,6 +1448,28 @@ impl Render for ChatPanel {
         let me = cx.entity().downgrade();
         let tabs_bar = self.tabs_bar(&t, i, cx);
         let cur = self.current(cx);
+        // Sesi Arena (ADR-090): area chat diganti grid peserta dengan composer siarnya sendiri.
+        let arena_id = cur.as_ref().and_then(|c| crate::core::arena::ArenaStore::try_global(cx).and_then(|a| a.read(cx).arena_of_session(&c.1).map(|x| x.id.clone())));
+        if let Some(aid) = arena_id {
+            let view = match &self.arena_view {
+                Some(v) if v.read(cx).arena_id() == aid => v.clone(),
+                _ => {
+                    let v = cx.new(|cx| super::arena_view::ArenaView::new(aid.clone(), cx));
+                    self.arena_view = Some(v.clone());
+                    v
+                }
+            };
+            let sid = cur.as_ref().map(|c| c.1.clone());
+            chat_backdrop::on_session(sid.clone(), cx);
+            if self.focused_sid != sid {
+                let fh = view.read(cx).focus_handle(cx);
+                fh.focus(window, cx);
+                super::browser::release_webview_focus();
+                self.focused_sid = sid;
+            }
+            return div().flex().flex_col().size_full().relative().child(tabs_bar).child(div().flex_1().min_h_0().child(view)).into_any_element();
+        }
+        self.arena_view = None;
         // fokus otomatis ke composer saat sesi aktif berganti (mis. sesi baru)
         let cur_id = cur.as_ref().map(|c| c.1.clone());
         chat_backdrop::on_session(cur_id.clone(), cx);

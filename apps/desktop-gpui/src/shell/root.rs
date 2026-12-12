@@ -356,6 +356,21 @@ impl Root {
             "app.memory" => app.update(cx, |a, cx| a.push("/memory", cx)),
             "app.automation" => app.update(cx, |a, cx| a.push("/automation", cx)),
             "app.usage" => app.update(cx, |a, cx| a.push("/usage", cx)),
+            "arena.new" => {
+                // Arena butuh project (worktree git): pakai project yang sedang dipilih di Sidebar.
+                let store = crate::core::projects::ProjectStore::global(cx);
+                let proj = {
+                    let st = store.read(cx);
+                    st.selection.key.clone().filter(|k| k != crate::core::projects::CHAT_KEY).and_then(|k| st.projects.iter().find(|p| p.id == k).map(|p| (p.id.clone(), p.name.clone())))
+                };
+                match proj {
+                    Some((id, name)) => self.sidebar.update(cx, |s, cx| s.open_arena(id, name, cx)),
+                    None => {
+                        let title = cx.global::<crate::i18n::I18n>().t("arena.needProject");
+                        crate::ui::Toasts::show(crate::ui::ToastInput { tone: crate::ui::ToastTone::Warning, ..crate::ui::ToastInput::new(title) }, cx);
+                    }
+                }
+            }
             "app.appearance" => app.update(cx, |a, cx| a.push("/appearance", cx)),
             "app.restart" => {
                 // Jalankan salinan baru (menunggu mutex satu-instance lepas), lalu keluar dengan alur tutup normal.
