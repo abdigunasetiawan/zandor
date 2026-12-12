@@ -276,11 +276,12 @@ impl ChatState {
 
 fn todos_from_part(p: &MessagePart) -> Option<Vec<Todo>> {
     let PartKind::Tool { tool, state, .. } = &p.kind else { return None };
-    if tool.to_lowercase() != "todowrite" || state.status == ToolStatus::Pending {
+    if state.input.is_empty() {
         return None;
     }
-    let t = to_todos(state.input.get("todos"));
-    (!t.is_empty()).then_some(t)
+    // Nama tool ACP generik ("tool"): pakai judulnya (mis. "write_todos").
+    let name = if tool == "tool" { state.title.as_deref().unwrap_or(tool) } else { tool };
+    todo_call(name, &state.input).filter(|t| !t.is_empty())
 }
 
 /// Teks gabungan pesan (part teks non-sintetis).

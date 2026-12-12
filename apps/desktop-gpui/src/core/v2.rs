@@ -420,10 +420,9 @@ pub fn todos_from(list: &[ChatMessage]) -> Vec<Todo> {
     for m in list.iter().rev() {
         for p in m.parts.iter().rev() {
             if let PartKind::Tool { tool, state, .. } = &p.kind
-                && tool == "todowrite"
-                && let Some(t) = state.input.get("todos")
+                && let Some(t) = todo_call(if tool == "tool" { state.title.as_deref().unwrap_or(tool) } else { tool }, &state.input)
             {
-                return to_todos(Some(t));
+                return t;
             }
         }
     }

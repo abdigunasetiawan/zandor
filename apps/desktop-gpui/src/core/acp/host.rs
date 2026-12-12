@@ -2189,6 +2189,17 @@ impl AcpHost {
                 }
                 let fresh = s.turn.as_ref().is_some_and(|t| !t.tools.contains_key(call));
                 if let Some(p) = Self::upsert_tool(s, &zsid, call, upd).and_then(|p| to_part(Some(&p))) {
+                    // Agent tanpa pesan `plan` (mis. Antigravity `write_todos`) tetap mengisi panel Tugas langsung dari
+                    // pemanggilan tool todo-nya, tiap kali input tool tiba — bukan menunggu giliran selesai.
+                    if let PartKind::Tool { tool, state, .. } = &p.kind {
+                        let name = if tool == "tool" { state.title.as_deref().unwrap_or(tool) } else { tool.as_str() };
+                        if let Some(todos) = todo_call(name, &state.input) {
+                            if let Some(raw) = ["todos", "plan", "steps", "tasks", "items"].iter().find_map(|k| state.input.get(*k).and_then(Value::as_array)) {
+                                s.todos = Some(raw.clone());
+                            }
+                            events.push(EngineEvent::TodoUpdated { session_id: zsid.clone(), todos });
+                        }
+                    }
                     events.push(EngineEvent::PartUpdated(p));
                 }
                 if fresh {

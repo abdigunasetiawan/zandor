@@ -488,15 +488,29 @@ pub fn to_question(raw: &Value) -> Option<QuestionRequest> {
     Some(QuestionRequest { id, session_id, questions, tool: tool_ref(o) })
 }
 
+/// Daftar tugas dari pemanggilan tool todo apa pun: `todowrite` (opencode/Claude), `write_todos` (Gemini),
+/// `update_plan` (Codex), `todo_write`, tool MCP `zandor_todowrite`, dll. `name` = nama/judul tool. Array diambil dari
+/// `todos`, atau `plan`/`steps`/`tasks`/`items` bila namanya memang tool todo. `None` = bukan tool todo.
+pub fn todo_call(name: &str, input: &Obj) -> Option<Vec<Todo>> {
+    let n = name.to_ascii_lowercase();
+    let named = n.contains("todo") || n.contains("update_plan") || n.contains("update_steps") || n.contains("taskcreate") || n.contains("taskupdate");
+    let keys: &[&str] = if named { &["todos", "plan", "steps", "tasks", "items"] } else { &["todos"] };
+    let raw = keys.iter().find_map(|k| input.get(*k).filter(|v| v.is_array()))?;
+    // `todos: []` sah (daftar dikosongkan) hanya untuk tool yang memang bernama todo.
+    let t = to_todos(Some(raw));
+    (named || !t.is_empty()).then_some(t)
+}
+
 pub fn to_todos(raw: Option<&Value>) -> Vec<Todo> {
     let mut out = Vec::new();
     for t in raw.and_then(Value::as_array).into_iter().flatten() {
         let Some(t) = t.as_object() else { continue };
-        let Some(content) = ne(t, "content") else { continue };
-        let status = match t.get("status").and_then(Value::as_str) {
-            Some("in_progress") => TodoStatus::InProgress,
-            Some("completed") => TodoStatus::Completed,
-            Some("cancelled") => TodoStatus::Cancelled,
+        // `content` (opencode/ACP plan), `description` (Gemini `write_todos`), `step` (Codex `update_plan`), dll.
+        let Some(content) = ["content", "description", "step", "title", "text", "task"].iter().find_map(|k| ne(t, k)) else { continue };
+        let status = match t.get("status").and_then(Value::as_str).map(|s| s.to_ascii_lowercase().replace(['-', ' '], "_")).as_deref() {
+            Some("in_progress" | "inprogress" | "active" | "running" | "doing") => TodoStatus::InProgress,
+            Some("completed" | "complete" | "done" | "finished") => TodoStatus::Completed,
+            Some("cancelled" | "canceled" | "skipped") => TodoStatus::Cancelled,
             _ => TodoStatus::Pending,
         };
         let priority = match t.get("priority").and_then(Value::as_str) {
@@ -594,6 +608,21 @@ pub fn to_engine_event(raw: &Value) -> Option<EngineEvent> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn todo_dari_berbagai_agent() {
+        let o = |v: Value| v.as_object().unwrap().clone();
+        // Gemini `write_todos`: kunci `description`, status `in_progress`.
+        let g = todo_call("write_todos", &o(serde_json::json!({"todos":[{"description":"A","status":"in_progress"},{"description":"B","status":"pending"}]}))).unwrap();
+        assert_eq!((g[0].content.as_str(), g[0].status), ("A", TodoStatus::InProgress));
+        // Codex `update_plan`: kunci `plan` + `step`.
+        let c = todo_call("update_plan", &o(serde_json::json!({"plan":[{"step":"X","status":"completed"}]}))).unwrap();
+        assert_eq!(c[0].status, TodoStatus::Completed);
+        // Judul ACP manusiawi tetap dikenali; tool lain dengan `plan` bukan todo.
+        assert!(todo_call("Update TODOs", &o(serde_json::json!({"todos":[]}))).is_some());
+        assert!(todo_call("bash", &o(serde_json::json!({"plan":[{"step":"x"}]}))).is_none());
+        assert!(todo_call("bash", &o(serde_json::json!({"command":"ls"}))).is_none());
+    }
+
     use super::*;
     use serde_json::json;
 
