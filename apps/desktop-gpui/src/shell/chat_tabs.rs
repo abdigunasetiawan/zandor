@@ -126,8 +126,6 @@ impl ChatPanel {
             )
             .with_priority(50)
         });
-        let app = self.app.clone();
-
         let right = div()
             .flex_none()
             .flex()
@@ -145,11 +143,8 @@ impl ChatPanel {
                 )
                 .children(pop),
             )
-            .child(
-                icon_button("chat-close-panel", "close", i.t("panel.close.chat")).muted(true)
-                    .size(ControlSize::Sm)
-                    .on_click(move |_, _, cx| app.update(cx, |a, cx| a.toggle(super::super::state::PanelId::Chat, cx))),
-            );
+            // Tanpa tombol tutup panel: buka/tutup lewat toggle titlebar, Numpad 2, atau Ctrl+Alt+2.
+            ;
 
         panel_header().slot("chat").left(info).right(right).keep_actions(self.tabs_ui.customize.is_some()).into_any_element()
     }

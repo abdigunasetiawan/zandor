@@ -321,7 +321,7 @@ impl Render for TitleBar {
         let fwd_l = i18n.t("nav.forward");
         let smart_l = format!("{} ({})", i18n.t("panel.smartResize"), format_combo(SMART_RESIZE_SHORTCUT));
         let toggle_labels: Vec<String> =
-            PANEL_IDS.iter().map(|p| format!("{} ({})", i18n.t(p.label_key()), format_combo(p.shortcut()))).collect();
+            PANEL_IDS.iter().enumerate().map(|(n, p)| format!("{} ({} · Num {})", i18n.t(p.label_key()), format_combo(p.shortcut()), n + 1)).collect();
         let settings_l = i18n.t("settings.title");
         let palette_l = i18n.t("palette.placeholder");
         let controls = self.window_controls(window, &t, cx.global::<I18n>(), cx);

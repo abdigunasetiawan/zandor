@@ -1716,6 +1716,9 @@ impl Element for TextElement {
         )
         .unwrap();
 
+        if focus_handle.is_focused(window) {
+            LAST_FOCUSED_INPUT.with(|l| *l.borrow_mut() = Some(focus_handle.clone()));
+        }
         if focus_handle.is_focused(window)
             && let Some(cursor) = prepaint.cursor.take()
         {
@@ -2129,4 +2132,14 @@ mod paste_tests {
         assert!(!super::is_long_paste(&"a\n".repeat(29)));
         assert!(super::is_long_paste(&"a\r\n".repeat(31)));
     }
+}
+
+thread_local! {
+    /// Kolom teks yang terakhir digambar dalam keadaan fokus (dipakai pintasan tanpa modifier, mis. numpad).
+    static LAST_FOCUSED_INPUT: std::cell::RefCell<Option<gpui::FocusHandle>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Apakah fokus keyboard sedang berada di kolom teks (pintasan satu tombol tidak boleh menelan ketikan).
+pub fn text_input_focused(window: &gpui::Window) -> bool {
+    LAST_FOCUSED_INPUT.with(|l| l.borrow().as_ref().is_some_and(|h| h.is_focused(window)))
 }

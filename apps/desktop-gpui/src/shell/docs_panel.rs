@@ -1054,16 +1054,6 @@ impl DocsPanel {
     }
 }
 
-/// Tombol tutup Panel 3 (Dokumen) di ujung kanan bilah atas — sama dengan Chat dan Tools.
-fn close_panel_button(i: &I18n) -> gpui::AnyElement {
-    icon_button("docs-close-panel", "close", i.t("panel.close.docs")).muted(true)
-        .size(ControlSize::Sm)
-        .on_click(|_, _, cx| {
-            super::state::AppState::global(cx).update(cx, |a, cx| a.toggle(super::state::PanelId::Docs, cx));
-        })
-        .into_any_element()
-}
-
 impl Render for DocsPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.global::<Theme>().clone();
@@ -1075,7 +1065,7 @@ impl Render for DocsPanel {
                 .flex()
                 .flex_col()
                 .size_full()
-                .child(panel_header().slot("docs").right(close_panel_button(&i)))
+                .child(panel_header().slot("docs"))
                 .child(empty_state("file_text", i.t("empty.p3.title"), i.t("empty.p3.body")))
                 .into_any_element();
         };
@@ -1165,7 +1155,6 @@ impl Render for DocsPanel {
                 s.customize = !s.customize;
                 cx.notify();
             }))).children(custom))
-            .child(div().flex_none().pr(t.space(2)).child(close_panel_button(&i)))
             .child(div().flex_none().w(crate::ui::header_reserve("docs", cx)).h(t.rem(rem::PANEL_HEADER_HEIGHT)));
         let (a_mode, a3, a4, a5, a6, a7) = (active.clone(), active.clone(), active.clone(), active.clone(), active.clone(), active.clone());
         let mut bar = div().flex().flex_wrap().flex_none().items_center().gap(t.space(1)).px(t.space(2)).py(t.space(1)).border_b_1().border_color(t.colors.border_soft);
