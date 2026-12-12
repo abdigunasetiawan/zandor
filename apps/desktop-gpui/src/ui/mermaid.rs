@@ -122,7 +122,15 @@ struct Svc {
     failed: Option<String>,
     /// Terakhir ada pekerjaan render/snapshot; webview dibuang setelah `VIEW_IDLE` tanpa pekerjaan.
     last_work: Option<Instant>,
+    /// Kapan tiap diagram terakhir diminta (`get`) — yang paling lama tidak diminta digusur lebih dulu.
+    used: HashMap<u64, Instant>,
+    /// Gambar diagram yang digusur; asetnya dilepas dari GPUI di `pump` (butuh `App`).
+    trash: Vec<Arc<gpui::Image>>,
 }
+
+/// Paling banyak sekian diagram jadi yang ditahan (PNG 2× + bitmap hasil dekode GPUI, ±3–10 MB per diagram). Saat
+/// streaming setiap potongan kode menghasilkan diagram sendiri, jadi tanpa batas cache tumbuh terus.
+const MAX_DIAGRAMS: usize = 24;
 
 /// WebView2 tersembunyi (puluhan–ratusan MB di proses msedgewebview2) dibuang bila selama ini tidak ada diagram
 /// baru; diagram yang sudah tampil tetap (hasilnya di cache). Dibuat ulang otomatis saat ada diagram berikutnya.
@@ -149,7 +157,9 @@ pub fn get(code: &str, dark: bool) -> State {
             return State::Error(e.clone());
         }
         if let Some(st) = s.cache.get(&k) {
-            return st.clone();
+            let st = st.clone();
+            s.used.insert(k, Instant::now());
+            return st;
         }
         s.jobs.entry(k).or_insert_with(|| Job { code: code.to_string(), dark, first: Instant::now(), sent: false });
         State::Pending
@@ -179,6 +189,25 @@ fn on_ipc(body: &str) {
                 }
                 s.jobs.remove(&id);
                 s.cache.insert(id, st);
+                s.used.insert(id, Instant::now());
+                // Yang diminta < 2 dtk lalu sedang tampil: tidak digusur (bila tampil > MAX sekaligus, cache melebar
+                // sementara alih-alih render ulang tanpa henti).
+                let now = Instant::now();
+                while s.cache.values().filter(|v| matches!(v, State::Done { .. })).count() > MAX_DIAGRAMS {
+                    let old = s
+                        .cache
+                        .iter()
+                        .filter(|(_, v)| matches!(v, State::Done { .. }))
+                        .map(|(k, _)| (*k, s.used.get(k).copied().unwrap_or(now)))
+                        .filter(|(_, t)| now.duration_since(*t) >= Duration::from_secs(2))
+                        .min_by_key(|(_, t)| *t)
+                        .map(|(k, _)| k);
+                    let Some(old) = old else { break };
+                    s.used.remove(&old);
+                    if let Some(State::Done { png, .. }) = s.cache.remove(&old) {
+                        s.trash.push(png);
+                    }
+                }
                 s.dirty = true;
             }
             Some("snap") | Some("snaperr") => {
@@ -231,6 +260,14 @@ pub fn pump(window: &mut Window, cx: &mut gpui::App) {
     let mut refresh = false;
     let mut done = Vec::new();
     let mut idle_view = None;
+    let trash = SVC.with(|s| std::mem::take(&mut s.borrow_mut().trash));
+    for img in trash {
+        // Tekstur atlas + bitmap hasil dekode di cache aset GPUI (tidak pernah digusur sendiri).
+        if let Some(r) = img.clone().get_render_image(window, cx) {
+            cx.drop_image(r, Some(window));
+        }
+        img.remove_asset(cx);
+    }
     SVC.with(|s| {
         let mut s = s.borrow_mut();
         let now = Instant::now();

@@ -200,6 +200,11 @@ struct SessFile {
     compact_at: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     account: Option<String>,
+    /// Ikut disimpan agar transkrip yang dilepas dari memori (lihat `release_idle_transcripts`) tidak mengirim ulang
+    /// blok konteks ke sesi ACP yang sudah memuatnya, dan hitungan pemicu skill creator tidak mulai dari nol.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ctx_hash: Option<u64>,
+    tool_calls: u32,
 }
 
 struct Perm {
@@ -238,6 +243,9 @@ struct State {
     model_extras: HashMap<String, HashMap<String, String>>,
     /// Opsi tambahan model berubah sejak terakhir dibaca UI (lihat `take_models_dirty`).
     models_dirty: bool,
+    /// Cache `last_activity` per sesi: (waktu ubah berkas transkrip, hasil). Daftar sesi di Sidebar menanyakannya untuk
+    /// SEMUA sesi ACP; tanpa cache setiap muat ulang daftar membaca & mengurai semua transkrip.
+    activity: HashMap<String, (std::time::SystemTime, Option<f64>)>,
 }
 
 struct Inner {
@@ -951,7 +959,32 @@ impl AcpHost {
         for rt in &victims {
             rt.conn.kill();
         }
+        self.release_idle_transcripts();
         victims.len()
+    }
+
+    /// Lepas transkrip sesi yang tidak sedang dipakai (tanpa agent hidup, giliran, izin, atau pertanyaan) dari peta
+    /// sesi; isinya sudah tersimpan di berkas dan dibaca lagi saat dibutuhkan (`peek`/`load_sess`).
+    fn release_idle_transcripts(&self) {
+        let mut st = lock(&self.0.st);
+        let live: HashSet<u64> = st.agents.values().map(|a| a.epoch).collect();
+        let busy: HashSet<String> = st.perms.values().map(|p| p.zsid.clone()).chain(st.questions.values().map(|q| q.session_id.clone())).collect();
+        let ids: Vec<String> = st
+            .sessions
+            .iter()
+            .filter(|(id, s)| (s.exists || !s.messages.is_empty()) && s.skill_hint.is_none() && s.turn.is_none() && s.live_gen.is_none_or(|g| !live.contains(&g)) && !busy.contains(*id) && s.acp_sid.as_ref().is_none_or(|a| !st.loading.contains(a)))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            // Simpan dulu di bawah kunci (pembaca berkas berikutnya tidak melihat isi lama); gagal simpan = tetap di memori.
+            let Some(s) = st.sessions.get_mut(&id) else { continue };
+            if !self.save(&id, s) {
+                continue;
+            }
+            st.sessions.remove(&id);
+            // Termasuk sesi ACP lama yang disisakan revert (`cut` tidak menghapusnya).
+            st.by_acp.retain(|_, z| z != &id);
+        }
     }
 
     fn close_session(&self, conn: &Conn, caps: &Value, sid: &str) {
@@ -1006,7 +1039,7 @@ impl AcpHost {
         if !st.sessions.contains_key(zsid) {
             let file: Option<SessFile> = std::fs::read_to_string(self.sess_path(zsid)).ok().and_then(|t| serde_json::from_str(&t).ok());
             let s = match file {
-                Some(f) => Sess { dir: f.dir, agent: f.agent, acp_sid: f.acp_session_id, messages: f.messages, todos: f.todos, synced_at: f.synced_at, oc_synced_at: f.oc_synced_at, reverted: f.reverted, compact_at: f.compact_at, account: f.account, exists: true, ..Default::default() },
+                Some(f) => Sess { dir: f.dir, agent: f.agent, acp_sid: f.acp_session_id, messages: f.messages, todos: f.todos, synced_at: f.synced_at, oc_synced_at: f.oc_synced_at, reverted: f.reverted, compact_at: f.compact_at, account: f.account, ctx_hash: f.ctx_hash, tool_calls: f.tool_calls, exists: true, ..Default::default() },
                 None => Sess { dir: dir.unwrap_or_default().to_string(), ..Default::default() },
             };
             if let Some(a) = &s.acp_sid {
@@ -1021,16 +1054,18 @@ impl AcpHost {
         s
     }
 
-    fn save(&self, zsid: &str, s: &mut Sess) {
-        let f = SessFile { version: 1, dir: s.dir.clone(), agent: s.agent.clone(), acp_session_id: s.acp_sid.clone(), messages: s.messages.clone(), todos: s.todos.clone(), synced_at: s.synced_at, oc_synced_at: s.oc_synced_at, reverted: s.reverted.clone(), compact_at: s.compact_at, account: s.account.clone() };
+    fn save(&self, zsid: &str, s: &mut Sess) -> bool {
+        let f = SessFile { version: 1, dir: s.dir.clone(), agent: s.agent.clone(), acp_session_id: s.acp_sid.clone(), messages: s.messages.clone(), todos: s.todos.clone(), synced_at: s.synced_at, oc_synced_at: s.oc_synced_at, reverted: s.reverted.clone(), compact_at: s.compact_at, account: s.account.clone(), ctx_hash: s.ctx_hash, tool_calls: s.tool_calls };
         let p = self.sess_path(zsid);
         if let Some(d) = p.parent() {
             let _ = std::fs::create_dir_all(d);
         }
         let tmp = p.with_extension("json.tmp");
-        if std::fs::write(&tmp, serde_json::to_string(&f).unwrap_or_default()).and_then(|_| std::fs::rename(&tmp, &p)).is_ok() {
+        let ok = std::fs::write(&tmp, serde_json::to_string(&f).unwrap_or_default()).and_then(|_| std::fs::rename(&tmp, &p)).is_ok();
+        if ok {
             s.exists = true;
         }
+        ok
     }
 
     /// Ada transkrip ACP untuk sesi ini (tanpa membuat entri baru).
@@ -1038,12 +1073,25 @@ impl AcpHost {
         lock(&self.0.st).sessions.get(zsid).is_some_and(|s| s.exists || !s.messages.is_empty()) || self.sess_path(zsid).is_file()
     }
 
+    /// Baca transkrip tanpa memasukkannya ke `State::sessions`: entri di peta hanya untuk sesi yang sedang diubah
+    /// (giliran, revert, …). Dulu setiap baca (buka sesi, daftar sesi, pencarian, backfill pemakaian) menyimpan
+    /// transkrip `Value` utuh sampai aplikasi ditutup — tumbuh mengikuti jumlah SEMUA sesi ACP.
+    fn peek<R>(&self, zsid: &str, f: impl FnOnce(&[Value], Option<&Vec<Value>>) -> R) -> Option<R> {
+        {
+            let st = lock(&self.0.st);
+            if let Some(s) = st.sessions.get(zsid) {
+                return Some(f(&s.messages, s.todos.as_ref()));
+            }
+        }
+        let file: SessFile = serde_json::from_str(&std::fs::read_to_string(self.sess_path(zsid)).ok()?).ok()?;
+        Some(f(&file.messages, file.todos.as_ref()))
+    }
+
     pub fn messages(&self, zsid: &str) -> Vec<ChatMessage> {
         if !self.has(zsid) {
             return vec![];
         }
-        let mut st = lock(&self.0.st);
-        self.load_sess(&mut st, zsid, None).messages.iter().filter_map(to_message).collect()
+        self.peek(zsid, |m, _| m.iter().filter_map(to_message).collect()).unwrap_or_default()
     }
 
     /// Daftar semua sesi ACP yang tersimpan di `<app_data>/acp/sessions/*.json` sebagai `(session_id, dir)`.
@@ -1201,9 +1249,7 @@ impl AcpHost {
         if !self.has(zsid) {
             return None;
         }
-        let mut st = lock(&self.0.st);
-        let s = self.load_sess(&mut st, zsid, None);
-        s.todos.as_ref().map(|t| to_todos(Some(&Value::Array(t.clone()))))
+        self.peek(zsid, |_, t| t.map(|t| to_todos(Some(&Value::Array(t.clone()))))).flatten()
     }
 
     pub fn busy(&self, zsid: &str) -> bool {
@@ -1215,7 +1261,20 @@ impl AcpHost {
         if !self.has(zsid) {
             return None;
         }
-        self.messages(zsid).iter().map(|m| m.info.completed.unwrap_or(m.info.created)).reduce(f64::max)
+        let live = lock(&self.0.st).sessions.contains_key(zsid);
+        let mtime = std::fs::metadata(self.sess_path(zsid)).and_then(|m| m.modified()).ok();
+        if let (false, Some(t)) = (live, mtime) {
+            if let Some((at, v)) = lock(&self.0.st).activity.get(zsid) {
+                if *at == t {
+                    return *v;
+                }
+            }
+        }
+        let v = self.messages(zsid).iter().map(|m| m.info.completed.unwrap_or(m.info.created)).reduce(f64::max);
+        if let (false, Some(t)) = (live, mtime) {
+            lock(&self.0.st).activity.insert(zsid.to_string(), (t, v));
+        }
+        v
     }
 
     pub fn permissions(&self, dir: &str) -> Vec<PermissionRequest> {
@@ -1227,6 +1286,7 @@ impl AcpHost {
     pub fn forget(&self, zsid: &str) {
         let mut st = lock(&self.0.st);
         st.session_permission_modes.remove(zsid);
+        st.activity.remove(zsid);
         if let Some(s) = st.sessions.remove(zsid) {
             if let Some(a) = s.acp_sid {
                 st.by_acp.remove(&a);
@@ -1964,7 +2024,8 @@ impl AcpHost {
         let mut tool_ref = None;
         let mut updated_part = None;
         let dir = {
-            let s = st.sessions.get_mut(&zsid).expect("sesi terpetakan");
+            // Entri bisa sudah dilepas reaper (`release_idle_transcripts`): muat ulang dari berkas, jangan panik.
+            let s = self.load_sess(&mut st, &zsid, None);
             if let Some(turn) = s.turn.as_mut() {
                 turn.heard = true;
                 let call = tc.get("toolCallId").and_then(Value::as_str).unwrap_or("").to_string();

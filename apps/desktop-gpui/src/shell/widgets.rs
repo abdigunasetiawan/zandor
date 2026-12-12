@@ -114,8 +114,9 @@ pub fn file_card(t: &Theme, i: &I18n, id: &str, filename: Option<&str>, mime: &s
         .filter(|x| !x.is_empty())
         .unwrap_or_else(|| i.t("file.unnamed"));
     if mime.starts_with("image/") && safe_image_uri(url) {
-        if let Some(img) = crate::core::gradient::image_of(url) {
-            // Gambar tampil langsung, tanpa bingkai kartu (sama dengan lampiran pesan pengguna).
+        if let Some(img) = crate::ui::thumb::data_source(url, crate::ui::thumb::LARGE) {
+            // Gambar tampil langsung, tanpa bingkai kartu (sama dengan lampiran pesan pengguna). Lewat cache thumbnail
+            // berbatas: membuka sesi bergambar tidak lagi menahan bitmap resolusi penuh selamanya.
             return div().max_w(t.rem(28.)).my(t.space(1)).child(gpui::img(img).max_w_full().max_h(t.rem(20.)).rounded(t.rem(rem::RADIUS_LG))).into_any_element();
         }
     }

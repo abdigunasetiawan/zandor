@@ -293,6 +293,8 @@ pub struct BrowserPanel {
 
 /// Lama panel Browser disembunyikan sebelum webview-nya (dan proses WebView2 yang menyertainya) dibuang.
 const IDLE_DROP: std::time::Duration = std::time::Duration::from_secs(180);
+/// Paling banyak sekian webview tab hidup bersamaan (pola t3code/troupe: batasi yang ter-mount, sisanya dari URL).
+const MAX_LIVE_VIEWS: usize = 3;
 
 impl BrowserPanel {
     pub fn new(cx: &mut Context<Self>) -> Self {
@@ -405,6 +407,7 @@ impl BrowserPanel {
                             // tab sudah ditutup selama pembuatan: webview dibuang (drop)
                             Ok(v) if s.tabs.iter().any(|t| t.id == id) => {
                                 s.views.borrow_mut().insert(id.clone(), v);
+                                s.cap_live_views(cx);
                             }
                             Ok(_) => {}
                             Err(e) => {
@@ -494,6 +497,53 @@ impl BrowserPanel {
         }
     }
 
+    /// Agent sedang memakai browser: aksi browser < 30 dtk lalu, atau sesi pemilik tab agent masih bekerja (model bisa
+    /// berpikir lama di antara aksi; membuang webview-nya menghapus login/form dan ref snapshot).
+    fn agent_working(&self, cx: &gpui::App) -> bool {
+        if super::browser_agent::recently_active() {
+            return true;
+        }
+        let Some(chat) = crate::core::chat_store::ChatStore::try_global(cx) else { return false };
+        let chat = chat.read(cx);
+        self.tabs.iter().filter(|t| t.agent && !t.owner.is_empty()).any(|t| chat.sessions.get(&t.owner).is_some_and(|s| s.busy()) || crate::core::acp::host().busy(&t.owner))
+    }
+
+    /// Batasi webview hidup: tiap tab WebView2 punya proses renderer sendiri (±50–150 MB). Tab non-aktif yang paling
+    /// awal dibuka dibuang lebih dulu (URL tetap; dibuat ulang saat tab dibuka lagi). Tab agent dipertahankan selama
+    /// agent bekerja.
+    fn cap_live_views(&mut self, cx: &mut Context<Self>) {
+        let max = if crate::core::memguard::under_pressure() { 1 } else { MAX_LIVE_VIEWS };
+        let keep_agent = self.agent_working(cx);
+        let dead: Vec<wry::WebView> = {
+            let mut views = self.views.borrow_mut();
+            if views.len() <= max {
+                return;
+            }
+            let n = views.len() - max;
+            let victims: Vec<String> = self
+                .tabs
+                .iter()
+                .filter(|t| t.id != self.active && views.contains_key(&t.id) && !(keep_agent && t.agent))
+                .map(|t| t.id.clone())
+                .take(n)
+                .collect();
+            victims.iter().filter_map(|id| {
+                self.low.borrow_mut().remove(id);
+                self.loading.remove(id);
+                views.remove(id)
+            }).collect()
+        };
+        if dead.is_empty() {
+            return;
+        }
+        cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(150)).await;
+            drop(dead);
+        })
+        .detach();
+        cx.notify();
+    }
+
     /// Buang semua webview bila panel sudah lama disembunyikan. Tab, URL, dan tangkapan terakhir tetap ada; saat panel
     /// dibuka lagi, canvas membuat ulang webview tab aktif dari URL tersimpan (yang hilang hanya state halaman).
     fn drop_idle_views(&mut self, cx: &mut Context<Self>) {
@@ -503,7 +553,10 @@ impl BrowserPanel {
         // Toleransi mengikuti "Tidurkan engine" (maks. 3 menit untuk panel tersembunyi).
         let tol = crate::core::services::sleep_after(crate::core::settings::SettingsStore::global(cx).read(cx));
         let hidden_tol = tol.map_or(IDLE_DROP, |d| d.min(IDLE_DROP));
+        let agent_busy = self.agent_working(cx);
+        let hidden_tol = if crate::core::memguard::under_pressure() && !agent_busy { std::time::Duration::ZERO } else { hidden_tol };
         let hidden_idle = !self.shown && self.hidden_at.is_some_and(|t| t.elapsed() >= hidden_tol);
+        self.cap_live_views(cx);
         // Panel tampil tetapi pengguna menganggur (dan agent browser tidak aktif): parkir sampai ada aktivitas lagi.
         let user_idle = self.shown
             && tol.is_some_and(|d| crate::core::services::idle_for_cx(cx) >= d)

@@ -388,7 +388,10 @@ fn start_sleeper(cx: &mut App) {
     cx.spawn(async move |cx| loop {
         cx.background_executor().timer(std::time::Duration::from_secs(15)).await;
         cx.update(|cx| {
-            super::acp::host::set_session_idle(acp_idle(sleep_after(super::settings::SettingsStore::global(cx).read(cx))));
+            let acp = acp_idle(sleep_after(super::settings::SettingsStore::global(cx).read(cx)));
+            // RAM komputer menipis (Batas memori): agent ACP yang menganggur 1 menit dimatikan (dinyalakan lagi saat dipakai).
+            let acp = if super::memguard::under_pressure() { Some(std::time::Duration::from_secs(60)) } else { acp };
+            super::acp::host::set_session_idle(acp);
             let Some(h) = cx.try_global::<EngineHandle>().map(|h| h.0.clone()) else { return };
             if h.read(cx).state.status != "ready" {
                 return;

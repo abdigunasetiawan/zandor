@@ -1614,6 +1614,29 @@
         "descriptionKey": "settings.terminalAutoCloseBody",
         "group": "general"
       }
+    },
+    "memoryLimit": {
+      "type": "string",
+      "title": "Batas memori",
+      "description": "Saat RAM komputer hampir penuh, Zandor melepas yang bisa dimuat ulang dan menahan pesan baru ke AI sampai RAM lega. Pekerjaan yang sedang berjalan tidak dihentikan.",
+      "enum": [
+        "off",
+        "80",
+        "90",
+        "95"
+      ],
+      "default": "90",
+      "x-zandor": {
+        "titleKey": "settings.memoryLimit",
+        "descriptionKey": "settings.memoryLimitBody",
+        "group": "general",
+        "enumLabelKeys": {
+          "off": "settings.memoryLimit.off",
+          "80": "settings.memoryLimit.80",
+          "90": "settings.memoryLimit.90",
+          "95": "settings.memoryLimit.95"
+        }
+      }
     }
   }
 }

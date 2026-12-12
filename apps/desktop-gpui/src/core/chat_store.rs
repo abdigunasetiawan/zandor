@@ -15,7 +15,10 @@ use std::time::{Duration, Instant};
 const IDLE_DIR: Duration = Duration::from_secs(10 * 60);
 const SWEEP_EVERY: Duration = Duration::from_secs(60);
 /// Riwayat sesi yang tidak dilihat & tidak bekerja selama ini dilepas dari memori (dimuat ulang saat dibuka lagi).
-const EVICT_AFTER: Duration = Duration::from_secs(15 * 60);
+const EVICT_AFTER: Duration = Duration::from_secs(10 * 60);
+/// Paling banyak sekian riwayat sesi menganggur yang tetap di RAM (LRU, di luar sesi terpilih/bekerja/Arena). Tanpa
+/// batas jumlah, membuka 30 sesi dalam < `EVICT_AFTER` menahan 30 riwayat (pola t3code/openchamber/kybern: TTL + cap).
+const MAX_LOADED: usize = 8;
 
 enum Msg {
     Event(EngineEvent),
@@ -221,8 +224,12 @@ fn idle_chat_dirs<'a>(subs: impl Iterator<Item = &'a String>, roots: &[String], 
 }
 
 /// Sesi di `touched` yang terakhir disentuh ≥ `after` lalu dan tidak `keep`.
-fn evictable(touched: &HashMap<String, Instant>, now: Instant, after: Duration, keep: impl Fn(&str) -> bool) -> Vec<String> {
-    touched.iter().filter(|(sid, t)| now.saturating_duration_since(**t) >= after && !keep(sid)).map(|(sid, _)| sid.clone()).collect()
+/// Sesi yang riwayatnya boleh dilepas: yang tidak `keep` dan sudah ≥ `after` tidak disentuh, ditambah yang paling lama
+/// tidak disentuh di luar `max` terbaru.
+fn evictable(touched: &HashMap<String, Instant>, now: Instant, after: Duration, max: usize, keep: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut cand: Vec<(&String, &Instant)> = touched.iter().filter(|(sid, _)| !keep(sid)).collect();
+    cand.sort_by(|a, b| b.1.cmp(a.1));
+    cand.into_iter().enumerate().filter(|(i, (_, t))| *i >= max || now.saturating_duration_since(**t) >= after).map(|(_, (sid, _))| sid.clone()).collect()
 }
 
 fn model_key(m: &ModelRef) -> String {
@@ -425,19 +432,34 @@ impl ChatStore {
         self.evicted.contains(sid)
     }
 
-    /// Lepas riwayat pesan sesi engine yang ≥ `EVICT_AFTER` tidak dibuka/dilihat/menerima event, tidak sedang bekerja
-    /// atau menunggu, dan bukan anak tugas Orkestrator yang masih aktif. Tanpa ini setiap sesi yang pernah dibuka
-    /// (termasuk keluaran tool yang besar) tertahan di RAM sampai aplikasi ditutup. Sesi lokal/ACP dilewati: riwayatnya
-    /// juga dipegang host ACP.
-    fn evict_idle(&mut self, cx: &mut Context<Self>) {
+    /// Lepas riwayat pesan sesi yang ≥ `EVICT_AFTER` tidak dibuka/dilihat/menerima event (atau di luar `MAX_LOADED`
+    /// terbaru), tidak sedang bekerja atau menunggu, dan bukan anak tugas Orkestrator yang masih aktif. Tanpa ini setiap
+    /// sesi yang pernah dibuka (termasuk keluaran tool yang besar) tertahan di RAM sampai aplikasi ditutup. Sesi lokal/ACP
+    /// ikut dilepas (transkripnya ada di berkas host ACP), kecuali yang berpendamping engine saat engine mati — memuat
+    /// ulangnya butuh engine.
+    pub fn evict_idle(&mut self, cx: &mut Context<Self>) {
+        self.evict_with(EVICT_AFTER, MAX_LOADED, cx);
+    }
+
+    /// [`Self::evict_idle`] dengan batas sendiri (guard memori memakai batas yang lebih ketat).
+    pub fn evict_with(&mut self, after: Duration, max: usize, cx: &mut Context<Self>) {
         let now = Instant::now();
         let active_children: std::collections::HashSet<String> =
             super::orchestrator::OrchestratorStore::try_global(cx).map(|o| o.read(cx).active_child_sessions()).unwrap_or_default();
         // Sesi terpilih tetap tampil di panel Chat walau lama tidak dirender ulang.
         let selected = super::projects::ProjectStore::try_global(cx).and_then(|p| p.read(cx).selection.session_id.clone());
-        let ids = evictable(&self.touched, now, EVICT_AFTER, |sid| {
+        let engine_off = self.api.is_none();
+        // Peserta Arena yang sedang tampil (sesi terpilih = sesi Arena) tidak ikut batas jumlah; tanpa ini tekanan
+        // memori menggusur lalu Arena memuatnya ulang tiap putaran.
+        let arena_keep: std::collections::HashSet<String> = selected
+            .as_deref()
+            .and_then(|s| super::arena::ArenaStore::try_global(cx).and_then(|a| a.read(cx).arena_of_session(s).map(|x| x.participants.iter().filter_map(|p| p.child_session_id.clone()).collect())))
+            .unwrap_or_default();
+        let ids = evictable(&self.touched, now, after, max, |sid| {
             selected.as_deref() == Some(sid)
-                || super::local_sessions::is_local(sid)
+                || (engine_off && super::local_sessions::is_local(sid) && super::local_sessions::with(|x| x.get(sid).is_some_and(|s| s.backing.is_some())))
+                || super::acp::host().busy(sid)
+                || arena_keep.contains(sid)
                 || self.session_hot(sid)
                 || active_children.contains(sid)
                 || self.sessions.get(sid).is_none_or(|st| !st.loaded || st.messages.is_empty())
@@ -472,6 +494,8 @@ impl ChatStore {
         let now = Instant::now();
         // Toleransi mengikuti pengaturan "Tidurkan engine" (bawaan 10 menit; "Jangan pernah" tetap 10 menit).
         let idle = super::services::sleep_after(super::settings::SettingsStore::global(cx).read(cx)).map_or(IDLE_DIR, |d| d.min(IDLE_DIR));
+        // RAM komputer menipis (Batas memori): lokasi engine yang menganggur ±1 menit dilepas lebih cepat.
+        let idle = if super::memguard::under_pressure() { idle.min(Duration::from_secs(60)) } else { idle };
         // Folder project ikut dilepas (bukan hanya folder chat); akar folder Chat (instance pancingan engine) tidak.
         let projects: Vec<String> = super::projects::ProjectStore::try_global(cx)
             .map(|p| p.read(cx).projects.iter().map(|p| super::projects::path_key(&p.path)).collect())
@@ -643,6 +667,9 @@ impl ChatStore {
 
     pub fn global(cx: &App) -> Entity<ChatStore> {
         cx.global::<ChatHandle>().0.clone()
+    }
+    pub fn try_global(cx: &App) -> Option<Entity<ChatStore>> {
+        cx.try_global::<ChatHandle>().map(|h| h.0.clone())
     }
 
     /// Model global (pilihan composer) adalah agent ACP: sesi baru dibuat sebagai sesi lokal milik Zandor (B1).
@@ -824,10 +851,14 @@ impl ChatStore {
         self.released.clear();
         self.api = api;
         // Engine tidur/mati: langganan dipasang ulang dengan klien offline agar event agent ACP tetap masuk.
+        // Tidak lewat `open()`: itu menyetel ulang `touched` sehingga tiap tidur/bangun engine menunda pelepasan riwayat.
         {
             let opened: Vec<(String, String)> = self.dirs.iter().filter(|(a, _)| !self.evicted.contains(*a)).map(|(a, b)| (a.clone(), b.clone())).collect();
             for (id, dir) in opened {
-                self.open(&dir, &id, cx);
+                self.ensure_sub(&dir);
+                if !self.sessions.get(&id).is_some_and(|s| s.loaded) {
+                    self.load(&id, cx);
+                }
             }
         }
         cx.notify();
@@ -869,6 +900,13 @@ impl ChatStore {
         self.ensure_sub(dir);
         if !self.sessions[id].loaded {
             self.load(id, cx);
+            // Batas jumlah riwayat langsung berlaku saat banyak sesi dibuka cepat (tidak menunggu sapuan 60 detik).
+            // Ditunda: `open` bisa dipanggil dari dalam update OrchestratorStore/ArenaStore, sedangkan `evict_with`
+            // membaca store itu (membaca entity yang sedang di-update = panik GPUI).
+            let me = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                me.update(cx, |s, cx| s.evict_idle(cx)).ok();
+            });
         }
     }
 
@@ -894,7 +932,8 @@ impl ChatStore {
                 let msgs = api.list_messages(&dir, &id)?;
                 let perms = api.list_permissions(&dir).unwrap_or_default();
                 let qs = api.list_questions(&dir).unwrap_or_default();
-                let todos = api.list_todos(&dir, &id).ok();
+                // Dari pesan yang sudah ada: `list_todos` memuat ulang seluruh riwayat (dua salinan di puncak memori).
+                let todos = Some(EngineApi::todos_of(&id, &msgs));
                 let revert = api.get_revert(&dir, &id).unwrap_or(None);
                 let live = api.session_status(&dir, &id).ok();
                 Ok::<_, super::engine::EngineError>((msgs, perms, qs, todos, revert, live))
@@ -1811,9 +1850,14 @@ mod keys_tests {
         let ago = |s: u64| now.checked_sub(Duration::from_secs(s)).unwrap_or(now);
         let touched: HashMap<String, Instant> =
             [("lama", ago(20 * 60)), ("baru", ago(60)), ("lama-sibuk", ago(30 * 60)), ("pas", ago(15 * 60))].into_iter().map(|(k, t)| (k.to_string(), t)).collect();
-        let mut ids = evictable(&touched, now, after, |sid| sid == "lama-sibuk");
+        let mut ids = evictable(&touched, now, after, 8, |sid| sid == "lama-sibuk");
         ids.sort();
         assert_eq!(ids, vec!["lama".to_string(), "pas".to_string()]);
+        // Batas jumlah: dari 10 sesi baru, hanya 8 terbaru yang tetap; yang dijaga tidak dihitung.
+        let touched: HashMap<String, Instant> = (0..10).map(|i| (format!("s{i}"), ago(i))).chain([("jaga".to_string(), ago(100))]).collect();
+        let mut ids = evictable(&touched, now, after, 8, |sid| sid == "jaga");
+        ids.sort();
+        assert_eq!(ids, vec!["s8".to_string(), "s9".to_string()]);
     }
 
     #[test]

@@ -1424,7 +1424,7 @@ impl ArenaView {
             let name = f.filename.clone().unwrap_or_else(|| crate::core::attachments::base_name_of(&f.url).to_string());
             let thumb: AnyElement = if f.mime.starts_with("image/") {
                 let img = if f.url.starts_with("data:") {
-                    crate::core::gradient::image_of(&f.url).map(gpui::img)
+                    crate::ui::thumb::data_source(&f.url, crate::ui::thumb::SMALL).map(gpui::img)
                 } else {
                     crate::core::attachments::path_from_file_url(&f.url).map(|p| gpui::img(crate::ui::thumb::source(p, crate::ui::thumb::SMALL)))
                 };
@@ -1481,6 +1481,10 @@ impl Render for ArenaView {
         if need_open {
             let aid = arena.id.clone();
             cx.defer(move |cx| ArenaStore::global(cx).update(cx, |a, cx| a.ensure_open(&aid, cx)));
+        } else {
+            // Peserta yang tampil tidak boleh dilepas oleh batas LRU riwayat (`ChatStore::evict_idle`).
+            let ids: Vec<String> = arena.participants.iter().filter_map(|p| p.child_session_id.clone()).collect();
+            ChatStore::global(cx).update(cx, |c, _| ids.iter().for_each(|s| c.touch(s)));
         }
         let active = store.read(cx).any_active(&arena.id, cx);
         self.ensure_tick(active, cx);

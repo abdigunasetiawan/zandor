@@ -52,6 +52,13 @@ fn image_thumb(f: &FileAttachment) -> Option<std::sync::Arc<gpui::Image>> {
         let p = crate::core::attachments::path_from_file_url(&f.url)?;
         crate::files::read_limited(std::path::Path::new(&p), 20 * 1024 * 1024).ok()?
     };
+    // Ikon badge hanya ±1rem: perkecil ke 64 px dulu (dulu bitmap resolusi penuh tertahan di cache aset GPUI).
+    if f.mime != "image/svg+xml" {
+        let img = image::load_from_memory(&bytes).ok()?.thumbnail(64, 64);
+        let mut png = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
+        return Some(std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png)));
+    }
     let fmt = match f.mime.as_str() {
         "image/png" => gpui::ImageFormat::Png,
         "image/jpeg" | "image/jpg" => gpui::ImageFormat::Jpeg,
@@ -286,6 +293,9 @@ impl ChatPanel {
         let mut tint = std::collections::HashMap::new();
         let mut icons = std::collections::HashMap::new();
         // lampiran: badge biru berikon tipe berkas
+        // Thumbnail lampiran yang sudah dilepas dari composer tidak ditahan lagi.
+        let urls: std::collections::HashSet<String> = self.assist.files.iter().map(|f| f.url.clone()).collect();
+        self.assist.thumbs.retain(|u, _| urls.contains(u));
         for f in self.assist.files.clone().iter() {
             let c_ = SharedString::from(citation(f));
             // gambar: thumbnail gambar itu sendiri sebagai ikon badge (seperti T3 Code)

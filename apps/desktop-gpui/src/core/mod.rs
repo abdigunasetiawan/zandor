@@ -4,6 +4,8 @@ pub mod archive;
 pub mod opencode_user;
 pub mod re;
 pub mod sysmon;
+pub mod stress;
+pub mod memguard;
 pub mod rewind;
 pub mod activity;
 pub mod tool_install;

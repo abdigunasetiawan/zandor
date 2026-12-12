@@ -960,6 +960,10 @@ impl ChatPanel {
                 return;
             }
         }
+        // Batas memori: RAM komputer hampir penuh → pesan baru ditahan, teks tetap di composer.
+        if !crate::core::memguard::allow_new_work(cx) {
+            return;
+        }
         if self.maybe_suggest_project(&text, cx) {
             return;
         }
@@ -1664,7 +1668,7 @@ impl Render for ChatPanel {
                 // gambar: cukup thumbnail persegi dengan tombol hapus melayang (tanpa nama & ekstensi)
                 if composer_draft::is_image(f) {
                     let img = if f.url.starts_with("data:") {
-                        crate::core::gradient::image_of(&f.url).map(|im| gpui::img(im))
+                        crate::ui::thumb::data_source(&f.url, crate::ui::thumb::SMALL).map(gpui::img)
                     } else {
                         crate::core::attachments::path_from_file_url(&f.url).map(|p| gpui::img(crate::ui::thumb::source(p, crate::ui::thumb::SMALL)))
                     };
@@ -1720,7 +1724,7 @@ impl Render for ChatPanel {
                             let is_dir = f.mime == crate::core::attachments::DIRECTORY_MIME;
                             let thumb: gpui::AnyElement = if f.mime.starts_with("image/") {
                                 let img = if f.url.starts_with("data:") {
-                                    crate::core::gradient::image_of(&f.url).map(|im| gpui::img(im))
+                                    crate::ui::thumb::data_source(&f.url, crate::ui::thumb::SMALL).map(gpui::img)
                                 } else {
                                     crate::core::attachments::path_from_file_url(&f.url).map(|p| gpui::img(crate::ui::thumb::source(p, crate::ui::thumb::SMALL)))
                                 };

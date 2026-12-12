@@ -9,6 +9,10 @@ use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
 
+/// Baris scrollback per tab terminal. Satu sel vt100 ±38 byte: 3000 baris × 150 kolom = 17 MB bila penuh (diukur;
+/// 5000 baris dulu ≈ 28 MB per tab, banyak terminal = ratusan MB). Kapasitas tetap sejak parser dibuat.
+const SCROLLBACK: usize = 3000;
+
 pub struct Terminal {
     parser: Arc<Mutex<vt100::Parser>>,
     writer: Arc<Mutex<Option<Box<dyn Write + Send>>>>,
@@ -53,7 +57,7 @@ impl Terminal {
 
     /// Shell tertentu (path exe + argumen); None = shell bawaan.
     pub fn with_shell(cwd: Option<String>, shell: Option<(String, Vec<String>)>, cx: &mut Context<Self>) -> Self {
-        let parser = Arc::new(Mutex::new(vt100::Parser::new(24, 80, 5000)));
+        let parser = Arc::new(Mutex::new(vt100::Parser::new(24, 80, SCROLLBACK)));
         let mut me = Self {
             parser: parser.clone(),
             writer: Arc::new(Mutex::new(None)),
@@ -150,7 +154,7 @@ impl Terminal {
     /// otomatis (maks. 5x) bila koneksi putus tetapi PTY masih berjalan (port TerminalView di TerminalPanel.tsx).
     pub fn remote(api: crate::core::engine::EngineApi, dir: String, id: String, cx: &mut Context<Self>) -> Self {
         use std::sync::atomic::Ordering::Relaxed;
-        let parser = Arc::new(Mutex::new(vt100::Parser::new(24, 80, 5000)));
+        let parser = Arc::new(Mutex::new(vt100::Parser::new(24, 80, SCROLLBACK)));
         let me = Self {
             parser: parser.clone(),
             writer: Arc::new(Mutex::new(None)),
@@ -181,7 +185,7 @@ impl Terminal {
                         // riwayat diputar ulang penuh oleh engine
                         if let Ok(mut p) = parser.lock() {
                             let (r, c) = p.screen().size();
-                            *p = vt100::Parser::new(r, c, 5000);
+                            *p = vt100::Parser::new(r, c, SCROLLBACK);
                         }
                         *writer.lock().unwrap() = Some(Box::new(wr));
                         attempts = 0;

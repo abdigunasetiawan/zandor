@@ -338,6 +338,10 @@ impl EngineApi {
         if self.is_offline() && url.starts_with(OFFLINE_URL) {
             return Err(EngineError(ENGINE_OFF.into()));
         }
+        // Build debug: `ZANDOR_TRACE_LOC=1` mencetak setiap panggilan ber-`location` (memuat instance engine per folder).
+        if cfg!(debug_assertions) && url.contains(LOC) && std::env::var_os("ZANDOR_TRACE_LOC").is_some() {
+            eprintln!("[loc] {method} {}", url.split_once("/api/").map_or(url, |(_, r)| r));
+        }
         let e = |x: ureq::Error| EngineError(format!("{method} {url}: {x}"));
         let auth = self.auth_for(url);
         let mut resp = match (method, body) {
@@ -570,7 +574,44 @@ impl EngineApi {
     }
     // ---- PTY engine (ADR-024): terminal hidup di engine, pulih setelah aplikasi dimuat ulang.
     pub fn pty_list(&self, dir: &str) -> Result<Vec<PtyInfo>> {
+        // PTY engine hanya hidup di lokasi yang termuat; menanyai lokasi lain justru memuatnya (±200 MB).
+        if !self.location_loaded(dir) {
+            return Ok(Vec::new());
+        }
         Ok(arr(self.get("/api/pty", Some(dir), &[])?).iter().filter_map(to_pty).collect())
+    }
+
+    /// Apakah engine sedang memuat lokasi (instance) untuk `dir`. Endpoint ber-`location` (izin, form, PTY, perintah)
+    /// MEMUAT lokasi yang belum ada — di opencode v2 itu ±200 MB per folder (diukur, lihat docs/perf-memori.md) — padahal
+    /// izin/form/PTY yang tertunda hanya mungkin ada di lokasi yang sudah termuat. `GET /api/debug/location` murah dan
+    /// tidak memuat apa pun. Bila engine tidak mengenal endpoint itu, dianggap termuat (perilaku lama).
+    pub fn location_loaded(&self, dir: &str) -> bool {
+        if self.is_offline() {
+            return false;
+        }
+        match self.loaded_list(Some(dir)) {
+            Ok(list) => {
+                let k = super::projects::path_key(dir);
+                list.iter().any(|d| super::projects::path_key(d) == k)
+            }
+            // Engine lama tanpa endpoint ini, galat sementara, atau engine mati: perilaku lama (tanya langsung) — lebih
+            // aman daripada menyembunyikan izin/PTY; saat engine mati panggilan berlokasi toh gagal tanpa memuat apa pun.
+            Err(_) => true,
+        }
+    }
+
+    /// Folder yang sedang dimuat engine (`None` bila endpoint tidak tersedia). `dir` hanya memilih rute engine.
+    pub fn loaded_locations(&self, dir: Option<&str>) -> Option<Vec<String>> {
+        self.loaded_list(dir).ok()
+    }
+
+    fn loaded_list(&self, dir: Option<&str>) -> Result<Vec<String>> {
+        let v = self.get_at("/api/debug/location", dir, &[])?;
+        let list = match &v {
+            Value::Array(_) => arr(v),
+            _ => arr(super::v2::data(v)),
+        };
+        Ok(list.iter().filter_map(|l| l.get("directory").and_then(Value::as_str).map(String::from)).collect())
     }
     pub fn pty_create(&self, dir: &str, command: &str, args: &[String], title: Option<&str>) -> Result<PtyInfo> {
         let mut body = json!({ "command": command, "cwd": dir, "env": pty_env() });
@@ -746,13 +787,13 @@ impl EngineApi {
         Ok(msgs)
     }
     pub fn list_permissions(&self, dir: &str) -> Result<Vec<PermissionRequest>> {
-        let engine = if self.is_offline() { Vec::new() } else { arr(self.get("/api/permission/request", Some(dir), &[])?) };
+        let engine = if self.is_offline() || !self.location_loaded(dir) { Vec::new() } else { arr(self.get("/api/permission/request", Some(dir), &[])?) };
         let mut v: Vec<PermissionRequest> = local_view(engine).iter().filter_map(|p| to_permission(&super::v2::permission_v1(p))).collect();
         v.extend(super::acp::host().permissions(dir));
         Ok(v)
     }
     pub fn list_questions(&self, dir: &str) -> Result<Vec<QuestionRequest>> {
-        let engine = if self.is_offline() { Vec::new() } else { arr(self.get("/api/form", Some(dir), &[])?) };
+        let engine = if self.is_offline() || !self.location_loaded(dir) { Vec::new() } else { arr(self.get("/api/form", Some(dir), &[])?) };
         let mut v: Vec<QuestionRequest> = local_view(engine).iter().filter_map(|f| to_question(&super::v2::form_v1(f))).collect();
         v.extend(super::acp::host().questions());
         Ok(v)
@@ -778,6 +819,10 @@ impl EngineApi {
             return Ok(t);
         }
         Ok(super::v2::todos_from(&self.list_messages(dir, id)?))
+    }
+    /// Seperti [`Self::list_todos`] tetapi dari pesan yang sudah dimuat (tanpa memuat ulang seluruh riwayat).
+    pub fn todos_of(id: &str, msgs: &[ChatMessage]) -> Vec<Todo> {
+        super::acp::host().todos(id).unwrap_or_else(|| super::v2::todos_from(msgs))
     }
     fn form_of(&self, dir: &str, req: &str) -> Result<(String, Vec<super::v2::FormField>)> {
         if let Some(f) = super::v2::form_info(req) {

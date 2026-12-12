@@ -177,6 +177,39 @@ fn run() {
     }
 }
 
+/// Private bytes (commit) proses ini — angka "Memori" di Task Manager. `sysinfo` hanya memberi working set.
+#[cfg(windows)]
+pub fn own_private_bytes() -> Option<u64> {
+    #[repr(C)]
+    #[derive(Default)]
+    struct Counters {
+        cb: u32,
+        page_fault_count: u32,
+        peak_working_set: usize,
+        working_set: usize,
+        quota_peak_paged: usize,
+        quota_paged: usize,
+        quota_peak_nonpaged: usize,
+        quota_nonpaged: usize,
+        pagefile: usize,
+        peak_pagefile: usize,
+        private: usize,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn K32GetProcessMemoryInfo(process: isize, counters: *mut Counters, cb: u32) -> i32;
+    }
+    let mut c = Counters { cb: std::mem::size_of::<Counters>() as u32, ..Default::default() };
+    // SAFETY: struktur PROCESS_MEMORY_COUNTERS_EX berukuran `cb`; handle semu proses sendiri tidak perlu ditutup.
+    let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, c.cb) };
+    (ok != 0).then_some(c.private as u64)
+}
+#[cfg(not(windows))]
+pub fn own_private_bytes() -> Option<u64> {
+    None
+}
+
 /// Format byte ringkas: `512 MB`, `1.4 GB`.
 pub fn fmt_bytes(b: u64) -> String {
     let mb = b as f64 / (1024. * 1024.);
