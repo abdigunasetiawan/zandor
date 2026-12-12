@@ -303,6 +303,8 @@ pub struct DelegateRequest {
     pub model: Option<String>,
     pub variant: Option<String>,
     pub isolation: Option<Isolation>,
+    /// Lampiran prompt pertama (gambar/berkas), dikirim bersama brief.
+    pub files: Vec<crate::core::attachments::FileAttachment>,
     /// Jalur internal Arena (ADR-090), hanya disetel dari Rust (`ArenaStore`), tidak pernah dari alat agent:
     /// melewati syarat mode orkestrator/sesi utama/roster, isolasi selalu worktree, hasil tidak dikirim ke induk.
     pub arena: Option<ArenaDelegation>,
@@ -1280,6 +1282,7 @@ impl OrchestratorStore {
             return Task::ready(Err("Agent anak tidak boleh mendelegasikan tugas lagi (kedalaman maksimal 1).".into()));
         }
         let arena = req.arena.clone();
+        let brief_files = req.files.clone();
         if arena.is_none() && self.is_plain_session(&req.parent_session_id) {
             return Task::ready(Err("Sesi ini adalah sesi biasa, bukan sesi utama orkestrator.".into()));
         }
@@ -1541,7 +1544,7 @@ impl OrchestratorStore {
                     if let Some(pm) = chosen_perm.clone() {
                         c.set_session_permission(&child_sid, Some(pm), cx);
                     }
-                    c.send_as(&child_sid, full_brief, chosen_model, chosen_variant, vec![], cx);
+                    c.send_as(&child_sid, full_brief, chosen_model, chosen_variant, vec![], brief_files, cx);
                 });
 
                 o.emit_changed(cx);
@@ -1558,7 +1561,7 @@ impl OrchestratorStore {
     }
 
     /// Kirim pesan lanjutan ke agent anak. Bila anak sedang sibuk, pesan diantrekan di `ChatStore`.
-    pub fn send_to_child(&mut self, task_id: &str, message: String, cx: &mut Context<Self>) -> Result<SendToChildOutcome, String> {
+    pub fn send_to_child(&mut self, task_id: &str, message: String, files: Vec<crate::core::attachments::FileAttachment>, cx: &mut Context<Self>) -> Result<SendToChildOutcome, String> {
         let message = validate_child_message(&message)?;
         let idx = self
             .tasks
@@ -1582,7 +1585,7 @@ impl OrchestratorStore {
         let chat = ChatStore::global(cx);
         let busy = chat.read(cx).is_busy(&child_sid);
         if busy {
-            chat.update(cx, |c, cx| c.enqueue(&child_sid, &message, vec![], cx))?;
+            chat.update(cx, |c, cx| c.enqueue(&child_sid, &message, files, cx))?;
             let status = self.tasks[idx].status;
             return Ok(SendToChildOutcome { task_id: task_id.into(), child_session_id: child_sid, queued: true, status });
         }
@@ -1604,7 +1607,7 @@ impl OrchestratorStore {
             if let Some(p) = perm {
                 c.set_session_permission(&child_sid, Some(p), cx);
             }
-            c.send_as(&child_sid, message, model, variant, vec![], cx);
+            c.send_as(&child_sid, message, model, variant, vec![], files, cx);
         });
 
         self.emit_changed(cx);
@@ -1936,7 +1939,7 @@ impl OrchestratorStore {
                     // Memakai model yang sedang dipakai induk (override → pesan terakhir → global), bukan pilihan
                     // composer global yang mungkin sudah diganti pengguna.
                     let (m, v) = c.resume_model(&parent_sid);
-                    c.send_as(&parent_sid, payload, m, v, vec![], cx);
+                    c.send_as(&parent_sid, payload, m, v, vec![], vec![], cx);
                 }
             });
         }

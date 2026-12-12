@@ -575,6 +575,7 @@ fn execute_orchestrator(req: &ControlRequest, cx: &mut App) -> Outcome {
                         model,
                         variant,
                         isolation,
+                        files: vec![],
                         arena: None,
                     },
                     cx,
@@ -610,7 +611,7 @@ fn execute_orchestrator(req: &ControlRequest, cx: &mut App) -> Outcome {
             if !owned {
                 return fail(format!("Tugas \"{tid}\" tidak ditemukan untuk sesi ini."));
             }
-            let res = orch.update(cx, |o, cx| o.send_to_child(&tid, message, cx));
+            let res = orch.update(cx, |o, cx| o.send_to_child(&tid, message, vec![], cx));
             Outcome::Done(res.map(|v| serde_json::to_value(v).unwrap_or(Value::Null)))
         }
         "agent_cancel" => {

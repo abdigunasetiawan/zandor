@@ -7,6 +7,7 @@
 //!
 //! Persistensi: `<app_data>/arena/arenas.json` (tulis atomik `.tmp` lalu `rename`).
 
+use super::attachments::FileAttachment;
 use super::chat_store::ChatStore;
 use super::engine::ModelRef;
 use super::orchestrator::{ArenaDelegation, DelegateRequest, DelegatedTask, OrchestratorStore, TaskStatus};
@@ -159,12 +160,29 @@ pub struct Arena {
     /// Jumlah siaran ke semua peserta.
     #[serde(default)]
     pub broadcasts: u32,
-    /// Prompt pertama (ditampilkan di atas grid).
+    /// Prompt pertama (brief peserta yang didaftarkan belakangan).
     #[serde(default)]
     pub first_prompt: Option<String>,
+    /// Riwayat semua prompt yang dikirim (siaran dan arahan khusus), urut waktu.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prompts: Vec<ArenaPrompt>,
     /// Worktree yang gagal dibersihkan saat Arena diselesaikan (kosong = bersih).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cleanup_errors: Vec<String>,
+}
+
+/// Satu prompt yang dikirim di Arena.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArenaPrompt {
+    pub at: f64,
+    pub text: String,
+    /// `None` = semua peserta; selain itu id peserta (arahan khusus).
+    #[serde(default)]
+    pub to: Option<String>,
+    /// Nama lampiran yang ikut dikirim.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -226,15 +244,80 @@ pub fn validate_new(title: &str, participants: &[NewParticipant]) -> Result<Stri
     Ok(title)
 }
 
+/// Port server khusus peserta ke-`idx` sebuah Arena: peserta berjalan bersamaan di komputer yang sama, jadi port
+/// tetap bawaan (mis. 3000/5173) akan bentrok. Blok 10 port per Arena (41000–48999) diturunkan dari id Arena.
+pub fn participant_port(arena_id: &str, idx: usize) -> u16 {
+    // FNV-1a: stabil antar-versi (tidak memakai hasher acak std).
+    let mut h: u32 = 0x811c9dc5;
+    for b in arena_id.bytes() {
+        h ^= b as u32;
+        h = h.wrapping_mul(0x01000193);
+    }
+    41000 + ((h % 800) as u16) * 10 + (idx.min(9) as u16)
+}
+
 /// Aturan tambahan untuk brief peserta (di atas `## Tugas` buatan Orkestrator).
-pub fn participant_instructions() -> String {
-    "Anda adalah peserta Arena: beberapa model mengerjakan tugas yang sama secara terpisah, masing-masing di worktree \
-     git sendiri, lalu hasilnya dibandingkan oleh pengguna.\n\
-     - Kerjakan sendiri sampai tuntas tanpa menunggu konfirmasi, kecuali tugasnya benar-benar ambigu.\n\
-     - Jalankan tes/build yang relevan di folder kerja ini sebelum menyelesaikan, dan perbaiki bila gagal.\n\
-     - Jangan `git push`, jangan mengubah branch lain, dan jangan menyentuh folder di luar folder kerja ini.\n\
-     - Di bagian `## Hasil`, sertakan juga cara menjalankan dan menguji hasilnya."
-        .to_string()
+pub fn participant_instructions(port: u16) -> String {
+    format!(
+        "Anda adalah peserta Arena: beberapa model mengerjakan tugas yang sama secara terpisah dan BERSAMAAN di komputer \
+         yang sama, masing-masing di worktree git sendiri, lalu hasilnya dibandingkan oleh pengguna.\n\
+         - Kerjakan sendiri sampai tuntas tanpa menunggu konfirmasi, kecuali tugasnya benar-benar ambigu.\n\
+         - Jalankan tes/build yang relevan di folder kerja ini sebelum menyelesaikan, dan perbaiki bila gagal.\n\
+         - Jangan `git push`, jangan mengubah branch lain, dan jangan menyentuh folder di luar folder kerja ini.\n\
+         - Bila perlu menjalankan server (dev server, preview), pakai port {port}: port ini khusus untuk Anda, peserta \
+         lain memakai port berbeda. Jalankan sebagai background job (bukan perintah yang menggantung) dan cukup satu \
+         server.\n\
+         - Hemat memori karena peserta lain berjalan bersamaan: tutup browser headless/Playwright segera setelah selesai \
+         dipakai dan hentikan proses yang tidak diperlukan lagi.\n\
+         - Di bagian `## Hasil`, sertakan juga cara menjalankan dan menguji hasilnya."
+    )
+}
+
+/// Riwayat prompt Arena untuk ditampilkan (Arena lama hanya menyimpan prompt pertama).
+pub fn prompt_history(a: &Arena) -> Vec<ArenaPrompt> {
+    if !a.prompts.is_empty() {
+        return a.prompts.clone();
+    }
+    a.first_prompt
+        .clone()
+        .map(|text| vec![ArenaPrompt { at: a.started_at.unwrap_or(a.created_at), text, to: None, files: vec![] }])
+        .unwrap_or_default()
+}
+
+/// Riwayat Arena lama (sebelum riwayat disimpan), disusun ulang dari pesan pengguna di sesi peserta. `sessions` =
+/// `(id peserta, pesan pengguna setelah brief: (waktu, teks))`. Teks yang diterima semua peserta = siaran; yang hanya
+/// diterima sebagian = arahan khusus per peserta. Prompt pertama tetap dari `first_prompt`.
+pub fn reconstruct_prompts(a: &Arena, sessions: &[(String, Vec<(f64, String)>)]) -> Vec<ArenaPrompt> {
+    let mut out = prompt_history(a);
+    if !a.prompts.is_empty() {
+        return out;
+    }
+    let mut seen: Vec<String> = vec![];
+    for (_, msgs) in sessions {
+        for (_, text) in msgs {
+            let text = text.trim().to_string();
+            if text.is_empty() || seen.contains(&text) {
+                continue;
+            }
+            let holders: Vec<(&String, f64)> =
+                sessions.iter().filter_map(|(pid, m)| m.iter().find(|(_, t)| t.trim() == text).map(|(at, _)| (pid, *at))).collect();
+            if holders.len() == sessions.len() && sessions.len() > 1 {
+                let at = holders.iter().map(|(_, at)| *at).fold(f64::INFINITY, f64::min);
+                out.push(ArenaPrompt { at, text: text.clone(), to: None, files: vec![] });
+            } else {
+                for (pid, at) in holders {
+                    out.push(ArenaPrompt { at, text: text.clone(), to: Some(pid.clone()), files: vec![] });
+                }
+            }
+            seen.push(text);
+        }
+    }
+    out.sort_by(|x, y| x.at.total_cmp(&y.at));
+    out
+}
+
+fn file_names(files: &[FileAttachment]) -> Vec<String> {
+    files.iter().map(|f| f.filename.clone().unwrap_or_else(|| super::attachments::base_name_of(&f.url).to_string())).collect()
 }
 
 /// Tebak perintah cek dari isi folder project (bisa diubah pengguna).
@@ -890,7 +973,7 @@ impl ArenaStore {
 
     /// Siarkan prompt ke semua peserta. Siaran pertama mendaftarkan peserta satu per satu (worktree dibuat berurutan
     /// agar `git worktree add` tidak berebut kunci); siaran berikutnya dikirim ke peserta yang masih ikut.
-    pub fn broadcast(&mut self, arena_id: &str, text: String, cx: &mut Context<Self>) -> Task<Vec<String>> {
+    pub fn broadcast(&mut self, arena_id: &str, text: String, files: Vec<FileAttachment>, cx: &mut Context<Self>) -> Task<Vec<String>> {
         let text = text.trim().to_string();
         if text.is_empty() {
             return Task::ready(vec!["Prompt kosong.".into()]);
@@ -915,12 +998,13 @@ impl ArenaStore {
                 if cancelled {
                     continue;
                 }
-                if let Err(e) = orch.update(cx, |o, cx| o.send_to_child(&tid, text.clone(), cx)) {
+                if let Err(e) = orch.update(cx, |o, cx| o.send_to_child(&tid, text.clone(), files.clone(), cx)) {
                     errors.push(format!("{}: {e}", p.display_name()));
                 }
             }
             if let Some(a) = self.arena_mut(arena_id) {
                 a.broadcasts += 1;
+                a.prompts.push(ArenaPrompt { at: now_ms(), text: text.clone(), to: None, files: file_names(&files) });
             }
             self.changed(cx);
             if pending.is_empty() {
@@ -935,6 +1019,7 @@ impl ArenaStore {
                 a.started_at = Some(now_ms());
                 a.first_prompt = Some(text.clone());
                 a.broadcasts += 1;
+                a.prompts.push(ArenaPrompt { at: now_ms(), text: text.clone(), to: None, files: file_names(&files) });
             }
             for p in a.participants.iter_mut().filter(|p| p.task_id.is_none()) {
                 p.error = None;
@@ -944,6 +1029,9 @@ impl ArenaStore {
         self.changed(cx);
         let aid = arena_id.to_string();
         let brief = if first { text } else { arena.first_prompt.clone().unwrap_or(text) };
+        // Peserta yang didaftarkan belakangan tidak menerima lampiran siaran pertama (tidak disimpan).
+        let brief_files = if first { files } else { vec![] };
+        let ports: std::collections::HashMap<String, u16> = arena.participants.iter().enumerate().map(|(n, p)| (p.id.clone(), participant_port(&arena.id, n))).collect();
         // Engine bisa tertidur (mis. model composer agent ACP): bangunkan dan tunggu siap sebelum mendaftarkan peserta,
         // karena pendaftaran tugas butuh klien engine.
         let ready = super::services::ready_api(cx);
@@ -987,10 +1075,11 @@ impl ArenaStore {
                     model: Some(p.model_spec()),
                     variant: p.variant.clone(),
                     isolation: None,
+                    files: brief_files.clone(),
                     arena: Some(ArenaDelegation {
                         arena_id: aid.clone(),
                         display_name: p.display_name(),
-                        instructions: participant_instructions(),
+                        instructions: participant_instructions(ports.get(&p.id).copied().unwrap_or(41000)),
                         permission_mode: Some(PARTICIPANT_PERMISSION.into()),
                     }),
                 };
@@ -1032,6 +1121,7 @@ impl ArenaStore {
                     ar.started_at = None;
                     ar.first_prompt = None;
                     ar.broadcasts = 0;
+                    ar.prompts.clear();
                 }
                 a.changed(cx);
             })
@@ -1041,7 +1131,7 @@ impl ArenaStore {
     }
 
     /// Arahan khusus ke satu peserta (peserta ditandai "dibantu").
-    pub fn send_one(&mut self, arena_id: &str, pid: &str, text: String, cx: &mut Context<Self>) -> Result<(), String> {
+    pub fn send_one(&mut self, arena_id: &str, pid: &str, text: String, files: Vec<FileAttachment>, cx: &mut Context<Self>) -> Result<(), String> {
         let text = text.trim().to_string();
         if text.is_empty() {
             return Err("Prompt kosong.".into());
@@ -1052,9 +1142,13 @@ impl ArenaStore {
         }
         let p = arena.participants.iter().find(|p| p.id == pid).ok_or("Peserta tidak ditemukan.")?;
         let tid = p.task_id.clone().ok_or("Kirim prompt pertama ke semua peserta dulu.")?;
-        OrchestratorStore::global(cx).update(cx, |o, cx| o.send_to_child(&tid, text, cx))?;
-        if let Some(pp) = self.arena_mut(arena_id).and_then(|a| a.participants.iter_mut().find(|p| p.id == pid)) {
-            pp.assisted = true;
+        let names = file_names(&files);
+        OrchestratorStore::global(cx).update(cx, |o, cx| o.send_to_child(&tid, text.clone(), files, cx))?;
+        if let Some(a) = self.arena_mut(arena_id) {
+            a.prompts.push(ArenaPrompt { at: now_ms(), text, to: Some(pid.to_string()), files: names });
+            if let Some(pp) = a.participants.iter_mut().find(|p| p.id == pid) {
+                pp.assisted = true;
+            }
         }
         self.changed(cx);
         Ok(())
@@ -1071,7 +1165,26 @@ impl ArenaStore {
                 let _ = orch.update(cx, |o, cx| o.cancel(&tid, cx));
             }
         }
+        // Server/watcher yang dijalankan peserta ikut dihentikan: membebaskan memori dan port.
+        Self::stop_servers(&arena, pid, cx);
         cx.notify();
+    }
+
+    /// Folder worktree peserta (semua, atau satu bila `pid` diisi).
+    pub fn worktrees(arena: &Arena, pid: Option<&str>, cx: &App) -> Vec<(String, String)> {
+        let Some(orch) = OrchestratorStore::try_global(cx) else { return vec![] };
+        let o = orch.read(cx);
+        arena
+            .participants
+            .iter()
+            .filter(|p| pid.is_none_or(|x| x == p.id))
+            .filter_map(|p| p.task_id.as_ref().and_then(|t| o.task_by_id(t)).and_then(|t| t.worktree).map(|w| (p.id.clone(), w.path)))
+            .collect()
+    }
+
+    /// Hentikan background job (dev server, watcher) yang berjalan di worktree peserta; kembalikan jumlahnya.
+    pub fn stop_servers(arena: &Arena, pid: Option<&str>, cx: &App) -> usize {
+        Self::worktrees(arena, pid, cx).iter().map(|(_, w)| crate::shell::jobs_panel::stop_under(w)).sum()
     }
 
     /// Jalankan ulang evaluasi (diff + cek) peserta.
@@ -1218,7 +1331,12 @@ impl ArenaStore {
             _ => None,
         };
         let aid = arena_id.to_string();
+        // Server yang masih berjalan mengunci berkas di worktree (penghapusan gagal) dan memakan memori.
+        let stopped = Self::stop_servers(&arena, None, cx);
         cx.spawn(async move |this, cx| {
+            if stopped > 0 {
+                cx.background_executor().timer(Duration::from_millis(800)).await;
+            }
             let mut notes: Vec<String> = vec![];
             let winner_rm = winner.clone();
             if let Some(tid) = winner {
@@ -1282,7 +1400,11 @@ impl ArenaStore {
             _ => (None, vec![]),
         };
         let aid = arena_id.to_string();
+        let stopped = Self::stop_servers(&arena, None, cx);
         cx.spawn(async move |this, cx| {
+            if stopped > 0 {
+                cx.background_executor().timer(Duration::from_millis(800)).await;
+            }
             let errs = Self::cleanup(&this, winner, others, cx).await;
             this.update(cx, |a, cx| {
                 if let Some(ar) = a.arena_mut(&aid) {
@@ -1653,5 +1775,40 @@ mod tests {
         assert!(ensure_git(&b2).is_err());
         assert_eq!(git_state(&b2), GitState::NoCommit);
         let _ = std::fs::remove_dir_all(&b2);
+    }
+
+    #[test]
+    fn port_peserta_unik_dan_stabil() {
+        let a = participant_port("arena-1", 0);
+        assert_eq!(a, participant_port("arena-1", 0));
+        assert_eq!(participant_port("arena-1", 1), a + 1);
+        assert!((41000..49000).contains(&a));
+        assert!((41000..49000).contains(&participant_port("zzzz", 5)));
+        assert!(participant_instructions(a).contains(&a.to_string()));
+    }
+
+    #[test]
+    fn riwayat_prompt_arena_lama() {
+        let mut a = Arena { created_at: 5., first_prompt: Some("buat tombol".into()), ..Default::default() };
+        let h = prompt_history(&a);
+        assert_eq!(h.len(), 1);
+        assert_eq!(h[0].text, "buat tombol");
+        assert_eq!(h[0].to, None);
+        a.prompts = vec![ArenaPrompt { at: 1., text: "x".into(), to: None, files: vec![] }, ArenaPrompt { at: 2., text: "y".into(), to: Some("p1".into()), files: vec![] }];
+        assert_eq!(prompt_history(&a).len(), 2);
+    }
+
+    #[test]
+    fn riwayat_prompt_disusun_dari_sesi() {
+        let a = Arena { created_at: 1., started_at: Some(1.), first_prompt: Some("brief".into()), ..Default::default() };
+        let sessions = vec![
+            ("p1".to_string(), vec![(10., "lanjutkan".to_string()), (20., "khusus p1".to_string())]),
+            ("p2".to_string(), vec![(11., "lanjutkan".to_string())]),
+        ];
+        let h = reconstruct_prompts(&a, &sessions);
+        assert_eq!(h.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), vec!["brief", "lanjutkan", "khusus p1"]);
+        assert_eq!(h[1].to, None);
+        assert_eq!(h[1].at, 10.);
+        assert_eq!(h[2].to.as_deref(), Some("p1"));
     }
 }

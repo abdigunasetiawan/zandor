@@ -1527,6 +1527,7 @@ impl ChatStore {
         model: Option<ModelRef>,
         variant: Option<String>,
         synthetic: Vec<String>,
+        files: Vec<super::attachments::FileAttachment>,
         cx: &mut Context<Self>,
     ) {
         if let Some(st) = self.sessions.get_mut(id) {
@@ -1544,7 +1545,7 @@ impl ChatStore {
             if !chosen_model.as_ref().is_some_and(|m| super::acp::is_acp_provider(&m.provider_id)) {
                 api.set_agent(dir, &sid, agent);
             }
-            api.send_prompt_with(dir, &sid, &text, chosen_model.as_ref(), chosen_variant.as_deref(), &[], &synthetic)
+            api.send_prompt_with(dir, &sid, &text, chosen_model.as_ref(), chosen_variant.as_deref(), &files, &synthetic)
         });
         cx.notify();
     }

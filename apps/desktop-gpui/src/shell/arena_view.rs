@@ -1,7 +1,9 @@
-//! Tampilan Arena (ADR-090) di panel Chat: kepala (judul, biaya, aksi), grid sel peserta (status, langkah terakhir,
-//! metrik, diff, hasil cek, izin/pertanyaan), tabel peringkat, composer "Kirim ke: Semua / peserta", dan dialog
-//! Selesaikan (gabungkan pemenang / simpan semua / buang semua).
-use crate::core::arena::{fmt_cost_ui, fmt_secs, ranking_markdown, Arena, ArenaOutcome, ArenaStatus, ArenaStore, Participant, RankRow};
+//! Tampilan Arena (ADR-090) di panel Chat: riwayat prompt, grid sel peserta (status, langkah terakhir, metrik, diff,
+//! hasil cek, server yang berjalan, izin/pertanyaan), peringkat (perintah cek, biaya, Selesaikan…), composer
+//! "Kirim ke: Semua / peserta" dengan lampiran, dan dialog Selesaikan (gabungkan pemenang / simpan semua / buang semua).
+//! Judul Arena sudah tampil di tab sesi, jadi tidak diulang di sini.
+use crate::core::arena::{fmt_cost_ui, fmt_secs, ranking_markdown, reconstruct_prompts, Arena, ArenaOutcome, ArenaStatus, ArenaStore, Participant, RankRow};
+use crate::core::attachments::{attachment_from_path, FileAttachment};
 use crate::core::chat_store::ChatStore;
 use crate::core::orchestrator::{DelegatedTask, OrchestratorStore, TaskStatus};
 use crate::core::types::PermissionReply;
@@ -12,7 +14,17 @@ use crate::ui::{
     ToastTone, Toasts, TypeExt,
 };
 use gpui::{div, prelude::*, AnyElement, App, ClipboardItem, Context, Entity, FontWeight, IntoElement, SharedString, Window};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
+
+/// Sisa memori fisik (byte) yang dianggap kritis: server + browser headless peserta bisa menghabiskannya dan Windows
+/// lalu menutup aplikasi secara paksa.
+const LOW_MEMORY: u64 = 1_536 * 1024 * 1024;
+/// Selang pembaruan daftar server peserta & sisa memori.
+const POLL: Duration = Duration::from_secs(3);
+
+/// Server (background job) yang berjalan di worktree peserta: `(id job, nama, port)`.
+type Servers = Vec<(String, String, Vec<u16>)>;
 
 struct FinishState {
     _modal: crate::ui::ModalGuard,
@@ -39,8 +51,17 @@ pub struct ArenaView {
     sending: bool,
     /// Sedang mengulang pembersihan worktree yang tertinggal.
     cleaning: bool,
-    /// Kolom ubah perintah cek (terbuka dari kepala Arena).
+    /// Kolom ubah perintah cek (terbuka dari bagian Peringkat atau banner draft).
     check_edit: Option<Entity<TextInput>>,
+    /// Lampiran composer (gambar/berkas) untuk prompt berikutnya.
+    files: Vec<FileAttachment>,
+    /// Riwayat prompt dibuka penuh.
+    show_history: bool,
+    /// Server yang berjalan per peserta (diperbarui berkala).
+    servers: HashMap<String, Servers>,
+    /// Sisa memori fisik (byte) bila di bawah ambang kritis.
+    low_memory: Option<u64>,
+    scroll: gpui::ScrollHandle,
 }
 
 fn now_ms() -> f64 {
@@ -97,6 +118,20 @@ impl ArenaView {
         });
         cx.subscribe(&input, |s, _, e: &InputSubmit, cx| s.send(e.0.to_string(), cx)).detach();
         cx.observe(&input, |_, _, cx| cx.notify()).detach();
+        // Berkas/gambar yang ditempel (Ctrl+V dari File Explorer, tangkapan layar) menjadi lampiran.
+        input.update(cx, |i, _| i.files_paste = true);
+        cx.subscribe(&input, |s, _, e: &crate::ui::InputPasteFiles, cx| {
+            s.attach_paths(&e.paths, cx);
+            for (mime, bytes) in &e.images {
+                let ext = mime.strip_prefix("image/").unwrap_or("png");
+                let mut n = 1;
+                while s.files.iter().any(|f| f.filename.as_deref() == Some(format!("gambar-{n}.{ext}").as_str())) {
+                    n += 1;
+                }
+                s.add_file(FileAttachment { mime: mime.clone(), url: format!("data:{mime};base64,{}", crate::core::gradient::b64_encode(bytes)), filename: Some(format!("gambar-{n}.{ext}")) }, cx);
+            }
+        })
+        .detach();
         cx.observe(&ArenaStore::global(cx), |_, _, cx| cx.notify()).detach();
         if let Some(o) = OrchestratorStore::try_global(cx) {
             cx.observe(&o, |_, _, cx| cx.notify()).detach();
@@ -105,7 +140,93 @@ impl ArenaView {
         if super::dev_probe::enabled() {
             cx.set_global(DevArenaView(cx.entity().downgrade()));
         }
-        Self { arena_id, input, target: "".into(), width: 0., finish: None, open_output: HashSet::new(), ticking: false, sending: false, cleaning: false, check_edit: None }
+        let me = Self {
+            arena_id,
+            input,
+            target: "".into(),
+            width: 0.,
+            finish: None,
+            open_output: HashSet::new(),
+            ticking: false,
+            sending: false,
+            cleaning: false,
+            check_edit: None,
+            files: vec![],
+            show_history: false,
+            servers: HashMap::new(),
+            low_memory: None,
+            scroll: gpui::ScrollHandle::new(),
+        };
+        me.start_poll(cx);
+        me
+    }
+
+    /// Perbarui berkala daftar server peserta (dibaca dari berkas job) dan sisa memori, di thread latar.
+    fn start_poll(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| loop {
+            let Ok(wts) = this.update(cx, |s, cx| {
+                ArenaStore::global(cx).read(cx).arena(&s.arena_id).cloned().map(|a| ArenaStore::worktrees(&a, None, cx)).unwrap_or_default()
+            }) else {
+                break;
+            };
+            let (servers, low) = cx
+                .background_spawn(async move {
+                    let servers: HashMap<String, Servers> =
+                        wts.into_iter().map(|(pid, w)| (pid, super::jobs_panel::running_under(&w))).filter(|(_, v)| !v.is_empty()).collect();
+                    let low = crate::core::sysmon::snapshot().map(|s| s.mem_total.saturating_sub(s.system.mem)).filter(|&free| free > 0 && free < LOW_MEMORY);
+                    (servers, low)
+                })
+                .await;
+            let alive = this.update(cx, |s, cx| {
+                if s.servers != servers || s.low_memory.is_some() != low.is_some() {
+                    s.servers = servers;
+                    s.low_memory = low;
+                    cx.notify();
+                }
+            });
+            if alive.is_err() {
+                break;
+            }
+            cx.background_executor().timer(POLL).await;
+        })
+        .detach();
+    }
+
+    fn add_file(&mut self, f: FileAttachment, cx: &mut Context<Self>) {
+        if !self.files.iter().any(|x| x.url == f.url) {
+            self.files.push(f);
+        }
+        cx.notify();
+    }
+
+    fn attach_paths(&mut self, paths: &[std::path::PathBuf], cx: &mut Context<Self>) {
+        for p in paths.iter().filter(|p| p.is_file()) {
+            self.add_file(attachment_from_path(&p.to_string_lossy(), false), cx);
+        }
+    }
+
+    fn pick_files(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await {
+                this.update(cx, |s, cx| s.attach_paths(&paths, cx)).ok();
+            }
+        })
+        .detach();
+    }
+
+    fn stop_servers(&mut self, pid: Option<&str>, cx: &mut Context<Self>) {
+        let Some(arena) = ArenaStore::global(cx).read(cx).arena(&self.arena_id).cloned() else { return };
+        let n = ArenaStore::stop_servers(&arena, pid, cx);
+        match pid {
+            Some(p) => {
+                self.servers.remove(p);
+            }
+            None => self.servers.clear(),
+        }
+        let i = cx.global::<I18n>().clone();
+        toast(ToastTone::Success, i.tp("arena.server.stopped", &[("n", &n.to_string())]), None, cx);
+        cx.notify();
     }
 
     /// Kait uji build debug (`dev_probe`): menjalankan aksi yang sama dengan tombol tampilan tanpa klik.
@@ -130,6 +251,18 @@ impl ArenaView {
             "target" => self.target = a1.to_string().into(),
             "text" => self.input.update(cx, |inp, cx| inp.set_text(a1, cx)),
             "allow_all" => self.reply_all(&arena, PermissionReply::Once, cx),
+            "history" => self.show_history = !self.show_history,
+            "scroll_end" => self.scroll.scroll_to_bottom(),
+            "send" => {
+                let text = self.input.read(cx).text().to_string();
+                self.send(text, cx);
+            }
+            "scroll_top" => self.scroll.set_offset(gpui::point(gpui::px(0.), gpui::px(0.))),
+            "attach" => self.attach_paths(&[std::path::PathBuf::from(a1)], cx),
+            "edit_check" => {
+                let cmd = arena.check_command.clone();
+                self.check_edit_open(&cmd, cx);
+            }
             _ => return Err(format!("op tidak dikenal: {op}")),
         }
         cx.notify();
@@ -155,13 +288,15 @@ impl ArenaView {
         if text.is_empty() || self.sending {
             return;
         }
+        let files = std::mem::take(&mut self.files);
         let i = cx.global::<I18n>().clone();
         let store = ArenaStore::global(cx);
         let aid = self.arena_id.clone();
         if self.target.is_empty() {
             self.sending = true;
             let orig = text.clone();
-            let task = store.update(cx, |a, cx| a.broadcast(&aid, text, cx));
+            let orig_files = files.clone();
+            let task = store.update(cx, |a, cx| a.broadcast(&aid, text, files, cx));
             self.input.update(cx, |inp, cx| inp.set_text("", cx));
             cx.spawn(async move |this, cx| {
                 let errs = task.await;
@@ -173,6 +308,7 @@ impl ArenaView {
                         let draft = ArenaStore::global(cx).read(cx).arena(&s.arena_id).is_some_and(|a| a.status == crate::core::arena::ArenaStatus::Draft);
                         if draft && s.input.read(cx).text().trim().is_empty() {
                             s.input.update(cx, |inp, cx| inp.set_text(orig, cx));
+                            s.files = orig_files;
                         }
                     }
                     cx.notify();
@@ -182,15 +318,19 @@ impl ArenaView {
             .detach();
         } else {
             let pid = self.target.to_string();
-            match store.update(cx, |a, cx| a.send_one(&aid, &pid, text, cx)) {
+            let keep = files.clone();
+            match store.update(cx, |a, cx| a.send_one(&aid, &pid, text, files, cx)) {
                 Ok(()) => self.input.update(cx, |inp, cx| inp.set_text("", cx)),
-                Err(e) => toast(ToastTone::Danger, i.t("arena.err.send"), Some(e), cx),
+                Err(e) => {
+                    self.files = keep;
+                    toast(ToastTone::Danger, i.t("arena.err.send"), Some(e), cx)
+                }
             }
         }
         cx.notify();
     }
 
-    fn edit_check(&mut self, current: &str, w: &mut Window, cx: &mut Context<Self>) {
+    fn check_edit_open(&mut self, current: &str, cx: &mut Context<Self>) -> Entity<TextInput> {
         let ph = cx.global::<I18n>().t("arena.new.checkPh");
         let v = current.to_string();
         let e = cx.new(|cx| {
@@ -199,10 +339,15 @@ impl ArenaView {
             ti
         });
         cx.subscribe(&e, |s, _, _: &InputSubmit, cx| s.save_check(cx)).detach();
+        self.check_edit = Some(e.clone());
+        cx.notify();
+        e
+    }
+
+    fn edit_check(&mut self, current: &str, w: &mut Window, cx: &mut Context<Self>) {
+        let e = self.check_edit_open(current, cx);
         let fh = gpui::Focusable::focus_handle(e.read(cx), cx);
         fh.focus(w, cx);
-        self.check_edit = Some(e);
-        cx.notify();
     }
 
     fn save_check(&mut self, cx: &mut Context<Self>) {
@@ -553,11 +698,44 @@ impl ArenaView {
                 .child(icon("triangle_alert").size(IconSize::Sm).color(t.colors.danger))
                 .child(div().flex_1().min_w_0().truncate().child(summary))
         });
+        // Server (dev server/preview) yang dijalankan peserta: buka di Browser atau hentikan.
+        let server_row = self.servers.get(&p.id).filter(|v| !v.is_empty()).map(|v| {
+            let ports: Vec<u16> = v.iter().flat_map(|(_, _, ps)| ps.iter().copied()).collect();
+            let names = v.iter().map(|(_, n, _)| n.clone()).collect::<Vec<_>>().join(", ");
+            let label = match ports.first() {
+                Some(_) => i.tp("arena.server.running", &[("ports", &ports.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(", "))]),
+                None => i.t("arena.server.runningNoPort"),
+            };
+            let pid = p.id.clone();
+            let me = cx.entity().downgrade();
+            div()
+                .id(SharedString::from(format!("arc-srv-{}", p.id)))
+                .flex()
+                .items_center()
+                .gap(t.space(2))
+                .min_w_0()
+                .small(t)
+                .text_color(t.colors.fg_muted)
+                .tooltip(crate::ui::tooltip::text_tooltip(names.into()))
+                .child(icon("server").size(IconSize::Sm).color(t.colors.success))
+                .child(div().flex_1().min_w_0().truncate().child(label))
+                .children(ports.first().copied().map(|port| {
+                    button(SharedString::from(format!("arc-srv-open-{}", p.id)))
+                        .label(i.t("arena.server.openShort"))
+                        .leading_icon("globe")
+                        .size(ControlSize::Sm)
+                        .tooltip_text(i.tp("arena.server.open", &[("port", &port.to_string())]))
+                        .on_click(move |_, _, cx| super::layout::open_in_zandor_browser(format!("http://localhost:{port}"), cx))
+                }))
+                .child(button(SharedString::from(format!("arc-srv-stop-{}", p.id))).label(i.t("arena.server.stopShort")).size(ControlSize::Sm).tooltip_text(i.t("arena.server.stop")).on_click(move |_, _, cx| {
+                    me.update(cx, |s, cx| s.stop_servers(Some(&pid), cx)).ok();
+                }))
+        });
         // Aksi.
         let mut actions = div().flex().flex_wrap().items_center().gap(t.space(1));
         if let Some(sid) = p.child_session_id.clone() {
             let k = arena.project_id.clone();
-            actions = actions.child(button(SharedString::from(format!("arc-open-{}", p.id))).label(i.t("arena.cell.open")).leading_icon("external_link").size(ControlSize::Sm).variant(ButtonVariant::Ghost).on_click(move |_, _, cx| open_session(k.clone(), sid.clone(), cx)));
+            actions = actions.child(button(SharedString::from(format!("arc-open-{}", p.id))).label(i.t("arena.cell.open")).leading_icon("external_link").size(ControlSize::Sm).on_click(move |_, _, cx| open_session(k.clone(), sid.clone(), cx)));
         }
         if p.task_id.is_some() && arena.status != ArenaStatus::Finished {
             let pid: SharedString = p.id.clone().into();
@@ -567,7 +745,6 @@ impl ArenaView {
                     .label(i.t("arena.cell.sendHere"))
                     .leading_icon("arrow_up")
                     .size(ControlSize::Sm)
-                    .variant(ButtonVariant::Ghost)
                     .pressed(self.target == pid)
                     .on_click(move |_, w, cx| {
                         let pid = pid.clone();
@@ -583,13 +760,13 @@ impl ArenaView {
         if task.as_ref().is_some_and(|t| t.status.is_active()) {
             let (aid, pid) = (arena.id.clone(), p.id.clone());
             // Berlabel + ikon terisi: ikon kotak garis saja mirip checkbox.
-            actions = actions.child(button(SharedString::from(format!("arc-stop-{}", p.id))).label(i.t("arena.cell.stop")).leading_icon("stop_filled").size(ControlSize::Sm).variant(ButtonVariant::Ghost).on_click(move |_, _, cx| {
+            actions = actions.child(button(SharedString::from(format!("arc-stop-{}", p.id))).label(i.t("arena.cell.stop")).leading_icon("stop_filled").size(ControlSize::Sm).on_click(move |_, _, cx| {
                 ArenaStore::global(cx).update(cx, |a, cx| a.stop(&aid, Some(&pid), cx));
             }));
         }
         if task.as_ref().is_some_and(|t| t.status.is_terminal() && t.worktree.is_some()) && !evaluating && arena.status != ArenaStatus::Finished {
             let (aid, pid) = (arena.id.clone(), p.id.clone());
-            actions = actions.child(icon_button(SharedString::from(format!("arc-re-{}", p.id)), "refresh", i.t("arena.cell.recheck")).size(ControlSize::Sm).variant(ButtonVariant::Ghost).on_click(move |_, _, cx| {
+            actions = actions.child(icon_button(SharedString::from(format!("arc-re-{}", p.id)), "refresh", i.t("arena.cell.recheck")).size(ControlSize::Sm).variant(ButtonVariant::Outline).on_click(move |_, _, cx| {
                 ArenaStore::global(cx).update(cx, |a, cx| a.rerun_check(&aid, &pid, cx));
             }));
         }
@@ -606,6 +783,7 @@ impl ArenaView {
             .child(step)
             .children(metrics_row)
             .children(evidence)
+            .children(server_row)
             .children(output)
             .children(perm_card)
             .children(q_card)
@@ -615,22 +793,102 @@ impl ArenaView {
             .into_any_element()
     }
 
-    fn ranking_table(&self, t: &Theme, i: &I18n, arena: &Arena, rows: &[RankRow]) -> AnyElement {
-        let md = ranking_markdown(&arena.title, rows);
-        let head = div()
+    /// Baris perintah cek: teks + tombol ubah, atau kolom ubah bila sedang diedit.
+    fn check_line(&self, t: &Theme, i: &I18n, arena: &Arena, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(e) = self.check_edit.clone() {
+            return div()
+                .flex()
+                .items_center()
+                .gap(t.space(2))
+                .child(div().w(t.rem(18.)).child(e))
+                .child(button("arena-check-cancel").label(i.t("ui.cancel")).match_input().on_click(cx.listener(|s, _, _, cx| {
+                    s.check_edit = None;
+                    cx.notify();
+                })))
+                .child(button("arena-check-save").label(i.t("sb.save")).variant(ButtonVariant::Solid).match_input().on_click(cx.listener(|s, _, _, cx| s.save_check(cx))))
+                .into_any_element();
+        }
+        let text = if arena.check_command.is_empty() { i.t("arena.head.noCheck") } else { i.tp("arena.head.check", &[("cmd", &arena.check_command)]) };
+        let finished = arena.status == ArenaStatus::Finished;
+        let cmd = arena.check_command.clone();
+        div()
             .flex()
             .items_center()
+            .gap(t.space(1))
+            .min_w_0()
+            .small(t)
+            .text_color(t.colors.fg_muted)
+            .child(div().min_w_0().truncate().child(text))
+            .when(!finished, |d| {
+                d.child(
+                    icon_button("arena-edit-check", "edit", i.t("arena.head.editCheck"))
+                        .size(ControlSize::Sm)
+                        .variant(ButtonVariant::Ghost)
+                        .tooltip_text(i.t("arena.head.editCheckDesc"))
+                        .on_click(cx.listener(move |s, _, w, cx| s.edit_check(&cmd, w, cx))),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn ranking_table(&self, t: &Theme, i: &I18n, arena: &Arena, rows: &[RankRow], active: bool, cx: &mut Context<Self>) -> AnyElement {
+        let md = ranking_markdown(&arena.title, rows);
+        let store = ArenaStore::global(cx);
+        let (cost, cost_unknown) = store.read(cx).total_cost(&arena.id, cx);
+        let cost_text = match arena.budget_usd {
+            Some(b) => i.tp("arena.head.costBudget", &[("cost", &fmt_cost_ui(cost)), ("budget", &fmt_cost_ui(b))]),
+            None => i.tp("arena.head.cost", &[("cost", &fmt_cost_ui(cost))]),
+        };
+        let cost_el = div()
+            .id("arena-cost")
+            .flex_none()
+            .small(t)
+            .text_color(if arena.budget_hit { t.colors.warning } else { t.colors.fg_muted })
+            .when(cost_unknown, |d| d.tooltip(crate::ui::tooltip::text_tooltip(i.t("arena.head.costUnknown").into())))
+            .child(if cost_unknown { format!("{cost_text}*") } else { cost_text });
+        let meta = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x(t.space(3))
+            .min_w_0()
+            .child(self.check_line(t, i, arena, cx))
+            .child(cost_el);
+        let title = div()
+            .id("arena-rank-title")
+            .typo(t, crate::theme::H3)
+            .tooltip(crate::ui::tooltip::text_tooltip(i.t("arena.rank.desc").into()))
+            .child(i.t("arena.rank.title"));
+        let a = arena.clone();
+        let head = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
             .gap(t.space(2))
-            .mt(t.space(5))
-            .mb(t.space(2))
+            .mt(t.space(4))
+            .mb(t.space(1))
             .px(t.space(1))
-            .child(div().flex_1().flex().flex_col().gap(t.rem(0.125)).child(div().typo(t, crate::theme::H3).child(i.t("arena.rank.title"))).child(div().small(t).text_color(t.colors.fg_muted).child(i.t("arena.rank.desc"))))
-            .child(button("arena-copy-md").label(i.t("arena.rank.copy")).leading_icon("copy").variant(ButtonVariant::Ghost).on_click(move |_, _, cx| {
+            .child(div().flex_1().min_w(t.rem(16.)).flex().flex_col().gap(t.rem(0.125)).child(title).child(meta))
+            .child(div().flex().items_center().gap(t.space(2)).ml_auto().child(button("arena-copy-md").label(i.t("arena.rank.copy")).leading_icon("copy").on_click(move |_, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(md.clone()));
                 let i = cx.global::<I18n>().clone();
                 toast(ToastTone::Success, i.t("arena.rank.copied"), None, cx);
+            }))
+            .when(arena.status == ArenaStatus::Running, |d| {
+                d.child(
+                    button("arena-finish")
+                        .label(i.t("arena.head.finish"))
+                        .leading_icon("check")
+                        .variant(ButtonVariant::Solid)
+                        .disabled(active)
+                        .tooltip_text(i.t(if active { "arena.finish.waitTip" } else { "arena.finish.desc" }))
+                        .on_click(cx.listener(move |s, _, _, cx| s.open_finish(&a, cx))),
+                )
             }));
         let col = |w: f32, right: bool| div().flex_none().w(t.rem(w)).when(right, |d| d.text_right());
+        // Lebar sempit: kolom sekunder disembunyikan agar nama model tetap terbaca.
+        let wide = self.width <= 0. || self.width >= 720.;
+        let mid = self.width <= 0. || self.width >= 480.;
         let header = div()
             .flex()
             .items_center()
@@ -640,13 +898,12 @@ impl ArenaView {
             .typo(t, crate::theme::LABEL)
             .text_color(t.colors.fg_muted)
             .child(col(1.25, false).child("#"))
-            .child(div().flex_1().min_w_0().child(i.t("arena.rank.model")))
-            .child(col(7.5, false).child(i.t("arena.rank.check")))
-            .child(col(4.5, true).child(i.t("arena.rank.green")))
+            .child(div().flex_1().min_w(t.rem(6.)).child(i.t("arena.rank.model")))
+            .when(mid, |d| d.child(col(7.5, false).child(i.t("arena.rank.check"))))
+            .when(wide, |d| d.child(col(4.5, true).child(i.t("arena.rank.green"))))
             .child(col(4.5, true).child(i.t("arena.rank.work")))
-            .child(col(3.5, true).child(i.t("arena.rank.turns")))
-            .child(col(4.5, true).child(i.t("arena.rank.cost")))
-            .child(col(6.5, true).child(i.t("arena.rank.diff")));
+            .when(wide, |d| d.child(col(3.5, true).child(i.t("arena.rank.turns"))).child(col(4.5, true).child(i.t("arena.rank.cost"))))
+            .when(mid, |d| d.child(col(6.5, true).child(i.t("arena.rank.diff"))));
         let mut list: Vec<AnyElement> = vec![header.into_any_element()];
         for (n, r) in rows.iter().enumerate() {
             let (check, color) = match r.check_ok {
@@ -664,13 +921,24 @@ impl ArenaView {
                     .px(t.space(4))
                     .py(t.space(2))
                     .child(col(1.25, false).font_family(t.font_code.clone()).text_color(t.colors.fg_muted).child((n + 1).to_string()))
-                    .child(div().flex_1().min_w_0().flex().items_baseline().gap(t.space(2)).child(div().min_w_0().truncate().child(name)).child(div().flex_none().small(t).text_color(t.colors.fg_muted).child(r.provider.clone())))
-                    .child(col(7.5, false).truncate().text_color(color).child(check))
-                    .child(col(4.5, true).font_family(t.font_code.clone()).child(r.green_secs.map(fmt_secs).unwrap_or_else(|| "—".into())))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(t.rem(6.))
+                            .flex()
+                            .items_baseline()
+                            .gap(t.space(2))
+                            .child(div().min_w_0().truncate().child(name))
+                            .when(wide, |d| d.child(div().flex_none().small(t).text_color(t.colors.fg_muted).child(r.provider.clone()))),
+                    )
+                    .when(mid, |d| d.child(col(7.5, false).truncate().text_color(color).child(check)))
+                    .when(wide, |d| d.child(col(4.5, true).font_family(t.font_code.clone()).child(r.green_secs.map(fmt_secs).unwrap_or_else(|| "—".into()))))
                     .child(col(4.5, true).font_family(t.font_code.clone()).child(fmt_secs(r.work_secs)))
-                    .child(col(3.5, true).font_family(t.font_code.clone()).child(r.turns.to_string()))
-                    .child(col(4.5, true).font_family(t.font_code.clone()).child(r.cost.map(fmt_cost_ui).unwrap_or_else(|| "—".into())))
-                    .child(col(6.5, true).font_family(t.font_code.clone()).child(diff))
+                    .when(wide, |d| {
+                        d.child(col(3.5, true).font_family(t.font_code.clone()).child(r.turns.to_string()))
+                            .child(col(4.5, true).font_family(t.font_code.clone()).child(r.cost.map(fmt_cost_ui).unwrap_or_else(|| "—".into())))
+                    })
+                    .when(mid, |d| d.child(col(6.5, true).font_family(t.font_code.clone()).child(diff)))
                     .into_any_element(),
             );
         }
@@ -760,6 +1028,151 @@ impl ArenaView {
     }
 }
 
+impl ArenaView {
+    /// Riwayat prompt: prompt terakhir selalu tampil; tombol Riwayat membuka semua prompt (urut waktu).
+    fn prompts_card(&self, t: &Theme, i: &I18n, arena: &Arena, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // Arena lama tidak menyimpan riwayat: disusun dari pesan pengguna di sesi peserta (tanpa brief pertama).
+        let sessions: Vec<(String, Vec<(f64, String)>)> = if arena.prompts.is_empty() {
+            let chat = ChatStore::global(cx).read(cx);
+            arena
+                .participants
+                .iter()
+                .filter_map(|p| p.child_session_id.as_ref().and_then(|sid| chat.sessions.get(sid)).map(|st| (p.id.clone(), st)))
+                .map(|(pid, st)| {
+                    let msgs = st
+                        .messages
+                        .iter()
+                        .filter(|m| m.info.role == crate::core::types::Role::User)
+                        .skip(1)
+                        .map(|m| (m.info.created, crate::core::chat::message_text(m)))
+                        .collect();
+                    (pid, msgs)
+                })
+                .collect()
+        } else {
+            vec![]
+        };
+        let list = reconstruct_prompts(arena, &sessions);
+        let last = list.last()?.clone();
+        let name_of = |pid: &str| arena.participants.iter().find(|p| p.id == pid).map(|p| p.display_name()).unwrap_or_default();
+        let meta = |n: usize, pr: &crate::core::arena::ArenaPrompt| {
+            let mut parts = vec![];
+            if list.len() > 1 {
+                parts.push(format!("#{n}"));
+            }
+            parts.push(match &pr.to {
+                None => i.t("arena.prompt.toAll"),
+                Some(pid) => i.tp("arena.prompt.toOne", &[("name", &name_of(pid))]),
+            });
+            if let Some(d) = chrono::TimeZone::timestamp_millis_opt(&chrono::Local, pr.at as i64).single() {
+                parts.push(d.format("%H:%M").to_string());
+            }
+            if !pr.files.is_empty() {
+                parts.push(i.tp("arena.prompt.files", &[("n", &pr.files.len().to_string())]));
+            }
+            div()
+                .id(SharedString::from(format!("arena-pm-{n}")))
+                .small(t)
+                .text_color(t.colors.fg_muted)
+                .when(!pr.files.is_empty(), |d| d.tooltip(crate::ui::tooltip::text_tooltip(pr.files.join("\n").into())))
+                .child(parts.join(" · "))
+        };
+        let entry = |n: usize, pr: &crate::core::arena::ArenaPrompt, clamp: bool| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(t.rem(0.125))
+                .min_w_0()
+                .child(meta(n, pr))
+                .child(div().min_w_0().text_color(t.colors.fg).when(clamp, |d| d.max_h(t.rem(4.5)).overflow_hidden()).child(pr.text.clone()))
+        };
+        let body: AnyElement = if self.show_history && list.len() > 1 {
+            div()
+                .id("arena-prompts")
+                .flex()
+                .flex_col()
+                .gap(t.space(3))
+                .max_h(t.rem(16.))
+                .overflow_y_scroll()
+                .children(list.iter().enumerate().map(|(n, pr)| entry(n + 1, pr, false)))
+                .into_any_element()
+        } else {
+            entry(list.len(), &last, true).into_any_element()
+        };
+        let toggle = (list.len() > 1).then(|| {
+            let label = if self.show_history { i.t("arena.prompt.hide") } else { i.tp("arena.prompt.history", &[("n", &list.len().to_string())]) };
+            button("arena-history")
+                .label(label)
+                .leading_icon("clock")
+                .size(ControlSize::Sm)
+                .on_click(cx.listener(|s, _, _, cx| {
+                    s.show_history = !s.show_history;
+                    cx.notify();
+                }))
+        });
+        Some(
+            surface(t, SurfaceKind::Inset)
+                .flex()
+                .items_start()
+                .gap(t.space(3))
+                .p(t.space(3))
+                .child(div().pt(t.rem(0.125)).child(icon("chat").size(IconSize::Sm).color(t.colors.fg_muted)))
+                .child(div().flex_1().min_w_0().child(body))
+                .children(toggle)
+                .into_any_element(),
+        )
+    }
+
+    /// Lampiran composer: thumbnail gambar / nama berkas, masing-masing dengan tombol hapus.
+    fn files_row(&self, t: &Theme, i: &I18n, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.files.is_empty() {
+            return None;
+        }
+        let mut row = div().flex().flex_wrap().gap(t.space(1));
+        for (n, f) in self.files.iter().enumerate() {
+            let name = f.filename.clone().unwrap_or_else(|| crate::core::attachments::base_name_of(&f.url).to_string());
+            let thumb: AnyElement = if f.mime.starts_with("image/") {
+                let img = if f.url.starts_with("data:") {
+                    crate::core::gradient::image_of(&f.url).map(gpui::img)
+                } else {
+                    crate::core::attachments::path_from_file_url(&f.url).map(|p| gpui::img(std::path::PathBuf::from(p)))
+                };
+                match img {
+                    Some(im) => im.size(t.rem(rem::ICON_LG)).rounded(t.rem(rem::RADIUS_SM)).object_fit(gpui::ObjectFit::Cover).into_any_element(),
+                    None => super::file_icons::file_type_icon(t, &name, false, false, rem::ICON_LG),
+                }
+            } else {
+                super::file_icons::file_type_icon(t, &name, false, false, rem::ICON_LG)
+            };
+            row = row.child(
+                surface(t, SurfaceKind::Inset)
+                    .flex()
+                    .items_center()
+                    .gap(t.space(2))
+                    .max_w(t.rem(16.))
+                    .min_w_0()
+                    .pl(t.space(1))
+                    .py(t.space(1))
+                    .small(t)
+                    .child(thumb)
+                    .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+                    .child(
+                        icon_button(SharedString::from(format!("arena-file-x-{n}")), "close", i.tp("arena.composer.removeFile", &[("name", &name)]))
+                            .size(ControlSize::Sm)
+                            .variant(ButtonVariant::Ghost)
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                if n < s.files.len() {
+                                    s.files.remove(n);
+                                }
+                                cx.notify();
+                            })),
+                    ),
+            );
+        }
+        Some(row.into_any_element())
+    }
+}
+
 impl Render for ArenaView {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.global::<Theme>().clone();
@@ -782,93 +1195,42 @@ impl Render for ArenaView {
         self.ensure_tick(active, cx);
         let starting = store.read(cx).is_starting(&arena.id);
         let finished = arena.status == ArenaStatus::Finished;
-        let (cost, cost_unknown) = store.read(cx).total_cost(&arena.id, cx);
         let pending_perms: usize = {
             let chat = ChatStore::global(cx);
             let c = chat.read(cx);
             arena.participants.iter().filter_map(|p| p.child_session_id.as_ref()).filter_map(|s| c.sessions.get(s)).map(|s| s.permissions.len()).sum()
         };
-        // ---- Kepala ----
-        let status_label = match arena.status {
-            ArenaStatus::Draft => i.t("arena.status.draft"),
-            ArenaStatus::Running if active => i.t("arena.status.running"),
-            ArenaStatus::Running => i.t("arena.status.idle"),
-            ArenaStatus::Finished => i.t("arena.status.finished"),
-        };
-        let mut sub = vec![i.tp("arena.head.players", &[("n", &arena.participants.len().to_string())]), status_label];
-        if !arena.check_command.is_empty() {
-            sub.push(i.tp("arena.head.check", &[("cmd", &arena.check_command)]));
-        } else {
-            sub.push(i.t("arena.head.noCheck"));
-        }
-        let cost_text = match arena.budget_usd {
-            Some(b) => i.tp("arena.head.costBudget", &[("cost", &fmt_cost_ui(cost)), ("budget", &fmt_cost_ui(b))]),
-            None => i.tp("arena.head.cost", &[("cost", &fmt_cost_ui(cost))]),
-        };
-        let cost_el = div()
-            .id("arena-cost")
-            .flex_none()
-            .small(&t)
-            .font_family(t.font_code.clone())
-            .text_color(if arena.budget_hit { t.colors.warning } else { t.colors.fg_muted })
-            .when(cost_unknown, |d| d.tooltip(crate::ui::tooltip::text_tooltip(i.t("arena.head.costUnknown").into())))
-            .child(if cost_unknown { format!("{cost_text}*") } else { cost_text });
-        let arena_c = arena.clone();
-        let header = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(t.space(2))
-            .child(icon("trophy").size(IconSize::Md).color(t.colors.fg_muted))
-            .child(div().flex_1().min_w(t.rem(12.)).flex().flex_col().gap(t.rem(0.125)).child(div().typo(&t, crate::theme::H3).truncate().child(arena.title.clone())).child(div().small(&t).text_color(t.colors.fg_muted).truncate().child(sub.join(" · "))))
-            .when(!finished && self.check_edit.is_none(), |d| {
-                let cmd = arena.check_command.clone();
-                d.child(icon_button("arena-edit-check", "edit", i.t("arena.head.editCheck")).size(ControlSize::Sm).variant(ButtonVariant::Ghost).on_click(cx.listener(move |s, _, w, cx| s.edit_check(&cmd, w, cx))))
-            })
-            .child(cost_el)
-            .when(pending_perms > 1, |d| {
-                let a = arena_c.clone();
-                d.child(button("arena-allow-all").label(i.tp("arena.head.allowAll", &[("n", &pending_perms.to_string())])).leading_icon("shield").size(ControlSize::Sm).on_click(cx.listener(move |s, _, _, cx| s.reply_all(&a, PermissionReply::Once, cx))))
-            })
-            .when(active && !starting, |d| {
-                let aid = arena.id.clone();
-                d.child(button("arena-stop-all").label(i.t("arena.head.stopAll")).leading_icon("stop_filled").size(ControlSize::Sm).on_click(move |_, _, cx| {
-                    ArenaStore::global(cx).update(cx, |a, cx| a.stop(&aid, None, cx));
-                }))
-            })
-            .when(arena.status == ArenaStatus::Running && !active, |d| {
-                let a = arena_c.clone();
-                d.child(button("arena-finish").label(i.t("arena.head.finish")).leading_icon("check").size(ControlSize::Sm).variant(ButtonVariant::Solid).on_click(cx.listener(move |s, _, _, cx| s.open_finish(&a, cx))))
-            });
-        // ---- Banner ----
+        // ---- Banner (hanya bila ada yang perlu diperhatikan) ----
         let mut banners: Vec<AnyElement> = vec![];
-        if let Some(e) = self.check_edit.clone() {
+        if let Some(free) = self.low_memory.filter(|_| !finished) {
+            let gb = format!("{:.1}", free as f64 / 1_073_741_824.);
+            let mut b = banner(BannerTone::Warning, i.t("arena.mem.title")).description(i.tp("arena.mem.body", &[("gb", &crate::i18n::localize_decimal(gb))])).icon("triangle_alert");
+            if !self.servers.is_empty() {
+                b = b.action(button("arena-mem-stop").label(i.t("arena.mem.stopServers")).size(ControlSize::Sm).on_click(cx.listener(|s, _, _, cx| s.stop_servers(None, cx))));
+            }
+            banners.push(b.into_any_element());
+        }
+        if pending_perms > 1 {
+            let a = arena.clone();
             banners.push(
-                crate::ui::settings_group(
-                    &t,
-                    "",
-                    None,
-                    vec![crate::ui::settings_row(
-                        &t,
-                        i.t("arena.new.check"),
-                        Some(i.t("arena.head.editCheckDesc").into()),
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(t.space(2))
-                            .child(div().w(t.rem(15.)).child(e))
-                            .child(button("arena-check-cancel").label(i.t("ui.cancel")).match_input().on_click(cx.listener(|s, _, _, cx| {
-                                s.check_edit = None;
-                                cx.notify();
-                            })))
-                            .child(button("arena-check-save").label(i.t("sb.save")).variant(ButtonVariant::Solid).match_input().on_click(cx.listener(|s, _, _, cx| s.save_check(cx)))),
-                        None,
-                    )],
-                ),
+                banner(BannerTone::Warning, i.tp("arena.perm.title", &[("n", &pending_perms.to_string())]))
+                    .description(i.t("arena.perm.body"))
+                    .icon("shield")
+                    .action(button("arena-allow-all").label(i.tp("arena.head.allowAll", &[("n", &pending_perms.to_string())])).size(ControlSize::Sm).on_click(cx.listener(move |s, _, _, cx| s.reply_all(&a, PermissionReply::Once, cx))))
+                    .into_any_element(),
             );
         }
         if arena.status == ArenaStatus::Draft {
-            banners.push(banner(BannerTone::Info, i.t("arena.draft.title")).description(i.t("arena.draft.body")).icon("info").into_any_element());
+            let cmd = arena.check_command.clone();
+            let check = if cmd.is_empty() { i.t("arena.head.noCheck") } else { i.tp("arena.head.check", &[("cmd", &cmd)]) };
+            let mut b = banner(BannerTone::Info, i.t("arena.draft.title")).description(format!("{} {}.", i.t("arena.draft.body"), check)).icon("info");
+            if self.check_edit.is_none() {
+                b = b.action(button("arena-draft-check").label(i.t("arena.head.editCheck")).size(ControlSize::Sm).on_click(cx.listener(move |s, _, w, cx| s.edit_check(&cmd, w, cx))));
+            }
+            banners.push(b.into_any_element());
+            if self.check_edit.is_some() {
+                banners.push(self.check_line(&t, &i, &arena, cx));
+            }
         }
         if arena.budget_hit {
             banners.push(banner(BannerTone::Warning, i.t("arena.budget.title")).description(i.t("arena.budget.body")).icon("triangle_alert").into_any_element());
@@ -899,19 +1261,7 @@ impl Render for ArenaView {
                 banners.push(banner(BannerTone::Warning, i.t("arena.cleanup.title")).description(desc).icon("triangle_alert").action(retry).into_any_element());
             }
         }
-        let prompt_card = arena.first_prompt.clone().map(|p| {
-            surface(&t, SurfaceKind::Inset)
-                .id("arena-prompt")
-                .flex()
-                .gap(t.space(2))
-                .p(t.space(3))
-                .max_h(t.rem(6.))
-                .overflow_y_scroll()
-                .small(&t)
-                .text_color(t.colors.fg_muted)
-                .child(icon("chat").size(IconSize::Sm).color(t.colors.fg_muted))
-                .child(div().flex_1().min_w_0().child(p))
-        });
+        let prompts = self.prompts_card(&t, &i, &arena, cx);
         // ---- Grid ----
         let n = arena.participants.len();
         let cols = if self.width > 0. && self.width < 560. {
@@ -948,25 +1298,15 @@ impl Render for ArenaView {
         }
         let ranking = (arena.status != ArenaStatus::Draft).then(|| {
             let rows = store.read(cx).ranking(&arena.id, cx);
-            self.ranking_table(&t, &i, &arena, &rows)
+            self.ranking_table(&t, &i, &arena, &rows, active, cx)
         });
         let content = div()
             .id("arena-scroll")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(t.space(3))
-                    .p(t.space(4))
-                    .child(header)
-                    .children(banners)
-                    .children(prompt_card)
-                    .child(grid)
-                    .children(ranking),
-            );
+            .track_scroll(&self.scroll)
+            .child(div().flex().flex_col().gap(t.space(3)).p(t.space(4)).children(banners).children(prompts).child(grid).children(ranking));
         // ---- Composer ----
         let mut targets: Vec<(SharedString, SharedString)> = vec![("".into(), i.t("arena.composer.all").into())];
         for p in arena.participants.iter().filter(|p| p.task_id.is_some()) {
@@ -996,15 +1336,30 @@ impl Render for ArenaView {
             Some(i.t("arena.composer.assistedNote"))
         } else if arena.status == ArenaStatus::Draft {
             Some(i.t("arena.composer.firstNote"))
+        } else if active {
+            Some(i.t("arena.status.running"))
         } else {
-            None
+            Some(i.t("arena.composer.idleNote"))
         };
+        let attach = icon_button("arena-attach", "paperclip", i.t("arena.composer.attach")).round(true).disabled(finished).on_click(cx.listener(|s, _, _, cx| s.pick_files(cx)));
+        let stop_all = (active && !starting).then(|| {
+            let aid = arena.id.clone();
+            button("arena-stop-all").label(i.t("arena.head.stopAll")).leading_icon("stop_filled").size(ControlSize::Sm).on_click(move |_, _, cx| {
+                ArenaStore::global(cx).update(cx, |a, cx| a.stop(&aid, None, cx));
+            })
+        });
+        let drop_bg = t.colors.active;
+        let files_row = self.files_row(&t, &i, cx);
         let composer = div().w_full().px(t.space(3)).pb(t.space(3)).child(
             surface(&t, SurfaceKind::Composer)
+                .id("arena-composer")
                 .flex()
                 .flex_col()
                 .gap(t.space(2))
                 .p(t.space(3))
+                .drag_over::<gpui::ExternalPaths>(move |st, _, _, _| st.bg(drop_bg))
+                .on_drop(cx.listener(|s, d: &gpui::ExternalPaths, _, cx| s.attach_paths(d.paths(), cx)))
+                .children(files_row)
                 .child(self.input.clone())
                 .child(
                     div()
@@ -1012,8 +1367,10 @@ impl Render for ArenaView {
                         .items_center()
                         .gap(t.space(2))
                         .min_w_0()
+                        .child(attach)
                         .child(target_sel)
                         .child(div().flex_1().min_w_0().truncate().small(&t).text_color(t.colors.fg_muted).children(note))
+                        .children(stop_all)
                         .child(
                             icon_button("arena-send", "arrow_up", i.t("arena.composer.send"))
                                 .variant(ButtonVariant::Solid)

@@ -124,6 +124,42 @@ pub fn stop_all_running() {
     }
 }
 
+/// `path` sama dengan atau berada di dalam folder `root` (tanpa peka huruf besar dan pemisah `/` vs `\`).
+pub fn path_under(path: &str, root: &str) -> bool {
+    let norm = |p: &str| p.replace('/', "\\").trim_end_matches('\\').to_lowercase();
+    let (p, r) = (norm(path), norm(root));
+    !r.is_empty() && (p == r || p.starts_with(&format!("{r}\\")))
+}
+
+/// Job hidup yang folder kerjanya di dalam `root` (mis. worktree peserta Arena): `(id, nama, port)`.
+pub fn running_under(root: &str) -> Vec<(String, String, Vec<u16>)> {
+    crate::jobs::list(&jobs_dir())
+        .into_iter()
+        .filter(|j| is_live(j["status"].as_str().unwrap_or("")) && path_under(j["cwd"].as_str().unwrap_or(""), root))
+        .map(|j| {
+            let ports = j["ports"].as_array().map(|a| a.iter().filter_map(|p| p.as_u64().map(|p| p as u16)).collect()).unwrap_or_default();
+            (j["id"].as_str().unwrap_or("").to_string(), j["name"].as_str().unwrap_or("").to_string(), ports)
+        })
+        .collect()
+}
+
+/// Hentikan semua job hidup di dalam `root`; kembalikan jumlah yang dihentikan.
+pub fn stop_under(root: &str) -> usize {
+    let dir = jobs_dir();
+    let mut n = 0;
+    for j in crate::jobs::list(&dir) {
+        if !is_live(j["status"].as_str().unwrap_or("")) || !path_under(j["cwd"].as_str().unwrap_or(""), root) {
+            continue;
+        }
+        let Some(id) = j["id"].as_str() else { continue };
+        let r = if is_orphan(&j) { stop_orphan(&dir, id) } else { crate::jobs::control(&dir, id, "stop") };
+        if r.is_ok() {
+            n += 1;
+        }
+    }
+    n
+}
+
 pub struct JobsPanel {
     jobs: Vec<Value>,
     error: Option<String>,
@@ -380,5 +416,18 @@ impl Render for JobsPanel {
             list = list.child(row);
         }
         col.child(list)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::path_under;
+
+    #[test]
+    fn job_di_dalam_worktree() {
+        assert!(path_under("C:\\a\\wt-1", "C:/a/wt-1"));
+        assert!(path_under("c:/A/wt-1/web", "C:\\a\\wt-1\\"));
+        assert!(!path_under("C:\\a\\wt-10", "C:\\a\\wt-1"));
+        assert!(!path_under("C:\\a", ""));
     }
 }

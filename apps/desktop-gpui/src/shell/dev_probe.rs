@@ -93,9 +93,9 @@ pub fn execute(req: &ControlRequest, window: &mut Window, cx: &mut App, run: &mu
             let (arena, text, pid) = (s(a, "arena"), s(a, "text"), s(a, "participant"));
             let st = ArenaStore::global(cx);
             if !pid.is_empty() {
-                return done(st.update(cx, |st, cx| st.send_one(&arena, &pid, text, cx)).map(|_| json!("ok")));
+                return done(st.update(cx, |st, cx| st.send_one(&arena, &pid, text, vec![], cx)).map(|_| json!("ok")));
             }
-            let task = st.update(cx, |st, cx| st.broadcast(&arena, text, cx));
+            let task = st.update(cx, |st, cx| st.broadcast(&arena, text, vec![], cx));
             let req = req.clone();
             cx.spawn(async move |cx| {
                 let errs = task.await;
