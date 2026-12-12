@@ -27,6 +27,10 @@ pub struct Root {
     capturing_screens: bool,
     /// Dialog konfirmasi Dev Tools → hapus semua sesi Chat.
     confirm_chats: bool,
+    /// Fokus keyboard modal Pengaturan: saat dibuka (mis. Ctrl+,) fokus dipindah ke sini agar Esc ditangani modal itu,
+    /// bukan tertahan di composer di belakangnya.
+    settings_focus: gpui::FocusHandle,
+    settings_was_open: bool,
 }
 
 impl Root {
@@ -257,7 +261,7 @@ impl Root {
             }
         })
         .detach();
-        Self { app, titlebar, sidebar, layout, toasts, palette: None, gsearch: None, imagegen: None, devtools: None, capturing_screens: false, confirm_chats: false, settings_page, design_page, screens_page, labs_page, usage_page, onboarding_page }
+        Self { app, titlebar, sidebar, layout, toasts, palette: None, gsearch: None, imagegen: None, devtools: None, capturing_screens: false, confirm_chats: false, settings_focus: cx.focus_handle(), settings_was_open: false, settings_page, design_page, screens_page, labs_page, usage_page, onboarding_page }
     }
 
     /// Perintah yang dipicu pengguna (menu, palet, pintasan): dicatat ke "Terakhir digunakan" lalu dijalankan.
@@ -805,9 +809,14 @@ impl Root {
 }
 
 impl Render for Root {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.global::<Theme>().clone();
         let route = self.app.read(cx).current().to_string();
+        let settings_open = is_settings_modal(&route);
+        if settings_open && !self.settings_was_open && !self.settings_focus.contains_focused(window, cx) {
+            window.focus(&self.settings_focus, cx);
+        }
+        self.settings_was_open = settings_open;
         // Modal Pengaturan menutupi workspace: webview Browser (native, di atas UI) harus disembunyikan.
         crate::ui::set_cover(is_settings_modal(&route));
         if !(route == "/" || route.is_empty()) {
@@ -817,7 +826,7 @@ impl Render for Root {
             self.layout.clone().into_any_element()
         } else if is_settings_modal(&route) {
             // v2: Pengaturan = modal melayang di atas ruang kerja (backdrop pudar, Esc/klik luar menutup).
-            settings_modal(&t, self.layout.clone().into_any_element(), self.settings_page.clone().into_any_element(), self.app.clone())
+            settings_modal(&t, self.layout.clone().into_any_element(), self.settings_page.clone().into_any_element(), self.app.clone(), &self.settings_focus)
         } else if route == "/design-system" {
             self.design_page.clone().into_any_element()
         } else if route == "/screens" {
@@ -888,7 +897,7 @@ impl Render for Root {
 }
 
 /// Bingkai modal Pengaturan: ruang kerja tetap terlihat di belakang backdrop, kartu besar ber-elevasi modal.
-fn settings_modal(t: &Theme, workspace: gpui::AnyElement, page: gpui::AnyElement, app: Entity<AppState>) -> gpui::AnyElement {
+fn settings_modal(t: &Theme, workspace: gpui::AnyElement, page: gpui::AnyElement, app: Entity<AppState>, focus: &gpui::FocusHandle) -> gpui::AnyElement {
     let (a1, a2) = (app.clone(), app);
     div()
         .relative()
@@ -897,6 +906,7 @@ fn settings_modal(t: &Theme, workspace: gpui::AnyElement, page: gpui::AnyElement
         .child(
             div()
                 .id("settings-modal")
+                .track_focus(focus)
                 .absolute()
                 .inset_0()
                 .flex()
