@@ -121,7 +121,9 @@ impl ChatPanel {
             }
         }
         if !st.todos.is_empty() {
-            dock.push(self.todo_list(&t, &i, &st.todos, cx));
+            // Giliran sudah berhenti (selesai/gagal) tetapi agent tak sempat menutup tugasnya → tampilkan "terhenti", bukan berputar.
+            let halted = matches!(st.status, SessionRunStatus::Idle);
+            dock.push(self.todo_list(&t, &i, &st.todos, halted, cx));
         }
         dock
     }
@@ -433,7 +435,7 @@ impl ChatPanel {
         card.into_any_element()
     }
 
-    fn todo_list(&mut self, t: &Theme, i: &I18n, todos: &[Todo], cx: &mut Context<Self>) -> AnyElement {
+    fn todo_list(&mut self, t: &Theme, i: &I18n, todos: &[Todo], halted: bool, cx: &mut Context<Self>) -> AnyElement {
         let done = todos.iter().filter(|x| matches!(x.status, TodoStatus::Completed | TodoStatus::Cancelled)).count();
         // Selesai semua → daftar terlipat sendiri; tugas baru (ada yang belum selesai) → terbuka lagi. Di antaranya pilihan
         // pengguna (klik kepala) dihormati.
@@ -444,7 +446,7 @@ impl ChatPanel {
         self.dock.todos_all_done = Some(all_done);
         let open = !self.dock.todos_closed;
         let active = todos.iter().position(|x| x.status == TodoStatus::InProgress);
-        let current = active.map(|a| todos[a].content.clone()).unwrap_or_else(|| if done == todos.len() { i.t("todo.allDone") } else { String::new() });
+        let current = active.map(|a| if halted { i.tp("todo.halted", &[("task", &todos[a].content)]) } else { todos[a].content.clone() }).unwrap_or_else(|| if done == todos.len() { i.t("todo.allDone") } else { String::new() });
         let head = div()
             .id("todos-head")
             .flex()
@@ -482,6 +484,7 @@ impl ChatPanel {
             for (n, x) in todos.iter().enumerate() {
                 let st = x.status;
                 let ip = st == TodoStatus::InProgress;
+                let paused = ip && halted;
                 let mark = div()
                     .flex()
                     .flex_none()
@@ -501,6 +504,7 @@ impl ChatPanel {
                     .child(match st {
                         TodoStatus::Completed => icon("check").size(IconSize::Sm).into_any_element(),
                         TodoStatus::Cancelled => icon("x").size(IconSize::Sm).into_any_element(),
+                        TodoStatus::InProgress if paused => icon("stop").size(IconSize::Sm).color(t.colors.fg_muted).into_any_element(),
                         TodoStatus::InProgress => working(SharedString::from(format!("todo-w-{n}"))).variant(WorkingVariant::Ripple).size(WorkingSize::Dot).into_any_element(),
                         TodoStatus::Pending => div().into_any_element(),
                     });

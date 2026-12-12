@@ -625,7 +625,8 @@ fn process_timeline(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, process: &[
         // Giliran terputus tak pernah punya `completed`: hentikan durasi di aktivitas terakhir, bukan "sekarang".
         let end = info.completed.unwrap_or_else(|| crate::core::resume::last_activity(process).unwrap_or(info.created).max(info.created));
         let time = fmt_secs(i, tv::elapsed_seconds(end - info.created));
-        let label = if ctx.interrupted { "work.head.stopped" } else if tv::only_thinking(process) { "work.head.thought" } else { "work.head.done" };
+        let errored = info.error.as_ref().is_some_and(|e| e.name != "MessageAbortedError");
+        let label = if ctx.interrupted { "work.head.stopped" } else if errored { "work.head.failed" } else if tv::only_thinking(process) { "work.head.thought" } else { "work.head.done" };
         let failed = tv::count_failed(process);
         col = col.child(
             head.cursor_pointer()
@@ -760,7 +761,7 @@ pub(super) fn assistant_msg(t: &Theme, i: &I18n, cx: &App, me: &WeakEntity<ChatP
         col = col.child(interrupted_notice(t, i, me, ctx, &turn_id));
     }
     if let Some(e) = &info.error {
-        col = col.child(div().small(t).text_color(t.colors.danger).child(if e.name == "MessageAbortedError" { i.t("chat.aborted") } else { e.message.clone() }));
+        col = col.child(div().small(t).text_color(t.colors.danger).child(if e.name == "MessageAbortedError" { i.t("chat.aborted") } else { friendly_error(i, &e.message) }));
     }
     if let Some(model) = info.model_id.as_ref().filter(|_| ctx.footer != ReplyFooter::Never) {
         let sep_pair = |el: gpui::Div| {
@@ -780,7 +781,12 @@ pub(super) fn assistant_msg(t: &Theme, i: &I18n, cx: &App, me: &WeakEntity<ChatP
                     meta = meta.child(sep_pair(div().child(token_chip(i, u, info.cost, &info.id))));
                 }
                 use chrono::TimeZone;
-                let when = chrono::Local.timestamp_millis_opt(c as i64).single().map(|d| d.format("%-d %b %H.%M").to_string()).unwrap_or_default();
+                let when = chrono::Local.timestamp_millis_opt(c as i64).single().map(|d| {
+                    use chrono::Datelike;
+                    const ID: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+                    let mon = if i.locale == crate::i18n::Locale::Id { ID[d.month0() as usize].to_string() } else { d.format("%b").to_string() };
+                    format!("{} {mon} {}", d.day(), d.format("%H.%M"))
+                }).unwrap_or_default();
                 meta = meta.child(sep_pair(div().child(when)));
             }
         }
@@ -1260,4 +1266,14 @@ mod toolbar_tests {
         assert_eq!(parse_message_link("zandor://chat/a/b/%ZZ"), None);
         assert!(export_file_name("md").starts_with("respons-"));
     }
+}
+
+/// Galat penyedia yang sudah dikenal (teks mentah bahasa Inggris dari engine) diterjemahkan ke kalimat ramah; sisanya
+/// ditampilkan apa adanya.
+pub fn friendly_error(i: &I18n, msg: &str) -> String {
+    let l = msg.to_ascii_lowercase();
+    if l.contains("free usage limit reached") {
+        return i.t("chat.err.freeLimit");
+    }
+    msg.to_string()
 }

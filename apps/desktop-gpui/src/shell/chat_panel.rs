@@ -1136,7 +1136,11 @@ impl ChatPanel {
                 inner = inner.child(qcard);
             }
             if let Some(e) = &c.error {
-                inner = inner.child(div().text_color(t.colors.danger).child(e.clone()));
+                // Galat yang sama sudah tampil di bawah jawaban asisten terakhir → jangan diulang.
+                let dup = c.last_assistant.and_then(|k| c.turns[k].message.info.error.as_ref()).is_some_and(|me| me.message.trim() == e.trim());
+                if !dup {
+                    inner = inner.child(div().text_color(t.colors.danger).child(chat_parts::friendly_error(i, e)));
+                }
                 if let Some(ls) = &c.limit_switch {
                     inner = inner.child(limit_card(&t, i, ls, cx));
                 }
@@ -2132,6 +2136,10 @@ impl Render for ChatPanel {
         }
         let turn_nav = self.render_turn_navigator(&turns, off, &t, i, cx);
         let has_turn_nav = turn_nav.is_some();
+        let failed_model = last_assistant.and_then(|k| {
+            let m = &turns[k].message.info;
+            Some(crate::core::engine::ModelRef { provider_id: m.provider_id.clone()?, model_id: m.model_id.clone()? })
+        });
         let ictx = std::rc::Rc::new(ChatItems {
             turns,
             sid: sid.clone(),
@@ -2148,7 +2156,12 @@ impl Render for ChatPanel {
             retry: if let SessionRunStatus::Retry { attempt, message } = &st.status { Some((*attempt, message.clone())) } else { None },
             error: st.error.clone(),
             limit_switch: st.error.as_deref().and_then(|e| {
-                let model = self.chat.read(cx).model.clone()?;
+                // Pakai model giliran yang gagal (pesan asisten terakhir), bukan pilihan composer: sesi bisa sudah
+                // dipindah ke model lain sehingga galat OpenCode keliru ditempelkan ke agent ACP yang sehat.
+                let model = match failed_model.clone() {
+                    Some(m) => m,
+                    None => self.chat.read(cx).model.clone()?,
+                };
                 crate::core::acp::agents::by_provider(&model.provider_id)?;
                 // Kuota akun aktif tercatat habis → kartu tampil walau teks galat CLI tidak dikenali.
                 let now = crate::core::quota::now_ms();
