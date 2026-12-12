@@ -3857,7 +3857,7 @@
   "arena.backToGrid": "Kembali ke grid",
   "arena.engine.opencode": "OpenCode",
   "arena.new.dialogTitle": "Arena baru · {name}",
-  "arena.new.dialogDesc": "Satu prompt dikerjakan beberapa model sekaligus, masing-masing di worktree git sendiri, lalu hasilnya dibandingkan.",
+  "arena.new.dialogDesc": "Satu prompt dikerjakan beberapa model sekaligus, masing-masing di worktree git sendiri, lalu hasilnya dibandingkan. Peserta boleh mengubah berkas di folder kerjanya tanpa bertanya; akses ke luar folder tetap minta izin.",
   "arena.new.group": "Arena",
   "arena.new.title": "Judul",
   "arena.new.titleDesc": "Nama singkat untuk mengenali Arena ini di Sidebar.",
@@ -3921,7 +3921,7 @@
   "arena.cell.answer": "Jawab",
   "arena.cell.open": "Buka",
   "arena.cell.sendHere": "Kirim ke sini",
-  "arena.cell.stop": "Hentikan peserta",
+  "arena.cell.stop": "Hentikan",
   "arena.cell.recheck": "Jalankan cek lagi",
   "arena.rank.title": "Peringkat",
   "arena.rank.desc": "Cek lolos lebih dulu, lalu yang lebih cepat dan lebih murah. Peserta yang dibantu diturunkan.",
@@ -3964,5 +3964,13 @@
   "arena.cleanup.title": "Ada worktree yang belum terhapus",
   "arena.cleanup.body": "{n} folder worktree masih dipakai proses lain; coba bersihkan lagi sebentar lagi.",
   "arena.cleanup.retry": "Coba bersihkan lagi",
-  "arena.cleanup.done": "Worktree sudah dibersihkan"
+  "arena.cleanup.done": "Worktree sudah dibersihkan",
+  "arena.err.connection": "Koneksi ke engine terputus. Kirim ke sini untuk melanjutkan.",
+  "arena.err.limit": "Batas pemakaian model tercapai. Coba lagi nanti atau ganti model.",
+  "arena.cell.noChanges": "Tanpa perubahan",
+  "arena.finish.go.merge": "Gabungkan & selesaikan",
+  "arena.finish.go.keep": "Simpan & selesaikan",
+  "arena.finish.go.discard": "Buang semua",
+  "arena.finish.emptyWinner": "Pemenang tidak mengubah berkas apa pun",
+  "arena.finish.emptyWinnerDesc": "Tidak ada yang bisa digabung. Pilih peserta lain atau pilih Simpan semua."
 }

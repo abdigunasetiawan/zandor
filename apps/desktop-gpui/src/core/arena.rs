@@ -370,7 +370,7 @@ pub struct RankRow {
     pub assisted: bool,
 }
 
-/// Urutkan peringkat: selesai lebih dulu, cek lolos > tanpa cek > gagal, lebih cepat hijau/selesai, lebih murah.
+/// Urutkan peringkat: cek lolos > tanpa cek > tanpa perubahan > cek gagal, lalu selesai lebih dulu, lebih cepat hijau/selesai, lebih murah.
 pub fn rank(rows: &mut [RankRow]) {
     fn status_score(s: TaskStatus) -> u8 {
         match s {
@@ -380,16 +380,21 @@ pub fn rank(rows: &mut [RankRow]) {
             TaskStatus::Cancelled => 3,
         }
     }
-    fn check_score(c: Option<bool>) -> u8 {
-        match c {
+    // Peserta tanpa perubahan berkas tidak menghasilkan apa-apa: cek yang "lolos" hanya karena tes lama tetap hijau
+    // tidak boleh mengungguli peserta yang benar-benar bekerja.
+    fn check_score(r: &RankRow) -> u8 {
+        if r.diff.as_ref().is_some_and(|d| d.files == 0) {
+            return 2;
+        }
+        match r.check_ok {
             Some(true) => 0,
             None => 1,
-            Some(false) => 2,
+            Some(false) => 3,
         }
     }
     rows.sort_by(|a, b| {
-        check_score(a.check_ok)
-            .cmp(&check_score(b.check_ok))
+        check_score(a)
+            .cmp(&check_score(b))
             .then(status_score(a.status).cmp(&status_score(b.status)))
             .then(a.assisted.cmp(&b.assisted))
             .then(a.green_secs.unwrap_or(u64::MAX).cmp(&b.green_secs.unwrap_or(u64::MAX)))
@@ -412,15 +417,54 @@ pub fn fmt_secs(secs: u64) -> String {
 
 /// Biaya USD ringkas (`$0.0123`, `$1.24`).
 pub fn fmt_cost(c: f64) -> String {
-    if c < 0.01 { format!("${c:.4}") } else { format!("${c:.2}") }
+    if c <= 0. {
+        "$0".into()
+    } else if c < 0.01 {
+        format!("${c:.4}")
+    } else {
+        format!("${c:.2}")
+    }
 }
 
-/// Tabel peringkat sebagai Markdown (untuk disalin).
+/// [`fmt_cost`] dengan pemisah desimal bahasa UI (koma di Indonesia), untuk tampilan.
+pub fn fmt_cost_ui(c: f64) -> String {
+    crate::i18n::localize_decimal(fmt_cost(c))
+}
+
+/// Ganti path absolut folder kerja peserta di teks langkah dengan path relatif (`C:/…/kasir-dt-1/a.js` → `a.js`), agar
+/// sel tidak dipenuhi path panjang. Pencocokan tanpa peduli huruf besar/kecil dan jenis garis miring.
+pub fn relative_to_worktree(text: &str, worktree: &str) -> String {
+    let norm = |x: &str| x.replace('\\', "/");
+    let wt = norm(worktree).trim_end_matches('/').to_string();
+    if wt.is_empty() {
+        return text.to_string();
+    }
+    let t = norm(text);
+    let (tl, wl) = (t.to_lowercase(), wt.to_lowercase());
+    let mut out = String::new();
+    let mut i = 0;
+    while let Some(off) = tl[i..].find(&wl) {
+        let at = i + off;
+        out.push_str(&t[i..at]);
+        i = at + wt.len();
+        if t[i..].starts_with('/') {
+            i += 1;
+        } else {
+            // Folder kerja itu sendiri (tanpa berkas di belakangnya).
+            out.push('.');
+        }
+    }
+    out.push_str(&t[i..]);
+    // Teks tanpa path folder kerja dikembalikan apa adanya (jangan ubah garis miring perintah lain).
+    if out == t { text.to_string() } else { out }
+}
+
 /// Ringkasan kegagalan pembersihan worktree.
 pub fn cleanup_summary(n: usize) -> String {
     format!("Arena diselesaikan, tetapi {n} worktree belum terhapus.")
 }
 
+/// Tabel peringkat sebagai Markdown (untuk disalin).
 pub fn ranking_markdown(title: &str, rows: &[RankRow]) -> String {
     let mut out = format!("## Arena: {title}\n\n| # | Model | Status | Cek | Hijau | Kerja | Giliran | Biaya | Diff |\n|---|---|---|---|---|---|---|---|---|\n");
     for (n, r) in rows.iter().enumerate() {
@@ -1486,5 +1530,34 @@ mod tests {
         let only = session_metrics(&v[..2]);
         assert_eq!(only.last_step.as_deref(), Some("Rencana"));
         assert_eq!(session_metrics(&v[..1]).cost, None);
+    }
+
+    #[test]
+    fn tanpa_perubahan_turun_peringkat() {
+        let row = |id: &str, check: Option<bool>, files: u32| RankRow {
+            participant_id: id.into(),
+            name: id.into(),
+            provider: String::new(),
+            status: TaskStatus::Done,
+            check_ok: check,
+            green_secs: Some(1),
+            work_secs: 1,
+            turns: 1,
+            cost: None,
+            diff: Some(DiffStat { files, added: files, removed: 0 }),
+            assisted: false,
+        };
+        let mut rows = vec![row("kosong", Some(true), 0), row("gagal", Some(false), 1), row("kerja", Some(true), 2)];
+        rank(&mut rows);
+        let ids: Vec<&str> = rows.iter().map(|r| r.participant_id.as_str()).collect();
+        assert_eq!(ids, ["kerja", "kosong", "gagal"]);
+    }
+
+    #[test]
+    fn path_relatif_worktree() {
+        let wt = r"C:\Users\A B\.zandor-worktrees\kasir-dt-1";
+        assert_eq!(relative_to_worktree("read · C:/Users/A B/.zandor-worktrees/kasir-dt-1/diskon.js", wt), "read · diskon.js");
+        assert_eq!(relative_to_worktree(r"bash · ls c:\users\a b\.zandor-worktrees\kasir-dt-1", wt), "bash · ls .");
+        assert_eq!(relative_to_worktree(r"bash · dir C:\Windows", wt), r"bash · dir C:\Windows");
     }
 }

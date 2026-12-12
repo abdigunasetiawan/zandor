@@ -136,6 +136,32 @@ pub fn execute(req: &ControlRequest, window: &mut Window, cx: &mut App, run: &mu
             .detach();
             Some(Outcome::Deferred)
         }
+        "dev_arena_ui" => {
+            let Some(v) = cx.try_global::<super::arena_view::DevArenaView>().and_then(|v| v.0.upgrade()) else {
+                return done(Err("tampilan Arena belum dibuka".into()));
+            };
+            done(v.update(cx, |v, cx| v.dev_op(&s(a, "op"), &s(a, "a1"), &s(a, "a2"), cx)).map(|_| json!("ok")))
+        }
+        "dev_reply" => {
+            // Jawab satu izin peserta (padanan tombol Izinkan/Tolak di sel).
+            let sid = s(a, "session");
+            let chat = crate::core::chat_store::ChatStore::global(cx);
+            let rid = chat.read(cx).sessions.get(&sid).and_then(|st| st.permissions.first().map(|r| r.id.clone()));
+            let Some(rid) = rid else { return done(Err("tidak ada izin menunggu".into())) };
+            let reply = if s(a, "allow") == "1" { crate::core::types::PermissionReply::Once } else { crate::core::types::PermissionReply::Reject };
+            chat.update(cx, |c, cx| c.reply_permission(&sid, &rid, reply, cx));
+            done(Ok(json!("ok")))
+        }
+        "dev_size" => {
+            let w = a.get("w").and_then(Value::as_f64).unwrap_or(1280.);
+            let h = a.get("h").and_then(Value::as_f64).unwrap_or(800.);
+            window.resize(gpui::size(gpui::px(w as f32), gpui::px(h as f32)));
+            done(Ok(json!("ok")))
+        }
+        "dev_theme" => {
+            let st = crate::core::settings::SettingsStore::global(cx);
+            done(st.update(cx, |s2, cx| s2.set("theme", json!(s(a, "theme")), cx)).map(|_| json!("ok")))
+        }
         "dev_arena_cleanup" => {
             let task = ArenaStore::global(cx).update(cx, |st, cx| st.retry_cleanup(&s(a, "arena"), cx));
             let req = req.clone();

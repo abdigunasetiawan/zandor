@@ -932,7 +932,13 @@ pub fn settings_group(
     desc: Option<SharedString>,
     rows: Vec<AnyElement>,
 ) -> AnyElement {
-    group_card(t, title, desc, rows, false)
+    group_card(t, title, desc, rows, false, true)
+}
+
+/// Seperti [`settings_group`], tanpa jarak bawah bawaan halaman pengaturan — untuk dialog dan panel yang mengatur
+/// jaraknya sendiri (mis. lewat `gap` wadah).
+pub fn settings_group_flush(t: &Theme, title: impl Into<SharedString>, desc: Option<SharedString>, rows: Vec<AnyElement>) -> AnyElement {
+    group_card(t, title, desc, rows, false, false)
 }
 
 /// Seperti [`settings_group`], tetapi tiap baris mendapat latar hover. Latar hover dipasang di pembungkus baris
@@ -944,10 +950,10 @@ pub fn list_group(
     desc: Option<SharedString>,
     rows: Vec<AnyElement>,
 ) -> AnyElement {
-    group_card(t, title, desc, rows, true)
+    group_card(t, title, desc, rows, true, true)
 }
 
-fn group_card(t: &Theme, title: impl Into<SharedString>, desc: Option<SharedString>, rows: Vec<AnyElement>, hoverable: bool) -> AnyElement {
+fn group_card(t: &Theme, title: impl Into<SharedString>, desc: Option<SharedString>, rows: Vec<AnyElement>, hoverable: bool, spaced: bool) -> AnyElement {
     let mut box_card = surface(t, SurfaceKind::Chrome).flex().flex_col().overflow_hidden();
     let last = rows.len().saturating_sub(1);
     let inner = t.rem(rem::RADIUS_LG) - gpui::px(1.);
@@ -965,7 +971,7 @@ fn group_card(t: &Theme, title: impl Into<SharedString>, desc: Option<SharedStri
         .flex()
         .flex_col()
         .gap(t.space(2))
-        .mb(t.space(6))
+        .when(spaced, |d| d.mb(t.space(6)))
         .when(has_head, |d| {
             d.child(
                 div()

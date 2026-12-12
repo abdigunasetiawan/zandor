@@ -1,7 +1,7 @@
 //! Tampilan Arena (ADR-090) di panel Chat: kepala (judul, biaya, aksi), grid sel peserta (status, langkah terakhir,
 //! metrik, diff, hasil cek, izin/pertanyaan), tabel peringkat, composer "Kirim ke: Semua / peserta", dan dialog
 //! Selesaikan (gabungkan pemenang / simpan semua / buang semua).
-use crate::core::arena::{fmt_cost, fmt_secs, ranking_markdown, Arena, ArenaOutcome, ArenaStatus, ArenaStore, Participant, RankRow};
+use crate::core::arena::{fmt_cost_ui, fmt_secs, ranking_markdown, Arena, ArenaOutcome, ArenaStatus, ArenaStore, Participant, RankRow};
 use crate::core::chat_store::ChatStore;
 use crate::core::orchestrator::{DelegatedTask, OrchestratorStore, TaskStatus};
 use crate::core::types::PermissionReply;
@@ -21,6 +21,10 @@ struct FinishState {
     busy: bool,
     err: Option<String>,
 }
+
+/// Tampilan Arena terakhir yang dibuat (hanya untuk kait uji `dev_probe`).
+pub(crate) struct DevArenaView(pub gpui::WeakEntity<ArenaView>);
+impl gpui::Global for DevArenaView {}
 
 pub struct ArenaView {
     arena_id: String,
@@ -61,6 +65,18 @@ fn toast(tone: ToastTone, title: String, desc: Option<String>, cx: &mut App) {
     Toasts::show(ToastInput { title: title.into(), description: desc.filter(|d| !d.trim().is_empty()).map(Into::into), tone, timeout_ms: None, action: None }, cx);
 }
 
+/// Kunci teks ramah untuk error teknis yang dikenal (koneksi ke engine, batas pemakaian), atau `None`.
+fn error_summary(e: &str) -> Option<&'static str> {
+    let l = e.to_lowercase();
+    if ["forcibly closed", "connection refused", "connection reset", "os error 10054", "os error 10061", "engine belum siap", "engine tidak kunjung siap"].iter().any(|k| l.contains(k)) {
+        Some("arena.err.connection")
+    } else if l.contains("rate limit") || l.contains("429") || l.contains("quota") {
+        Some("arena.err.limit")
+    } else {
+        None
+    }
+}
+
 /// Status tampilan peserta (gabungan status tugas dan keadaan pendaftaran).
 fn cell_status(p: &Participant, task: Option<&DelegatedTask>) -> TaskStatus {
     match task {
@@ -86,7 +102,38 @@ impl ArenaView {
             cx.observe(&o, |_, _, cx| cx.notify()).detach();
         }
         cx.observe(&ChatStore::global(cx), |_, _, cx| cx.notify()).detach();
+        if super::dev_probe::enabled() {
+            cx.set_global(DevArenaView(cx.entity().downgrade()));
+        }
         Self { arena_id, input, target: "".into(), width: 0., finish: None, open_output: HashSet::new(), ticking: false, sending: false, cleaning: false, check_edit: None }
+    }
+
+    /// Kait uji build debug (`dev_probe`): menjalankan aksi yang sama dengan tombol tampilan tanpa klik.
+    pub(crate) fn dev_op(&mut self, op: &str, a1: &str, a2: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        let arena = ArenaStore::global(cx).read(cx).arena(&self.arena_id).cloned().ok_or("arena tidak ada")?;
+        match op {
+            "finish_open" => self.open_finish(&arena, cx),
+            "finish_choice" => {
+                let f = self.finish.as_mut().ok_or("dialog tertutup")?;
+                f.choice = a1.to_string().into();
+                if !a2.is_empty() {
+                    f.winner = a2.to_string().into();
+                }
+            }
+            "finish_run" => self.run_finish(cx),
+            "finish_close" => self.close_finish(cx),
+            "output" => {
+                if !self.open_output.remove(a1) {
+                    self.open_output.insert(a1.to_string());
+                }
+            }
+            "target" => self.target = a1.to_string().into(),
+            "text" => self.input.update(cx, |inp, cx| inp.set_text(a1, cx)),
+            "allow_all" => self.reply_all(&arena, PermissionReply::Once, cx),
+            _ => return Err(format!("op tidak dikenal: {op}")),
+        }
+        cx.notify();
+        Ok(())
     }
 
     pub fn arena_id(&self) -> &str {
@@ -344,7 +391,7 @@ impl ArenaView {
             .when(task.is_some() || p.error.is_some() || (starting && p.task_id.is_none()), |d| d.child(super::sidebar::task_dot(t, i, status, &format!("arc-{}-{}", arena.id, p.id))));
         // Langkah terakhir (atau status bila belum ada aktivitas).
         let (step_icon, step_text) = match (&metrics.last_step, status.is_active()) {
-            (Some(s), _) => (metrics.last_step_icon, s.clone()),
+            (Some(s), _) => (metrics.last_step_icon, task.as_ref().and_then(|t| t.worktree.as_ref()).map(|w| crate::core::arena::relative_to_worktree(s, &w.path)).unwrap_or_else(|| s.clone())),
             (None, true) if metrics.last_step_icon == "brain" => ("brain", i.t("arena.cell.thinking")),
             _ => ("info", Self::status_text(i, p, task.as_ref(), arena, starting)),
         };
@@ -372,11 +419,22 @@ impl ArenaView {
             metric_parts.push(i.tp("arena.cell.tokens", &[("n", &fmt_tokens(metrics.tokens))]));
         }
         if let Some(c) = metrics.cost {
-            metric_parts.push(fmt_cost(c));
+            metric_parts.push(fmt_cost_ui(c));
         }
         let metrics_row = (!metric_parts.is_empty()).then(|| div().small(t).font_family(t.font_code.clone()).text_color(t.colors.fg_subtle).truncate().child(metric_parts.join(" · ")));
         // Diff + hasil cek.
         let diff = p.diff.as_ref().map(|d| {
+            if d.files == 0 {
+                // Tidak ada berkas yang berubah: tanda jelas, bukan "+0 −0 0 berkas".
+                return div()
+                    .flex()
+                    .items_center()
+                    .gap(t.space(1))
+                    .small(t)
+                    .text_color(t.colors.warning)
+                    .child(icon("diff").size(IconSize::Sm).color(t.colors.warning))
+                    .child(i.t("arena.cell.noChanges"));
+            }
             div()
                 .flex()
                 .items_center()
@@ -435,14 +493,27 @@ impl ArenaView {
         let perm_card = perms.first().cloned().map(|r| {
             let sid = r.session_id.clone();
             let (s1, s2, rid1, rid2) = (sid.clone(), sid, r.id.clone(), r.id.clone());
-            let what = if r.patterns.is_empty() { r.permission.clone() } else { format!("{} · {}", r.permission, r.patterns.join(", ")) };
+            // Alasan ramah (sama dengan dok izin) + target ringkas; nama izin teknis hanya di tooltip.
+            let reason = crate::core::composer::permission_risk(&r).map(|k| i.t(&format!("chat.risk.{k}")));
+            let target = if r.patterns.is_empty() { r.permission.clone() } else { r.patterns.join(", ") };
+            let tech = format!("{} · {}", r.permission, r.patterns.join(", "));
             surface(t, SurfaceKind::Inset)
                 .flex()
                 .flex_col()
                 .gap(t.space(2))
                 .p(t.space(2))
                 .child(div().flex().items_center().gap(t.space(2)).small(t).child(icon("shield").size(IconSize::Sm).color(t.colors.warning)).child(div().flex_1().min_w_0().font_weight(FontWeight::MEDIUM).child(i.tp("arena.cell.permission", &[("n", &perms.len().to_string())]))))
-                .child(div().small(t).font_family(t.font_code.clone()).text_color(t.colors.fg_muted).truncate().child(what))
+                .children(reason.map(|x| div().small(t).text_color(t.colors.fg).child(x)))
+                .child(
+                    div()
+                        .id(SharedString::from(format!("arc-pt-{}", p.id)))
+                        .small(t)
+                        .font_family(t.font_code.clone())
+                        .text_color(t.colors.fg_muted)
+                        .truncate()
+                        .tooltip(crate::ui::tooltip::text_tooltip(tech.into()))
+                        .child(target),
+                )
                 .child(
                     div()
                         .flex()
@@ -467,7 +538,21 @@ impl ArenaView {
                 .child(div().flex_1().min_w_0().small(t).truncate().child(i.tp("arena.cell.question", &[("q", &text)])))
                 .child(button(SharedString::from(format!("arc-ans-{}", p.id))).label(i.t("arena.cell.answer")).size(ControlSize::Sm).on_click(move |_, _, cx| open_session(k.clone(), s.clone(), cx)))
         });
-        let err_line = err_text.filter(|_| status == TaskStatus::Failed).map(|e| div().small(t).text_color(t.colors.danger).max_h(t.rem(4.)).overflow_hidden().child(e));
+        // Error ringkas satu baris (tanpa URL/kode teknis); teks lengkap di tooltip.
+        let err_line = err_text.filter(|_| status == TaskStatus::Failed).map(|e| {
+            let summary = error_summary(&e).map(|k| i.t(k)).unwrap_or_else(|| e.lines().next().unwrap_or("").to_string());
+            div()
+                .id(SharedString::from(format!("arc-err-{}", p.id)))
+                .flex()
+                .items_center()
+                .gap(t.space(2))
+                .min_w_0()
+                .small(t)
+                .text_color(t.colors.danger)
+                .tooltip(crate::ui::tooltip::text_tooltip(e.into()))
+                .child(icon("triangle_alert").size(IconSize::Sm).color(t.colors.danger))
+                .child(div().flex_1().min_w_0().truncate().child(summary))
+        });
         // Aksi.
         let mut actions = div().flex().flex_wrap().items_center().gap(t.space(1));
         if let Some(sid) = p.child_session_id.clone() {
@@ -497,7 +582,8 @@ impl ArenaView {
         }
         if task.as_ref().is_some_and(|t| t.status.is_active()) {
             let (aid, pid) = (arena.id.clone(), p.id.clone());
-            actions = actions.child(icon_button(SharedString::from(format!("arc-stop-{}", p.id)), "stop", i.t("arena.cell.stop")).size(ControlSize::Sm).variant(ButtonVariant::Ghost).on_click(move |_, _, cx| {
+            // Berlabel + ikon terisi: ikon kotak garis saja mirip checkbox.
+            actions = actions.child(button(SharedString::from(format!("arc-stop-{}", p.id))).label(i.t("arena.cell.stop")).leading_icon("stop_filled").size(ControlSize::Sm).variant(ButtonVariant::Ghost).on_click(move |_, _, cx| {
                 ArenaStore::global(cx).update(cx, |a, cx| a.stop(&aid, Some(&pid), cx));
             }));
         }
@@ -555,7 +641,7 @@ impl ArenaView {
             .text_color(t.colors.fg_muted)
             .child(col(1.25, false).child("#"))
             .child(div().flex_1().min_w_0().child(i.t("arena.rank.model")))
-            .child(col(5.5, false).child(i.t("arena.rank.check")))
+            .child(col(7.5, false).child(i.t("arena.rank.check")))
             .child(col(4.5, true).child(i.t("arena.rank.green")))
             .child(col(4.5, true).child(i.t("arena.rank.work")))
             .child(col(3.5, true).child(i.t("arena.rank.turns")))
@@ -569,7 +655,7 @@ impl ArenaView {
                 None => (i.t(&format!("orch.status.{}", r.status.as_str())), t.colors.fg_muted),
             };
             let name = if r.assisted { format!("{} · {}", r.name, i.t("arena.cell.assisted")) } else { r.name.clone() };
-            let diff = r.diff.as_ref().map(|d| format!("+{} −{}", d.added, d.removed)).unwrap_or_else(|| "—".into());
+            let diff = r.diff.as_ref().map(|d| if d.files == 0 { i.t("arena.cell.noChanges") } else { format!("+{} −{}", d.added, d.removed) }).unwrap_or_else(|| "—".into());
             list.push(
                 div()
                     .flex()
@@ -579,16 +665,16 @@ impl ArenaView {
                     .py(t.space(2))
                     .child(col(1.25, false).font_family(t.font_code.clone()).text_color(t.colors.fg_muted).child((n + 1).to_string()))
                     .child(div().flex_1().min_w_0().flex().items_baseline().gap(t.space(2)).child(div().min_w_0().truncate().child(name)).child(div().flex_none().small(t).text_color(t.colors.fg_muted).child(r.provider.clone())))
-                    .child(col(5.5, false).truncate().text_color(color).child(check))
+                    .child(col(7.5, false).truncate().text_color(color).child(check))
                     .child(col(4.5, true).font_family(t.font_code.clone()).child(r.green_secs.map(fmt_secs).unwrap_or_else(|| "—".into())))
                     .child(col(4.5, true).font_family(t.font_code.clone()).child(fmt_secs(r.work_secs)))
                     .child(col(3.5, true).font_family(t.font_code.clone()).child(r.turns.to_string()))
-                    .child(col(4.5, true).font_family(t.font_code.clone()).child(r.cost.map(fmt_cost).unwrap_or_else(|| "—".into())))
+                    .child(col(4.5, true).font_family(t.font_code.clone()).child(r.cost.map(fmt_cost_ui).unwrap_or_else(|| "—".into())))
                     .child(col(6.5, true).font_family(t.font_code.clone()).child(diff))
                     .into_any_element(),
             );
         }
-        div().flex().flex_col().child(head).child(crate::ui::settings_group(t, "", None, list)).into_any_element()
+        div().flex().flex_col().gap(t.space(2)).child(head).child(crate::ui::settings_group_flush(t, "", None, list)).into_any_element()
     }
 
     fn finish_dialog(&self, t: &Theme, i: &I18n, arena: &Arena, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -637,12 +723,16 @@ impl ArenaView {
             rows.push(crate::ui::settings_row(t, i.t("arena.finish.winner"), Some(i.t("arena.finish.winnerDesc").into()), div().w(t.rem(13.)).child(win), None));
         }
         let danger = f.choice.as_ref() != "keep";
+        // Pemenang tanpa perubahan berkas: tidak ada yang bisa digabung.
+        let empty_winner = f.choice.as_ref() == "merge"
+            && arena.participants.iter().find(|p| p.id == f.winner.as_ref()).and_then(|p| p.diff.as_ref()).is_some_and(|d| d.files == 0);
         let body = div()
             .flex()
             .flex_col()
             .gap(t.space(3))
-            .child(crate::ui::settings_group(t, "", None, rows))
+            .child(crate::ui::settings_group_flush(t, "", None, rows))
             .when(danger, |d| d.child(banner(BannerTone::Warning, i.t("arena.finish.warnTitle")).description(i.t(if f.choice.as_ref() == "merge" { "arena.finish.warnMerge" } else { "arena.finish.warnDiscard" })).icon("triangle_alert")))
+            .when(empty_winner, |d| d.child(banner(BannerTone::Danger, i.t("arena.finish.emptyWinner")).description(i.t("arena.finish.emptyWinnerDesc")).icon("triangle_alert")))
             .children(f.err.clone().map(|e| div().small(t).text_color(t.colors.danger).child(e)));
         Some(
             crate::ui::dialog(i.t("arena.finish.title"))
@@ -659,9 +749,9 @@ impl ArenaView {
                         .child(
                             button("arena-fin-go")
                                 .variant(if f.choice.as_ref() == "discard" { ButtonVariant::Danger } else { ButtonVariant::Solid })
-                                .label(i.t("arena.finish.go"))
+                                .label(i.t(&format!("arena.finish.go.{}", f.choice)))
                                 .loading(f.busy)
-                                .disabled(f.busy || (f.choice.as_ref() == "merge" && f.winner.is_empty()))
+                                .disabled(f.busy || empty_winner || (f.choice.as_ref() == "merge" && f.winner.is_empty()))
                                 .on_click(cx.listener(|s, _, _, cx| s.run_finish(cx))),
                         ),
                 )
@@ -712,8 +802,8 @@ impl Render for ArenaView {
             sub.push(i.t("arena.head.noCheck"));
         }
         let cost_text = match arena.budget_usd {
-            Some(b) => i.tp("arena.head.costBudget", &[("cost", &fmt_cost(cost)), ("budget", &fmt_cost(b))]),
-            None => i.tp("arena.head.cost", &[("cost", &fmt_cost(cost))]),
+            Some(b) => i.tp("arena.head.costBudget", &[("cost", &fmt_cost_ui(cost)), ("budget", &fmt_cost_ui(b))]),
+            None => i.tp("arena.head.cost", &[("cost", &fmt_cost_ui(cost))]),
         };
         let cost_el = div()
             .id("arena-cost")
@@ -742,7 +832,7 @@ impl Render for ArenaView {
             })
             .when(active && !starting, |d| {
                 let aid = arena.id.clone();
-                d.child(button("arena-stop-all").label(i.t("arena.head.stopAll")).leading_icon("stop").size(ControlSize::Sm).on_click(move |_, _, cx| {
+                d.child(button("arena-stop-all").label(i.t("arena.head.stopAll")).leading_icon("stop_filled").size(ControlSize::Sm).on_click(move |_, _, cx| {
                     ArenaStore::global(cx).update(cx, |a, cx| a.stop(&aid, None, cx));
                 }))
             })

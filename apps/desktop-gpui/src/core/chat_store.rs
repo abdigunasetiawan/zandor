@@ -39,6 +39,8 @@ pub struct ChatStore {
     last_models: HashMap<String, ModelRef>,
     /// Sesi yang sedang/sudah dicoba diisi model terakhirnya di latar (agar tidak diulang tiap render).
     model_probe: std::collections::HashSet<String>,
+    /// Jumlah percobaan ulang memuat riwayat per sesi setelah error koneksi sementara (engine baru menyala/restart).
+    load_retries: HashMap<String, u32>,
     subs: HashMap<String, Arc<AtomicBool>>,
     /// Aktivitas terakhir per direktori langganan (lihat `sweep_idle`).
     seen: HashMap<String, Instant>,
@@ -223,10 +225,20 @@ fn notify(cx: &mut App, title: String, tone: crate::ui::ToastTone) {
 struct ChatHandle(Entity<ChatStore>);
 impl Global for ChatHandle {}
 
+/// Batas percobaan ulang memuat riwayat sesi setelah error koneksi sementara.
+const LOAD_RETRIES: u32 = 5;
+
+/// Error memuat yang biasanya hilang sendiri: koneksi ke engine lokal terputus/ditolak saat engine menyala ulang.
+fn is_transient_load_error(e: &str) -> bool {
+    let l = e.to_lowercase();
+    ["forcibly closed", "connection refused", "connection reset", "os error 10054", "os error 10061", "timed out", "broken pipe"].iter().any(|k| l.contains(k))
+        || e == super::engine::ENGINE_OFF
+}
+
 impl ChatStore {
     pub fn init(cx: &mut App) -> Entity<ChatStore> {
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<Msg>();
-        let e = cx.new(|_| ChatStore { delta_pending: false, api: None, sessions: HashMap::new(), dirs: HashMap::new(), subs: HashMap::new(), seen: HashMap::new(), released: Default::default(), tx, model: None, activity: Default::default(), permission_mode: read_pref("zandor.permissionMode").filter(|m| super::composer::PERMISSION_MODES.contains(&m.as_str())).unwrap_or_else(|| super::composer::DEFAULT_PERMISSION_MODE.into()), variant: read_pref("zandor.variant").filter(|v| !v.is_empty()), session_models: HashMap::new(), session_permission: HashMap::new(), work_modes: parse_work_modes(read_pref(WORK_MODES_PREF).as_deref()), draft_mode: Default::default(), work_prev_perm: HashMap::new(), turn_modes: HashMap::new(), model_extras: read_pref(MODEL_EXTRAS_PREF).and_then(|r| serde_json::from_str(&r).ok()).unwrap_or_default(), compact_tokens: read_pref(COMPACT_TOKENS_PREF).and_then(|r| serde_json::from_str(&r).ok()).unwrap_or_default(), queues: HashMap::new(), queue_paused: Default::default(), force_next: Default::default(), q_seq: 0, pinned_messages: parse_pinned(read_pref(PINNED_MSG_PREF).as_deref()), pinned_models: parse_keys(read_pref("zandor.pinnedModels").as_deref()), recent_models: parse_keys(read_pref("zandor.recentModels").as_deref()).into_iter().take(MAX_RECENT).collect(), retitled_at: HashMap::new(), next_steps: HashMap::new(), ns_for: HashMap::new(), ctx: ContextState::default(), last_models: read_pref(LAST_MODELS_PREF).map(|r| parse_last_models(&r)).unwrap_or_default(), model_probe: Default::default() });
+        let e = cx.new(|_| ChatStore { delta_pending: false, api: None, sessions: HashMap::new(), dirs: HashMap::new(), subs: HashMap::new(), seen: HashMap::new(), released: Default::default(), tx, model: None, activity: Default::default(), permission_mode: read_pref("zandor.permissionMode").filter(|m| super::composer::PERMISSION_MODES.contains(&m.as_str())).unwrap_or_else(|| super::composer::DEFAULT_PERMISSION_MODE.into()), variant: read_pref("zandor.variant").filter(|v| !v.is_empty()), session_models: HashMap::new(), session_permission: HashMap::new(), work_modes: parse_work_modes(read_pref(WORK_MODES_PREF).as_deref()), draft_mode: Default::default(), work_prev_perm: HashMap::new(), turn_modes: HashMap::new(), model_extras: read_pref(MODEL_EXTRAS_PREF).and_then(|r| serde_json::from_str(&r).ok()).unwrap_or_default(), compact_tokens: read_pref(COMPACT_TOKENS_PREF).and_then(|r| serde_json::from_str(&r).ok()).unwrap_or_default(), queues: HashMap::new(), queue_paused: Default::default(), force_next: Default::default(), q_seq: 0, pinned_messages: parse_pinned(read_pref(PINNED_MSG_PREF).as_deref()), pinned_models: parse_keys(read_pref("zandor.pinnedModels").as_deref()), recent_models: parse_keys(read_pref("zandor.recentModels").as_deref()).into_iter().take(MAX_RECENT).collect(), retitled_at: HashMap::new(), next_steps: HashMap::new(), ns_for: HashMap::new(), ctx: ContextState::default(), last_models: read_pref(LAST_MODELS_PREF).map(|r| parse_last_models(&r)).unwrap_or_default(), model_probe: Default::default(), load_retries: HashMap::new() });
         cx.set_global(ChatHandle(e.clone()));
         super::acp::host().set_permission_mode(&e.read(cx).permission_mode);
         super::acp::host().set_model_extras(e.read(cx).model_extras.clone());
@@ -826,6 +838,29 @@ impl ChatStore {
         cx.spawn(async move |this, cx| {
             let r = task.await;
             this.update(cx, |s, cx| {
+                // Error koneksi sementara (engine baru menyala atau sempat restart): coba lagi sebentar lagi, jangan
+                // langsung menandai sesi error — Orkestrator/Arena akan menganggapnya kegagalan agent.
+                if let Err(e) = &r
+                    && is_transient_load_error(&e.0)
+                {
+                    let n = s.load_retries.entry(id.clone()).or_insert(0);
+                    *n += 1;
+                    if *n <= LOAD_RETRIES {
+                        let id2 = id.clone();
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
+                            this.update(cx, |s, cx| {
+                                if s.sessions.get(&id2).is_some_and(|st| !st.loaded) {
+                                    s.load(&id2, cx);
+                                }
+                            })
+                            .ok();
+                        })
+                        .detach();
+                        return;
+                    }
+                }
+                s.load_retries.remove(&id);
                 let st = s.sessions.entry(id.clone()).or_insert_with(|| ChatState::new(&id));
                 match r {
                     Ok((msgs, perms, qs, todos, revert, live)) => {

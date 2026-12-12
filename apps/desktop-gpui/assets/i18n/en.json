@@ -3857,7 +3857,7 @@
   "arena.backToGrid": "Back to grid",
   "arena.engine.opencode": "OpenCode",
   "arena.new.dialogTitle": "New Arena · {name}",
-  "arena.new.dialogDesc": "Several models work on one prompt at the same time, each in its own git worktree, then you compare the results.",
+  "arena.new.dialogDesc": "Several models work on one prompt at the same time, each in its own git worktree, then you compare the results. Participants may edit files in their own folder without asking; access outside it still needs your permission.",
   "arena.new.group": "Arena",
   "arena.new.title": "Title",
   "arena.new.titleDesc": "A short name to recognize this Arena in the Sidebar.",
@@ -3921,7 +3921,7 @@
   "arena.cell.answer": "Answer",
   "arena.cell.open": "Open",
   "arena.cell.sendHere": "Send here",
-  "arena.cell.stop": "Stop player",
+  "arena.cell.stop": "Stop",
   "arena.cell.recheck": "Run check again",
   "arena.rank.title": "Ranking",
   "arena.rank.desc": "Passing checks first, then faster and cheaper. Assisted players rank lower.",
@@ -3964,5 +3964,13 @@
   "arena.cleanup.title": "Some worktrees were not removed",
   "arena.cleanup.body": "{n} worktree folder(s) are still in use by another process; try cleaning up again shortly.",
   "arena.cleanup.retry": "Try cleanup again",
-  "arena.cleanup.done": "Worktrees cleaned up"
+  "arena.cleanup.done": "Worktrees cleaned up",
+  "arena.err.connection": "Lost connection to the engine. Send here to continue.",
+  "arena.err.limit": "Model usage limit reached. Try again later or switch models.",
+  "arena.cell.noChanges": "No changes",
+  "arena.finish.go.merge": "Merge & finish",
+  "arena.finish.go.keep": "Keep & finish",
+  "arena.finish.go.discard": "Discard all",
+  "arena.finish.emptyWinner": "The winner changed no files",
+  "arena.finish.emptyWinnerDesc": "There is nothing to merge. Pick another participant or choose Keep all."
 }

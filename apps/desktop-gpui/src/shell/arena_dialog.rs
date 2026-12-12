@@ -331,9 +331,10 @@ impl Render for ArenaDialog {
         let body = div()
             .flex()
             .flex_col()
-            .child(crate::ui::settings_group(&t, i.t("arena.new.group"), None, rows))
-            .child(team_head)
-            .child(crate::ui::settings_group(&t, "", None, slots))
+            .gap(t.space(3))
+            .child(crate::ui::settings_group_flush(&t, "", None, rows))
+            .child(div().pt(t.space(3)).child(team_head))
+            .child(crate::ui::settings_group_flush(&t, "", None, slots))
             .children(self.err.clone().map(|e| div().pt(t.space(3)).small(&t).text_color(t.colors.danger).child(e)));
         crate::ui::dialog(i.tp("arena.new.dialogTitle", &[("name", &self.name)]))
             .description(i.t("arena.new.dialogDesc"))

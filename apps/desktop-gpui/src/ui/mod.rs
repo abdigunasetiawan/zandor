@@ -35,7 +35,7 @@ pub use choice::{checkbox, switch, Slider, SliderChanged};
 pub use molecules::{dialog, field, menu_item, popup, separator, tabs, TabItem};
 pub use surface::{
     banner, card, chip, divider, empty_state, list_row, page_title, panel_header, progress_bar, progress_bar_colored,
-    search_box, section_header, settings_group, list_group, settings_row, settings_row_stacked, status_dot, surface, v_divider,
+    search_box, section_header, settings_group, settings_group_flush, list_group, settings_row, settings_row_stacked, status_dot, surface, v_divider,
     BannerTone, ChipTone, StatusKind, SurfaceKind,
 };
 pub use toast::{ToastAction, ToastInput, ToastTone, Toasts};
