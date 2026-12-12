@@ -42,9 +42,13 @@ pub struct TitleBar {
 /// jarak pusat antar tombol `—` · `❐` · `×` tetap seragam (`RAIL_WIDTH`), dan area klik Tutup tetap
 /// mencapai sudut kanan atas layar (Fitts's law saat jendela dimaksimalkan).
 fn window_control_metrics_rem() -> (f32, f32, f32) {
+    window_control_metrics_for(rem::SEPARATOR)
+}
+
+/// Seperti [`window_control_metrics_rem`] dengan jarak tepi kanan `sep` (gaya rapat = 0, pulau = `SEPARATOR`).
+fn window_control_metrics_for(sep: f32) -> (f32, f32, f32) {
     let w = rem::RAIL_WIDTH;
-    let right_inset = rem::SEPARATOR;
-    (w, w + right_inset, right_inset)
+    (w, w + sep, sep)
 }
 
 impl TitleBar {
@@ -68,13 +72,15 @@ impl TitleBar {
         Self { app, root_open: false, open_menu: None, sysmon_open: false, on_command: None }
     }
 
-    fn window_controls(&self, window: &Window, t: &Theme, i: &I18n) -> gpui::AnyElement {
+    fn window_controls(&self, window: &Window, t: &Theme, i: &I18n, cx: &App) -> gpui::AnyElement {
         let maximized = window.is_maximized();
-        let (btn_w_rem, close_w_rem, close_pr_rem) = window_control_metrics_rem();
+        // Tombol Tutup segaris dengan Rel: jarak tepi kanan mengikuti gaya panel (rapat tanpa jarak).
+        let flush = crate::core::settings::SettingsStore::try_global(cx).is_some_and(|s| s.read(cx).str("panelStyle") == "flush");
+        let (btn_w_rem, close_w_rem, close_pr_rem) = window_control_metrics_for(if flush { 0. } else { rem::SEPARATOR });
         let w = t.rem(btn_w_rem);
         let close_w = t.rem(close_w_rem);
         let close_pr = t.rem(close_pr_rem);
-        let (hover, danger, on_accent, fg) = (t.colors.hover, t.colors.danger, t.colors.on_accent, t.colors.fg);
+        let (hover, danger, on_accent, fg, muted) = (t.colors.hover, t.colors.danger, t.colors.on_accent, t.colors.fg, t.colors.fg_muted);
         let ctl = |id: &'static str, glyph: &'static str, label: String, close: bool| {
             div()
                 .id(id)
@@ -84,9 +90,10 @@ impl TitleBar {
                 .h_full()
                 .w(if close { close_w } else { w })
                 .when(close, |d| d.pr(close_pr))
-                .text_color(fg)
+                // Redup seperti ikon titlebar lain; terang saat di-hover.
+                .text_color(muted)
                 .tooltip(crate::ui::tooltip::text_tooltip(label.into()))
-                .hover(move |s| if close { s.bg(danger).text_color(on_accent) } else { s.bg(hover) })
+                .hover(move |s| if close { s.bg(danger).text_color(on_accent) } else { s.bg(hover).text_color(fg) })
                 .child(icon(glyph))
         };
         // Minimize dan Close sengaja tombol area klien biasa (klik ditangani aplikasi), BUKAN
@@ -292,7 +299,7 @@ impl Render for TitleBar {
 
         // Onboarding: hanya area seret + kontrol jendela.
         if route.trim_end_matches('/') == "/welcome" {
-            let controls = self.window_controls(window, &t, i18n);
+            let controls = self.window_controls(window, &t, i18n, cx);
             return bar
                 .child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag))
                 .child(controls)
@@ -312,7 +319,7 @@ impl Render for TitleBar {
             PANEL_IDS.iter().map(|p| format!("{} ({})", i18n.t(p.label_key()), format_combo(p.shortcut()))).collect();
         let settings_l = i18n.t("settings.title");
         let palette_l = i18n.t("palette.placeholder");
-        let controls = self.window_controls(window, &t, cx.global::<I18n>());
+        let controls = self.window_controls(window, &t, cx.global::<I18n>(), cx);
         let menus = self.menu_bar(&t, cx);
 
         let nav = div()
@@ -394,7 +401,10 @@ impl Render for TitleBar {
                 .gap(t.space(1))
                 .h_full()
                 .pt(gap)
+                .pl(t.space(2))
                 .pr(t.space(1))
+                // Pemisah dari aksi kepala panel (kustomisasi, tutup) yang berada tepat di kiri klaster.
+                .child(v_divider(&t).h(t.rem(rem::CONTROL_SM) * 0.75).mr(t.space(1)))
                 .child(menus)
                 .child(nav)
                 .child(palette_btn)

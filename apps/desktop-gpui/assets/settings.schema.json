@@ -147,6 +147,28 @@
         "group": "appearance"
       }
     },
+    "sidebarFilesTab": {
+      "type": "boolean",
+      "title": "Tab Berkas di Sidebar",
+      "description": "Tampilkan tab Berkas di Sidebar. Saat mati, tab Chat dan Berkas dihilangkan.",
+      "default": true,
+      "x-zandor": {
+        "titleKey": "settings.sidebarFilesTab",
+        "descriptionKey": "settings.sidebarFilesTabBody",
+        "group": "appearance"
+      }
+    },
+    "sidebarSplitTabs": {
+      "type": "boolean",
+      "title": "Pisahkan Projects dan Chat",
+      "description": "Tampilkan Projects dan Chat di tab terpisah di Sidebar.",
+      "default": false,
+      "x-zandor": {
+        "titleKey": "settings.sidebarSplitTabs",
+        "descriptionKey": "settings.sidebarSplitTabsBody",
+        "group": "appearance"
+      }
+    },
     "sessionDotModelLogo": {
       "type": "boolean",
       "title": "Logo model sebagai indikator sesi",

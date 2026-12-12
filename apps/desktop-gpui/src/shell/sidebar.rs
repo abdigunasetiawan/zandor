@@ -1169,15 +1169,24 @@ impl Render for Sidebar {
             )
         });
 
-        let tab_bar = div().mx(t.space(3)).child(
-            tabs(
-                "sb-tabs",
-                vec![
-                    TabItem { value: "sessions".into(), label: i.t("sb.tab.sessions").into(), icon: Some("chat"), disabled: false },
-                    TabItem { value: "files".into(), label: i.t("sb.tab.files").into(), icon: Some("file"), disabled: false },
-                ],
-                self.tab.clone(),
-            )
+        // Opsi Pengaturan: tab Berkas bisa dihilangkan; Projects dan Chat bisa dipisah ke tab sendiri.
+        let (files_tab, split) = crate::core::settings::SettingsStore::try_global(cx)
+            .map(|s| (s.read(cx).bool("sidebarFilesTab"), s.read(cx).bool("sidebarSplitTabs")))
+            .unwrap_or((true, false));
+        let tab = effective_tab(self.tab.as_ref(), files_tab, split);
+        let (show_projects, show_chats) = (matches!(tab, "sessions" | "projects"), matches!(tab, "sessions" | "chats"));
+        let mut tab_items = Vec::new();
+        if split {
+            tab_items.push(TabItem { value: "projects".into(), label: i.t("sb.section.projects").into(), icon: Some("folder"), disabled: false });
+            tab_items.push(TabItem { value: "chats".into(), label: i.t("sb.tab.sessions").into(), icon: Some("chat"), disabled: false });
+        } else if files_tab {
+            tab_items.push(TabItem { value: "sessions".into(), label: i.t("sb.tab.sessions").into(), icon: Some("chat"), disabled: false });
+        }
+        if files_tab {
+            tab_items.push(TabItem { value: "files".into(), label: i.t("sb.tab.files").into(), icon: Some("file"), disabled: false });
+        }
+        let tab_bar = (tab_items.len() > 1).then(|| div().mx(t.space(3)).child(
+            tabs("sb-tabs", tab_items, SharedString::from(tab))
             .stretch(true)
             .on_change({
                 let me = me.clone();
@@ -1189,7 +1198,7 @@ impl Render for Sidebar {
                     .ok();
                 }
             }),
-        );
+        ));
 
         // ---- aksi ----
         let act_r = t.inner_radius(rem::RADIUS_LG, rem::SPACE[1]);
@@ -1228,16 +1237,16 @@ impl Render for Sidebar {
 
         // ---- daftar ----
         let mut list = div().id("sb-list").flex().flex_col().flex_1().min_h_0().overflow_y_scroll();
-        if self.tab.as_ref() != "files" {
+        if tab != "files" {
             list = list.px(t.space(3)).pb(t.space(3));
         }
-        if self.tab.as_ref() == "files" {
+        if tab == "files" {
             list = list.child(self.files.clone());
         } else {
             // Isi dibungkus satu wadah flex_none agar baris tidak menyusut (flex-shrink) saat konten
             // melebihi tinggi daftar — penyebab posisi elemen bergeser saat expand/collapse proyek.
             let mut inner = div().flex().flex_col().flex_none().w_full();
-            {
+            if show_projects {
                 let all_collapsed = !projects.is_empty() && projects.iter().all(|p| self.collapsed.contains(&p.id));
                 inner = inner.child(section_head(
                     &t,
@@ -1432,6 +1441,8 @@ impl Render for Sidebar {
                         }
                     }
                 }
+            }
+            if show_chats {
                 inner = inner.child(section_head(
                     &t,
                     (i.t("sb.section.chats"), sessions.get(CHAT_KEY).map(|g| g.items.len()).unwrap_or(0)),
@@ -1640,13 +1651,37 @@ impl Render for Sidebar {
             .bg(t.side_panel_bg())
             .child(head)
             .children(search)
-            .child(tab_bar)
-            .children((self.tab.as_ref() != "files").then_some(actions))
+            .children(tab_bar)
+            .children((tab != "files").then_some(actions))
             .child(list)
             .child(foot)
             .children(dlg)
             .children(self.pstyle.clone())
             .children(self.orch_dlg.clone())
             .children(self.arena_dlg.clone())
+    }
+}
+
+/// Tab sidebar yang berlaku setelah opsi Pengaturan: tab Berkas mati → kembali ke daftar; mode pisah memakai
+/// `projects`/`chats`, mode gabung memakai `sessions`.
+fn effective_tab(tab: &str, files_tab: bool, split: bool) -> &'static str {
+    match tab {
+        "files" if files_tab => "files",
+        "chats" if split => "chats",
+        _ if split => "projects",
+        _ => "sessions",
+    }
+}
+
+#[cfg(test)]
+mod tab_option_tests {
+    use super::effective_tab;
+    #[test]
+    fn tab_sidebar_mengikuti_opsi() {
+        assert_eq!(effective_tab("files", false, false), "sessions");
+        assert_eq!(effective_tab("files", true, true), "files");
+        assert_eq!(effective_tab("sessions", true, true), "projects");
+        assert_eq!(effective_tab("chats", true, false), "sessions");
+        assert_eq!(effective_tab("chats", false, true), "chats");
     }
 }
