@@ -36,6 +36,8 @@ pub(super) struct DockState {
     todos_closed: bool,
     /// Status "semua tugas selesai" pada render sebelumnya; perubahannya memicu lipat/buka otomatis.
     todos_all_done: Option<bool>,
+    /// Rincian (keluaran terakhir) perintah yang sedang berjalan terbuka.
+    run_open: bool,
 }
 
 /// Perubahan lipatan otomatis: `Some(terlipat)` bila status "semua selesai" berubah dari render sebelumnya (atau pertama kali
@@ -83,11 +85,15 @@ impl ChatPanel {
         // Izin milik sesi anak (orkestrator) ikut tampil di sesi induk, dijawab memakai id sesi anak.
         let child = if pending == 0 { self.child_pending(sid, cx).filter(|c| c.question.is_none()) } else { None };
         let mut dock: Vec<AnyElement> = Vec::new();
-        if st.permissions.is_empty() && child.is_none() && st.todos.is_empty() {
+        let running = self.running_command(sid, cx);
+        if st.permissions.is_empty() && child.is_none() && st.todos.is_empty() && running.is_none() {
             return dock;
         }
         let t = cx.global::<Theme>().clone();
         let i = cx.global::<I18n>().clone();
+        if let Some(r) = running {
+            dock.push(self.running_card(&t, &i, sid, r, cx));
+        }
         // Selebar bilah bawah composer (inset 1rem), menempel ke composer: `mb` negatif membatalkan jarak kolom composer.
         // Kartu-kartu bertumpuk tanpa jarak; garis atas tiap kartu menjadi pemisah.
         let mut live: Vec<String> = st.questions.iter().map(|q| q.id.clone()).collect();
@@ -126,6 +132,94 @@ impl ChatPanel {
             dock.push(self.todo_list(&t, &i, &st.todos, halted, cx));
         }
         dock
+    }
+
+    /// Perintah terminal (tool `bash`) yang sedang berjalan di sesi ini: (perintah, mulai ms, keluaran sejauh ini).
+    /// Diambil dari pesan asli di `ChatStore` (salinan `render_view` tidak membawa pesan).
+    fn running_command(&self, sid: &str, cx: &Context<Self>) -> Option<(String, Option<f64>, String)> {
+        use crate::core::types::{PartKind, ToolStatus};
+        let chat = self.chat.read(cx);
+        let st = chat.sessions.get(sid)?;
+        let last = st.messages.last()?;
+        last.parts.iter().rev().find_map(|p| match &p.kind {
+            PartKind::Tool { tool, state, .. } if matches!(tool.as_str(), "bash" | "shell" | "terminal") && matches!(state.status, ToolStatus::Running | ToolStatus::Pending) => {
+                let cmd = state.input.get("command").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+                let out = state
+                    .metadata
+                    .as_ref()
+                    .and_then(|m| m.get("output"))
+                    .and_then(|v| v.as_str())
+                    .map(String::from)
+                    .or_else(|| state.output.clone())
+                    .unwrap_or_default();
+                (!cmd.is_empty()).then(|| (cmd, state.time.map(|(a, _)| a), out))
+            }
+            _ => None,
+        })
+    }
+
+    /// Kartu "perintah berjalan" ala agent harness: ikon terminal · Berjalan · perintah (1 baris) · durasi · Rincian · Hentikan.
+    /// Rincian membuka keluaran terakhir; Hentikan menghentikan giliran agent (engine tidak bisa menghentikan satu tool saja).
+    fn running_card(&mut self, t: &Theme, i: &I18n, sid: &str, r: (String, Option<f64>, String), cx: &mut Context<Self>) -> AnyElement {
+        let (cmd, start, out) = r;
+        let secs = start.map(|a| ((chrono::Utc::now().timestamp_millis() as f64 - a).max(0.) / 1000.) as u64).unwrap_or(0);
+        let open = self.dock.run_open;
+        let top_r = self.stack_top_radius(t, rem::RADIUS_LG);
+        let id = sid.to_string();
+        let row = div()
+            .flex()
+            .items_center()
+            .gap(t.space(2))
+            .w_full()
+            .px(t.space(3))
+            .py(t.space(2))
+            .small(t)
+            .text_color(t.colors.fg_muted)
+            .child(icon("terminal").size(IconSize::Sm).color(t.colors.fg_muted))
+            .child(div().flex_none().child(super::chat_parts::shimmer(t, "run-cmd-label", i.t("run.running"))))
+            .child(div().flex_none().child("·"))
+            .child(div().flex_1().min_w_0().truncate().font_family(t.font_code.clone()).child(cmd.replace('\n', " ")))
+            .child(div().flex_none().font_family(t.font_code.clone()).child(super::chat_parts::fmt_secs(i, secs)))
+            .child(
+                button("run-details")
+                    .size(ControlSize::Sm)
+                    .variant(ButtonVariant::Ghost)
+                    .label(i.t(if open { "run.hide" } else { "run.details" }))
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.dock.run_open = !s.dock.run_open;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                button("run-stop")
+                    .size(ControlSize::Sm)
+                    .variant(ButtonVariant::Ghost)
+                    .label(i.t("run.stop"))
+                    .tooltip_text(i.t("run.stopHint"))
+                    .on_click(cx.listener(move |s, _, _, cx| s.chat.update(cx, |c, cx| c.abort(&id, cx)))),
+            );
+        let mut card = self.stack_card(t).flex().flex_col().overflow_hidden().rounded_t(top_r).child(row);
+        if open {
+            let tail: Vec<&str> = out.lines().rev().take(12).collect::<Vec<_>>().into_iter().rev().collect();
+            let text = if tail.is_empty() { i.t("run.noOutput").to_string() } else { tail.join("\n") };
+            card = card.child(
+                div()
+                    .id("run-out")
+                    .max_h(t.rem(10.))
+                    .overflow_y_scroll()
+                    .mx(t.space(3))
+                    .mb(t.space(2))
+                    .px(t.space(2))
+                    .py(t.space(1))
+                    .rounded(t.rem(rem::RADIUS_MD))
+                    .bg(t.colors.hover)
+                    .font_family(t.font_code.clone())
+                    .small(t)
+                    .text_color(t.colors.fg_muted)
+                    .child(text),
+            );
+        }
+        card.into_any_element()
     }
 
     /// Permintaan pertama (pertanyaan didahulukan) dari sesi anak aktif milik sesi induk `sid`.

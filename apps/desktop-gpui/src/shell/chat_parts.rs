@@ -661,7 +661,7 @@ fn process_timeline(t: &Theme, i: &I18n, me: &WeakEntity<ChatPanel>, process: &[
 
 /// Teks berkilau ala t3code: sorotan terang menyapu teks dari kiri ke kanan (warna per huruf lewat `StyledText`,
 /// karena GPUI belum punya gradien pada teks). Tanpa animasi bila pengguna memilih gerak dikurangi.
-fn shimmer(t: &Theme, id: &str, text: String) -> AnyElement {
+pub(super) fn shimmer(t: &Theme, id: &str, text: String) -> AnyElement {
     use gpui::{Animation, AnimationExt};
     if crate::theme::reduced_motion() {
         return div().text_color(t.colors.fg_muted).child(text).into_any_element();
