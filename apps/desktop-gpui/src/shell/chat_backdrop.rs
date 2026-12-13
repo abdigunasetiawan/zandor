@@ -468,6 +468,7 @@ impl Render for ChatBackdrop {
                 // Gaya panel "rapat": panel siku tanpa border, jadi sudut latar tidak ditutup.
                 let flush = crate::core::settings::SettingsStore::try_global(cx).is_some_and(|s| s.read(cx).str("panelStyle") == "flush");
                 let r = if flush { 0. } else { f32::from(t.rem(crate::theme::rem::RADIUS_LG)) - 1. };
+                let head_h = t.rem(crate::theme::rem::PANEL_HEADER_HEIGHT);
                 div()
                     .absolute()
                     .top_0()
@@ -475,7 +476,12 @@ impl Render for ChatBackdrop {
                     .size_full()
                     .child(
                         canvas(|_, _, _| (), move |b, _, w, _| {
-                            backdrop::paint(scene, b, dark, secs, w);
+                            // Kepala panel (baris tab + klaster titlebar) tetap solid; adegan mulai di bawahnya
+                            // dan memakai tinggi sisa panel sepenuhnya.
+                            let head = head_h.min(b.size.height);
+                            let below = Bounds::new(point(b.origin.x, b.origin.y + head), gpui::size(b.size.width, b.size.height - head));
+                            backdrop::paint(scene, below, dark, secs, w);
+                            w.paint_quad(gpui::fill(Bounds::new(b.origin, gpui::size(b.size.width, head)), bg));
                             backdrop::round_corners(b, r, bg, line, w);
                         })
                         .size_full(),
