@@ -1148,7 +1148,27 @@ impl Render for DocsPanel {
         // kontrol jendela). Tab selalu di baris sendiri agar tidak tertutup.
         let reserve = crate::ui::header_reserve("docs", cx);
         let split = reserve > gpui::px(0.);
-        let (tabs_row, tabs_inline) = if split { (Some(tabs), None) } else { (None, Some(tabs.border_b_0())) };
+        // Tombol kustomisasi di ujung kanan baris tab, hanya tampak saat baris tab di-hover (atau popup terbuka).
+        let customize_btn = div()
+            .flex_none()
+            .px(t.space(1))
+            .relative()
+            .when(!self.customize, |d| d.invisible().group_hover("doc-tabs-row", |s| s.visible()))
+            .child(icon_button("doc-customize", "customize", i.t("docStyle.open")).muted(true).size(ControlSize::Sm).pressed(self.customize).on_click(cx.listener(|s, _, _, cx| {
+                s.customize = !s.customize;
+                cx.notify();
+            })))
+            .children(custom);
+        let tabs_line = div()
+            .group("doc-tabs-row")
+            .flex()
+            .flex_none()
+            .items_center()
+            .border_b_1()
+            .border_color(t.colors.border_soft)
+            .child(div().flex_1().min_w_0().child(tabs.border_b_0()))
+            .child(customize_btn);
+        let (tabs_row, tabs_inline) = if split { (Some(tabs_line), None) } else { (None, Some(tabs_line.border_b_0())) };
         let tabs_bar = div()
             .flex()
             .flex_none()
@@ -1157,10 +1177,6 @@ impl Render for DocsPanel {
             .border_color(t.colors.border_soft)
             .when(split, |d| d.h(t.rem(rem::PANEL_HEADER_HEIGHT)).child(div().flex_1().h_full().window_control_area(gpui::WindowControlArea::Drag)))
             .children(tabs_inline.map(|tb| div().flex_1().min_w_0().child(tb)))
-            .child(div().flex_none().px(t.space(1)).relative().child(icon_button("doc-customize", "customize", i.t("docStyle.open")).muted(true).size(ControlSize::Sm).pressed(self.customize).on_click(cx.listener(|s, _, _, cx| {
-                s.customize = !s.customize;
-                cx.notify();
-            }))).children(custom))
             .child(div().flex_none().w(reserve).h(t.rem(rem::PANEL_HEADER_HEIGHT)));
         let (a_mode, a3, a4, a5, a6, a7) = (active.clone(), active.clone(), active.clone(), active.clone(), active.clone(), active.clone());
         let mut bar = div().flex().flex_wrap().flex_none().items_center().gap(t.space(1)).px(t.space(2)).py(t.space(1)).border_b_1().border_color(t.colors.border_soft);

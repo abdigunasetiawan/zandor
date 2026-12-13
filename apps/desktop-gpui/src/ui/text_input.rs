@@ -1958,8 +1958,14 @@ impl gpui::EventEmitter<InputBlur> for TextInput {}
 
 impl TextInput {
     pub fn new(cx: &mut Context<Self>, placeholder: impl Into<SharedString>) -> Self {
+        let focus_handle = cx.focus_handle();
+        INPUT_HANDLES.with(|l| {
+            let mut l = l.borrow_mut();
+            l.retain(|w| w.upgrade().is_some());
+            l.push(focus_handle.downgrade());
+        });
         Self {
-            focus_handle: cx.focus_handle(),
+            focus_handle,
             blur_sub: None,
             content: "".into(),
             placeholder: placeholder.into(),
@@ -2135,13 +2141,18 @@ mod paste_tests {
 }
 
 thread_local! {
+    /// Semua kolom teks yang pernah dibuat (lemah; dibersihkan saat kolom baru dibuat).
+    static INPUT_HANDLES: std::cell::RefCell<Vec<gpui::WeakFocusHandle>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Kolom teks yang terakhir digambar dalam keadaan fokus (dipakai pintasan tanpa modifier, mis. numpad).
     static LAST_FOCUSED_INPUT: std::cell::RefCell<Option<(gpui::FocusHandle, gpui::Bounds<gpui::Pixels>)>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Apakah fokus keyboard sedang berada di kolom teks (pintasan satu tombol tidak boleh menelan ketikan).
+/// Memeriksa semua kolom teks yang hidup, bukan hanya yang terakhir digambar: view yang di-cache GPUI tidak memanggil
+/// `paint` lagi sehingga composer yang baru difokuskan bisa belum tercatat (angka 1–5 lalu memicu toggle panel).
 pub fn text_input_focused(window: &gpui::Window) -> bool {
     LAST_FOCUSED_INPUT.with(|l| l.borrow().as_ref().is_some_and(|(h, _)| h.is_focused(window)))
+        || INPUT_HANDLES.with(|l| l.borrow().iter().any(|w| w.upgrade().is_some_and(|h| h.is_focused(window))))
 }
 
 /// Klik di luar kolom teks yang sedang fokus → lepaskan fokusnya (pintasan keyboard kembali aktif). Elemen yang
