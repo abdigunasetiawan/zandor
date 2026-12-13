@@ -674,7 +674,9 @@ impl Render for ShellLayout {
                 // View panel di-cache: render ulang agar kepalanya membaca cadangan baru.
                 let ids: Vec<gpui::EntityId> =
                     [&self.content.sidebar, &self.content.chat, &self.content.docs].into_iter().flatten().map(|v| v.entity_id()).collect();
-                cx.defer(move |cx| ids.into_iter().for_each(|id| cx.notify(id)));
+                // Kepala panel Alat dirender di view ini sendiri (sebelum cadangan dihitung): render ulang juga.
+                let me = cx.entity().entity_id();
+                cx.defer(move |cx| ids.into_iter().chain([me]).for_each(|id| cx.notify(id)));
             }
         }
 
