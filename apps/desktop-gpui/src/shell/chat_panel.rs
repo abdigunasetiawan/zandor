@@ -144,6 +144,8 @@ pub struct ChatPanel {
     plugins_dirty: bool,
     /// Benih variasi sapaan halaman sesi baru (diacak ulang setiap kali pesan pertama dikirim).
     greet_seed: u64,
+    /// Tampilan non-sapaan terakhir adalah sesi berisi pesan (bukan sekadar sesi yang sedang dimuat saat startup).
+    left_real_session: bool,
     /// Render sebelumnya menampilkan halaman sesi baru (untuk mengacak sapaan saat halaman itu dibuka lagi).
     was_welcome: bool,
     /// Dialog nama worktree baru: (folder repo, kolom nama).
@@ -443,6 +445,7 @@ impl ChatPanel {
             wt_list: Vec::new(),
             plugins_dirty: false,
             greet_seed: greet_seed_now(),
+            left_real_session: false,
             was_welcome: false,
             wt_dialog: None,
             pending_memory: (None, None),
@@ -2018,8 +2021,13 @@ impl Render for ChatPanel {
                     row.child(crate::ui::button("att-pv-close").size(ControlSize::Sm).label(i.t("ui.close")).on_click(cx.listener(|s, _, _, cx| s.close_preview(cx))))
                 })
         });
-        if welcome && !self.was_welcome {
+        // Sapaan baru hanya saat kembali ke tampilan sesi baru dari sesi yang berisi pesan; transisi saat memuat
+        // (startup) tidak mengacak ulang.
+        if welcome && !self.was_welcome && self.left_real_session {
             self.greet_seed = greet_seed_now();
+        }
+        if !welcome {
+            self.left_real_session = state.as_ref().is_some_and(|st| st.n_messages > 0);
         }
         self.was_welcome = welcome;
         if welcome {

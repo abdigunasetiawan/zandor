@@ -158,6 +158,10 @@ fn current_moods(cx: &App) -> (Vec<&'static str>, String) {
     (quota_moods(&windows, !plan.is_empty(), crate::core::quota::now_ms()), plan)
 }
 
+thread_local! {
+    static GREET_CACHE: std::cell::RefCell<Option<(u64, String, String)>> = const { std::cell::RefCell::new(None) };
+}
+
 /// Sapaan: variasi acak sesuai jam/hari + nama profil. Diberi jarak bawah agar tidak menutupi maskot di atas composer.
 pub(super) fn greeting(t: &Theme, i: &I18n, engine_ready: bool, seed: u64, cx: &App) -> AnyElement {
     use chrono::{Datelike, Timelike};
@@ -165,7 +169,19 @@ pub(super) fn greeting(t: &Theme, i: &I18n, engine_ready: bool, seed: u64, cx: &
     let name = crate::core::profile::Profile::global(cx).read(cx).display_name();
     let name = if name.trim().is_empty() { String::new() } else { format!(", {name}") };
     let (moods, plan) = current_moods(cx);
-    let (title, sub) = pick_greeting_mood(i, now.hour(), now.weekday(), &moods, seed);
+    // Sapaan dikunci per seed: data kuota yang baru termuat (suasana) atau jam yang berganti tidak boleh mengganti
+    // sapaan yang sudah tampil. Sapaan baru hanya saat seed berubah (sesi baru / acak dari Command Palette).
+    let (title, sub) = GREET_CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        match c.as_ref() {
+            Some((s, a, b)) if *s == seed => (a.clone(), b.clone()),
+            _ => {
+                let (a, b) = pick_greeting_mood(i, now.hour(), now.weekday(), &moods, seed);
+                *c = Some((seed, a.clone(), b.clone()));
+                (a, b)
+            }
+        }
+    });
     let title = title.replace("{name}", &name).replace("{plan}", &plan);
     let sub = sub.replace("{plan}", &plan);
     div()
