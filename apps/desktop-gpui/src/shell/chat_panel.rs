@@ -1129,9 +1129,8 @@ impl ChatPanel {
             if c.loaded && c.turns.is_empty() {
                 inner = inner.child(div().text_color(t.colors.fg_muted).child(i.t("chat.empty")));
             }
-            if let Some((attempt, message)) = &c.retry {
-                inner = inner.child(div().text_color(t.colors.warning).child(i.tp("chat.retry", &[("attempt", &attempt.to_string()), ("message", message)])));
-            } else if c.busy && c.active_ix.is_none() {
+            // Coba ulang provider tampil sebagai kartu di atas composer (prompt_dock::retry_card), bukan teks kuning di chat.
+            if c.retry.is_none() && c.busy && c.active_ix.is_none() {
                 inner = inner.child(div().flex().items_center().gap(t.space(2)).text_color(t.colors.fg_muted).child(working("chat-working")).child(i.t("chat.working")));
             }
             if let Some(qcard) = self.inline_question(&c.sid, cx) {

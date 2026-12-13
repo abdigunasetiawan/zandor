@@ -38,6 +38,8 @@ pub(super) struct DockState {
     todos_all_done: Option<bool>,
     /// Rincian (keluaran terakhir) perintah yang sedang berjalan terbuka.
     run_open: bool,
+    /// Cache job latar per sesi (dibaca dari berkas paling sering tiap 1,5 dtk): (waktu baca, sid, job).
+    jobs: Option<(std::time::Instant, String, Vec<(String, String, Vec<u16>)>)>,
 }
 
 /// Perubahan lipatan otomatis: `Some(terlipat)` bila status "semua selesai" berubah dari render sebelumnya (atau pertama kali
@@ -86,11 +88,22 @@ impl ChatPanel {
         let child = if pending == 0 { self.child_pending(sid, cx).filter(|c| c.question.is_none()) } else { None };
         let mut dock: Vec<AnyElement> = Vec::new();
         let running = self.running_command(sid, cx);
-        if st.permissions.is_empty() && child.is_none() && st.todos.is_empty() && running.is_none() {
+        let jobs = self.session_jobs(sid);
+        let retry = match &st.status {
+            SessionRunStatus::Retry { attempt, message } => Some((*attempt, message.clone())),
+            _ => None,
+        };
+        if st.permissions.is_empty() && child.is_none() && st.todos.is_empty() && running.is_none() && jobs.is_empty() && retry.is_none() {
             return dock;
         }
         let t = cx.global::<Theme>().clone();
         let i = cx.global::<I18n>().clone();
+        if let Some((attempt, message)) = retry {
+            dock.push(self.retry_card(&t, &i, sid, attempt, &message, cx));
+        }
+        if !jobs.is_empty() {
+            dock.push(self.jobs_card(&t, &i, jobs, cx));
+        }
         if let Some(r) = running {
             dock.push(self.running_card(&t, &i, sid, r, cx));
         }
@@ -132,6 +145,95 @@ impl ChatPanel {
             dock.push(self.todo_list(&t, &i, &st.todos, halted, cx));
         }
         dock
+    }
+
+    /// Job latar (dev server, watcher) yang dijalankan agent sesi ini dan masih hidup; dibaca dari berkas job dengan jeda.
+    fn session_jobs(&mut self, sid: &str) -> Vec<(String, String, Vec<u16>)> {
+        let fresh = self.dock.jobs.as_ref().is_some_and(|(at, s, _)| s == sid && at.elapsed() < std::time::Duration::from_millis(1500));
+        if !fresh {
+            self.dock.jobs = Some((std::time::Instant::now(), sid.to_string(), crate::shell::jobs_panel::running_of_session(sid)));
+        }
+        self.dock.jobs.as_ref().map(|(_, _, j)| j.clone()).unwrap_or_default()
+    }
+
+    /// Kartu baris seragam (ikon · judul · keterangan · aksi) untuk dok "sedang terjadi".
+    fn now_row(&self, t: &Theme, ic: &'static str, title: AnyElement, desc: Option<String>) -> gpui::Div {
+        div()
+            .flex()
+            .items_center()
+            .gap(t.space(2))
+            .w_full()
+            .px(t.space(3))
+            .py(t.space(2))
+            .small(t)
+            .text_color(t.colors.fg_muted)
+            .child(icon(ic).size(IconSize::Sm).color(t.colors.fg_muted))
+            .child(div().flex_none().child(title))
+            .when_some(desc, |d, s| d.child(div().flex_none().child("·")).child(div().flex_1().min_w_0().truncate().font_family(t.font_code.clone()).child(s)))
+    }
+
+    /// Provider sedang dicoba ulang (batas/galat sementara): percobaan ke-n + alasan, dengan tombol Hentikan.
+    fn retry_card(&mut self, t: &Theme, i: &I18n, sid: &str, attempt: f64, message: &str, cx: &mut Context<Self>) -> AnyElement {
+        let top_r = self.stack_top_radius(t, rem::RADIUS_LG);
+        let id = sid.to_string();
+        let title = super::chat_parts::shimmer(t, "retry-label", i.tp("run.retry", &[("n", &(attempt as u64).max(1).to_string())]));
+        let msg = message.trim();
+        let row = self
+            .now_row(t, "refresh", title, (!msg.is_empty()).then(|| msg.replace('\n', " ")))
+            .when(msg.is_empty(), |d| d.child(div().flex_1()))
+            .child(button("retry-stop").size(ControlSize::Sm).variant(ButtonVariant::Ghost).label(i.t("run.stop")).on_click(cx.listener(move |s, _, _, cx| s.chat.update(cx, |c, cx| c.abort(&id, cx)))));
+        self.stack_card(t).flex().flex_col().overflow_hidden().rounded_t(top_r).child(row).into_any_element()
+    }
+
+    /// Job latar milik sesi: satu baris per job (maks 3) — nama/perintah, port (Buka di Browser Zandor), Hentikan.
+    fn jobs_card(&mut self, t: &Theme, i: &I18n, jobs: Vec<(String, String, Vec<u16>)>, cx: &mut Context<Self>) -> AnyElement {
+        let top_r = self.stack_top_radius(t, rem::RADIUS_LG);
+        let mut card = self.stack_card(t).flex().flex_col().overflow_hidden().rounded_t(top_r);
+        let n = jobs.len();
+        for (k, (id, name, ports)) in jobs.into_iter().take(3).enumerate() {
+            let title = div().text_color(t.colors.fg_muted).child(i.t("run.background")).into_any_element();
+            let mut row = self.now_row(t, "server", title, Some(name.replace('\n', " ")));
+            if let Some(p) = ports.first().copied() {
+                let url = format!("http://localhost:{p}");
+                row = row.child(
+                    button(SharedString::from(format!("job-open-{k}")))
+                        .size(ControlSize::Sm)
+                        .variant(ButtonVariant::Ghost)
+                        .label(format!(":{p}"))
+                        .tooltip_text(i.t("run.openBrowser"))
+                        .on_click(move |_, _, cx| crate::shell::layout::open_in_zandor_browser(url.clone(), cx)),
+                );
+            }
+            row = row.child(
+                button(SharedString::from(format!("job-stop-{k}")))
+                    .size(ControlSize::Sm)
+                    .variant(ButtonVariant::Ghost)
+                    .label(i.t("run.stop"))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if let Err(e) = crate::shell::jobs_panel::stop_job(&id) {
+                            crate::core::activity::log(cx, "app", "error", format!("job {id}: {e}"));
+                        }
+                        s.dock.jobs = None;
+                        cx.notify();
+                    })),
+            );
+            card = card.child(row);
+        }
+        if n > 3 {
+            card = card.child(
+                div()
+                    .id("jobs-more")
+                    .px(t.space(3))
+                    .pb(t.space(2))
+                    .small(t)
+                    .text_color(t.colors.fg_muted)
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(t.colors.fg))
+                    .child(i.tp("run.moreJobs", &[("n", &(n - 3).to_string())]))
+                    .on_click(|_, _, cx| cx.set_global(crate::shell::layout::OpenToolRequest(Some(crate::shell::layout::ToolId::Jobs)))),
+            );
+        }
+        card.into_any_element()
     }
 
     /// Perintah terminal (tool `bash`) yang sedang berjalan di sesi ini: (perintah, mulai ms, keluaran sejauh ini).

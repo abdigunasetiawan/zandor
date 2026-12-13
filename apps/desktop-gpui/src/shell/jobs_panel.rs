@@ -160,6 +160,26 @@ pub fn stop_under(root: &str) -> usize {
     n
 }
 
+/// Job hidup milik sesi `sid` (dijalankan agent sesi itu): `(id, nama/perintah, port)`.
+pub fn running_of_session(sid: &str) -> Vec<(String, String, Vec<u16>)> {
+    crate::jobs::list(&jobs_dir())
+        .into_iter()
+        .filter(|j| is_live(j["status"].as_str().unwrap_or("")) && j["sessionID"].as_str() == Some(sid))
+        .map(|j| {
+            let ports = j["ports"].as_array().map(|a| a.iter().filter_map(|p| p.as_u64().map(|p| p as u16)).collect()).unwrap_or_default();
+            let name = j["name"].as_str().filter(|n| !n.is_empty()).or_else(|| j["command"].as_str()).unwrap_or("").to_string();
+            (j["id"].as_str().unwrap_or("").to_string(), name, ports)
+        })
+        .collect()
+}
+
+/// Hentikan satu job (yatim langsung, selain itu lewat berkas kontrol pemiliknya).
+pub fn stop_job(id: &str) -> Result<(), String> {
+    let dir = jobs_dir();
+    let j = crate::jobs::list(&dir).into_iter().find(|j| j["id"].as_str() == Some(id)).ok_or_else(|| "job tidak ditemukan".to_string())?;
+    if is_orphan(&j) { stop_orphan(&dir, id) } else { crate::jobs::control(&dir, id, "stop") }
+}
+
 pub struct JobsPanel {
     jobs: Vec<Value>,
     error: Option<String>,
