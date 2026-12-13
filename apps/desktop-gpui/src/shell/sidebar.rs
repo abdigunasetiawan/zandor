@@ -1132,13 +1132,13 @@ impl Render for Sidebar {
             .child(
                 div()
                     .flex_none()
-                    .size(t.rem(rem::CONTROL_MD))
+                    .size(t.rem(rem::CONTROL_SM))
                     .rounded(t.inner_radius(rem::RADIUS_LG, rem::SPACE[1]))
                     .bg(c.accent)
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(icon("app_logo").size(IconSize::Md).color(c.on_accent)),
+                    .child(icon("app_logo").size(IconSize::Sm).color(c.on_accent)),
             )
             .child(div().typo(&t, H4).child("Zandor"))
             // Lencana hanya di build dev (pembeda dari Zandor terpasang); build rilis tanpa lencana.
@@ -1182,7 +1182,7 @@ impl Render for Sidebar {
                 v => TabItem { value: v.into(), label: i.t("sb.tab.sessions").into(), icon: Some("chat"), disabled: false },
             })
             .collect();
-        let tab_bar = (tab_items.len() > 1).then(|| div().mx(t.space(3)).child(
+        let tab_bar = (tab_items.len() > 1).then(|| div().mx(t.space(3)).mt(t.space(2)).child(
             tabs("sb-tabs", tab_items, SharedString::from(tab))
             .stretch(true)
             .on_change({

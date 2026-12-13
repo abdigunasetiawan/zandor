@@ -1145,9 +1145,9 @@ impl Render for DocsPanel {
         // Popup kustomisasi menempel di tombolnya (bukan di ujung bawah kolom panel).
         let custom = self.customize_popup(&t, &i, super::doc_style_section::groups_for_viewer(viewer), cx);
         // Bila panel Dokumen paling kanan, kepala berbagi baris dengan klaster titlebar (pemakaian, toggle panel,
-        // kontrol jendela). Dengan lebih dari satu tab, tab dipindah ke baris sendiri agar tidak tertutup.
+        // kontrol jendela). Tab selalu di baris sendiri agar tidak tertutup.
         let reserve = crate::ui::header_reserve("docs", cx);
-        let split = reserve > gpui::px(0.) && open.len() > 1;
+        let split = reserve > gpui::px(0.);
         let (tabs_row, tabs_inline) = if split { (Some(tabs), None) } else { (None, Some(tabs.border_b_0())) };
         let tabs_bar = div()
             .flex()
