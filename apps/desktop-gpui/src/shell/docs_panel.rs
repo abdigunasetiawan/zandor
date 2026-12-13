@@ -72,6 +72,9 @@ struct Loaded {
     text: Option<(String, bool)>,
 }
 
+/// Kepala panel Dokumen tertimpa klaster titlebar (diukur saat prepaint).
+static UNDER_CLUSTER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub struct DocsPanel {
     state: Entity<DocsState>,
     cache: HashMap<String, Loaded>,
@@ -1147,7 +1150,7 @@ impl Render for DocsPanel {
         // Bila panel Dokumen paling kanan, kepala berbagi baris dengan klaster titlebar (pemakaian, toggle panel,
         // kontrol jendela). Tab selalu di baris sendiri agar tidak tertutup.
         let reserve = crate::ui::header_reserve("docs", cx);
-        let split = cx.try_global::<crate::ui::HeaderReserve>().is_some_and(|r| r.slot == Some("docs"));
+        let split = cx.try_global::<crate::ui::HeaderReserve>().is_some_and(|r| r.slot == Some("docs")) || UNDER_CLUSTER.load(std::sync::atomic::Ordering::Relaxed);
         // Tombol kustomisasi di ujung kanan baris tab, hanya tampak saat baris tab di-hover (atau popup terbuka).
         let customize_btn = div()
             .flex_none()
@@ -1432,10 +1435,27 @@ impl Render for DocsPanel {
                 })))
                 .into_any_element()
         });
+        // Ukur langsung: apakah kepala panel ini tertimpa klaster titlebar (pojok kanan atas)? Tidak bergantung pada
+        // cadangan tata letak yang bisa basi.
+        let me_id = cx.entity().entity_id();
+        let measure = gpui::canvas(
+            move |b, window, cx| {
+                let cluster = cx.try_global::<super::titlebar::TitleCluster>().map(|c| c.0).unwrap_or(gpui::px(0.));
+                let under = cluster > gpui::px(0.) && b.right() > window.viewport_size().width - cluster && b.top() < gpui::px(80.);
+                if UNDER_CLUSTER.swap(under, std::sync::atomic::Ordering::Relaxed) != under {
+                    cx.notify(me_id);
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
         div()
+            .relative()
             .flex()
             .flex_col()
             .size_full()
+            .child(measure)
             .child(tabs_bar)
             .children(tabs_row)
             .child(bar)
