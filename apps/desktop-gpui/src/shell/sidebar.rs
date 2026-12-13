@@ -671,7 +671,7 @@ fn menu_trigger(
 pub fn session_dot(t: &Theme, i: &I18n, st: crate::core::attention::Indicator, id: &str) -> AnyElement {
     use crate::core::attention::Indicator;
     let label: SharedString = i.t(&format!("sdot.{}", st.key())).into();
-    let wrap = div().id(SharedString::from(format!("sdot-{id}"))).flex_none().size(t.space(3)).flex().items_center().justify_center().tooltip(crate::ui::tooltip::text_tooltip(label));
+    let wrap = div().id(SharedString::from(format!("sdot-{id}"))).flex_none().size(t.rem(rem::ICON_MD)).flex().items_center().justify_center().tooltip(crate::ui::tooltip::text_tooltip(label));
     if st == Indicator::Busy {
         return wrap.child(crate::ui::working(format!("sdotw-{id}")).variant(crate::ui::feedback::WorkingVariant::Grid).size(crate::ui::feedback::WorkingSize::Dot)).into_any_element();
     }
@@ -724,7 +724,7 @@ fn session_logo(t: &Theme, i: &I18n, st: crate::core::attention::Indicator, id: 
         .id(SharedString::from(format!("sdot-{id}")))
         .relative()
         .flex_none()
-        .size(t.rem(0.875))
+        .size(t.rem(rem::ICON_MD))
         .tooltip(crate::ui::tooltip::text_tooltip(label))
         .child(img)
         .when(!matches!(st, Indicator::Idle | Indicator::Busy), |d| {
@@ -853,7 +853,7 @@ fn session_row(cx: &Ctx, key: &str, s: &SessionInfo) -> AnyElement {
                 div()
                     .id(SharedString::from(format!("sarena-{}", s.id)))
                     .flex_none()
-                    .size(t.space(3))
+                    .size(t.rem(rem::ICON_MD))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -955,7 +955,7 @@ fn sessions_list(cx: &Ctx, key: &str, st: Option<&SessionsState>, engine_ready: 
 pub(crate) fn task_dot(t: &Theme, i: &I18n, st: crate::core::orchestrator::TaskStatus, id: &str) -> AnyElement {
     use crate::core::orchestrator::TaskStatus as S;
     let label: SharedString = i.t(&format!("orch.status.{}", st.as_str())).into();
-    let wrap = div().id(SharedString::from(format!("tdot-{id}"))).flex_none().size(t.space(3)).flex().items_center().justify_center().tooltip(crate::ui::tooltip::text_tooltip(label));
+    let wrap = div().id(SharedString::from(format!("tdot-{id}"))).flex_none().size(t.rem(rem::ICON_MD)).flex().items_center().justify_center().tooltip(crate::ui::tooltip::text_tooltip(label));
     if matches!(st, S::Running | S::Pending) {
         return wrap.child(crate::ui::working(format!("tdotw-{id}")).variant(crate::ui::feedback::WorkingVariant::Grid).size(crate::ui::feedback::WorkingSize::Dot)).into_any_element();
     }
@@ -1214,6 +1214,7 @@ impl Render for Sidebar {
                     .soft(true)
                     .leading_icon("folder_plus")
                     .radius(act_r)
+                    .row_align(true)
                     .child(div().flex_1().truncate().child(i.t("sb.newProject")))
                     .on_click(cx.listener(|s, _, _, cx| {
                         if s.store.read(cx).remotes.is_empty() {
@@ -1234,6 +1235,7 @@ impl Render for Sidebar {
                     .soft(true)
                     .leading_icon("plus")
                     .radius(act_r)
+                    .row_align(true)
                     .child(div().flex_1().truncate().child(i.t("sb.newChat")))
                     .child(kbd("Ctrl+N"))
                     .on_click(cx.listener(|s, _, _, cx| {
@@ -1248,6 +1250,7 @@ impl Render for Sidebar {
                     .variant(ButtonVariant::Ghost)
                     .leading_icon("clock")
                     .radius(act_r)
+                    .row_align(true)
                     .label(i.t("auto.manage"))
                     .on_click(cx.listener(|s, _, _, cx| s.app.update(cx, |a, cx| a.push("/automation", cx)))),
             );
@@ -1384,7 +1387,7 @@ impl Render for Sidebar {
                         .when_some(pbg, |d, c| d.bg(c))
                         .children(layers)
                         .children(sheen)
-                        .when_some(pborder, |d, c| d.border_1().border_color(c))
+                        .when_some(pborder, |d, c| d.border_1().border_color(c).px(t.space(2) - gpui::px(1.)))
                         .on_click(cx.listener(move |s, _, _, cx| {
                             if !s.collapsed.remove(&pid) {
                                 s.collapsed.insert(pid.clone());
@@ -1395,7 +1398,7 @@ impl Render for Sidebar {
                         .child(match (logo_img, logo) {
                             (Some(img), _) => gpui::img(img).flex_none().size(t.rem(rem::ICON_MD)).rounded(t.rem(rem::RADIUS_SM)).object_fit(gpui::ObjectFit::Cover).into_any_element(),
                             (None, Some(l)) => div().flex_none().w(t.rem(rem::ICON_MD)).flex().justify_center().child(l).into_any_element(),
-                            (None, None) => super::project_style_dialog::tinted(icon(if open { "folder_open" } else { "folder" }).size(IconSize::Md), pfg).into_any_element(),
+                            (None, None) => div().flex_none().w(t.rem(rem::ICON_MD)).flex().justify_center().child(super::project_style_dialog::tinted(icon(if open { "folder_open" } else { "folder" }).size(IconSize::Md), pfg)).into_any_element(),
                         })
                         .child(div().flex_1().min_w_0().truncate().child(p.name.clone()))
                         .when(p_hovered || p_pinned, |d| {
