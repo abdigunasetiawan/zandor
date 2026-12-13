@@ -978,8 +978,7 @@ fn child_row(cx: &Ctx, key: &str, tk: &crate::core::orchestrator::DelegatedTask)
     let (k, id) = (key.to_string(), sid.clone());
     row_base(t, format!("c-{key}-{sid}"), active)
         .h(t.rem(rem::CONTROL_SM))
-        // Sorotan selebar baris induk; hanya isinya yang menjorok (sejajar teks induk).
-        .pl(t.space(3) + gpui::px(1.) + t.space(4))
+        // Indikator tepat di bawah ikon induk, judul sejajar teks induk (padding sama dengan baris induk).
         .text_color(t.colors.fg)
         .on_click(move |_, _, cx| {
             let (k, id) = (k.clone(), id.clone());
