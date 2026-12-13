@@ -465,7 +465,9 @@ impl Render for ChatBackdrop {
             (Layer::Scene, Some(scene), _) => {
                 // GPUI tidak memotong anak mengikuti sudut membulat: sudut panel ditutup ulang (radius panel − border).
                 let (bg, line) = (t.colors.bg, t.colors.border_soft);
-                let r = f32::from(t.rem(crate::theme::rem::RADIUS_LG)) - 1.;
+                // Gaya panel "rapat": panel siku tanpa border, jadi sudut latar tidak ditutup.
+                let flush = crate::core::settings::SettingsStore::try_global(cx).is_some_and(|s| s.read(cx).str("panelStyle") == "flush");
+                let r = if flush { 0. } else { f32::from(t.rem(crate::theme::rem::RADIUS_LG)) - 1. };
                 div()
                     .absolute()
                     .top_0()
