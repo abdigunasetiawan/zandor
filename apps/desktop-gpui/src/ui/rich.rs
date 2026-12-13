@@ -4,6 +4,7 @@
 //! Rumus blok: salin LaTeX, salin dengan $$, simpan .tex. Perbedaan jujur: ekspor sebagai gambar (PNG/SVG) dan salin
 //! MathML belum diport.
 use super::menu::{entry, MenuEntry};
+use crate::ui::{icon, IconSize};
 use super::{button::icon_button, ButtonVariant, ControlSize, TypeExt};
 use crate::i18n::I18n;
 use crate::theme::{rem, Theme};
@@ -363,7 +364,66 @@ fn more_button_on(id: String, i: &I18n, entries: Vec<MenuEntry>, surface_fg: Opt
 }
 
 /// Blok kode (port CodeBlock).
+/// Bahasa yang berisi perintah terminal: dirender sebagai kartu terminal bertema aplikasi, bukan tema editor.
+pub fn is_shell_lang(lang: &str) -> bool {
+    matches!(lang.trim().to_ascii_lowercase().as_str(), "bash" | "sh" | "shell" | "zsh" | "fish" | "console" | "terminal" | "powershell" | "ps1" | "pwsh" | "cmd" | "bat" | "batch")
+}
+
+/// Kartu perintah terminal: latar permukaan aplikasi (bukan tema editor), kepala tanpa garis dengan ikon terminal
+/// kecil di kiri, aksi bungkus/salin di kanan, perintah mono di bawahnya.
+fn shell_block(t: &Theme, i: &I18n, lang: &str, raw: &str) -> AnyElement {
+    let key = block_key(&["shell", lang, raw]);
+    let (wrap, _) = state(key);
+    let r1 = raw.to_string();
+    let badge = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(t.rem(rem::CONTROL_SM))
+        .rounded(t.rem(rem::RADIUS_SM))
+        .bg(t.colors.hover)
+        .id(ElementId::Name(format!("sh-badge-{key:x}").into()))
+        .tooltip(crate::ui::tooltip::text_tooltip(SharedString::from(if lang.is_empty() { "shell".to_string() } else { lang.to_string() })))
+        .child(icon("terminal").size(IconSize::Sm).color(t.colors.fg_muted));
+    let head = div()
+        .flex()
+        .items_center()
+        .gap(t.space(1))
+        .pl(t.space(3))
+        .pr(t.space(2))
+        .pt(t.space(2))
+        .child(badge)
+        .child(div().flex_1())
+        .child(icon_button(ElementId::Name(format!("sh-wrap-{key:x}").into()), "wrap", i.t("rich.wrap")).muted(true).size(ControlSize::Sm).pressed(wrap).on_click(move |_, _, cx| {
+            set_state(key, |s| s.0 = !s.0);
+            cx.refresh_windows();
+        }))
+        .child(icon_button(ElementId::Name(format!("sh-copy-{key:x}").into()), "copy", i.t("md.copyCode")).muted(true).size(ControlSize::Sm).on_click(move |_, _, cx| copy_text(r1.clone(), cx)));
+    let body = div().px(t.space(3)).pt(t.space(2)).pb(t.space(3)).font_family(t.font_code.clone()).code(t).text_color(t.colors.fg);
+    let hl = super::highlight::highlight_text(lang, raw, t);
+    let styled = gpui::StyledText::new(raw.to_string()).with_highlights(hl);
+    let body: AnyElement = if wrap {
+        body.child(styled).into_any_element()
+    } else {
+        div().id(ElementId::Name(format!("sh-x-{key:x}").into())).overflow_x_scroll().child(body.whitespace_nowrap().child(styled)).into_any_element()
+    };
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .rounded(t.rem(rem::RADIUS_LG))
+        .bg(t.colors.surface)
+        .overflow_hidden()
+        .child(head)
+        .child(body)
+        .into_any_element()
+}
+
 pub fn code_block(t: &Theme, i: &I18n, lang: &str, raw: &str) -> AnyElement {
+    if is_shell_lang(lang) && raw.lines().count() <= COLLAPSE_LINES {
+        return shell_block(t, i, lang, raw);
+    }
     let key = block_key(&["code", lang, raw]);
     let (wrap, open) = state(key);
     let lines: Vec<&str> = raw.split('\n').collect();
