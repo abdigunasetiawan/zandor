@@ -2846,6 +2846,8 @@
   "q.skip": "Skip",
   "q.next": "Next",
   "q.back": "Back",
+  "q.agentProgress": "Agent · {n} of {total}",
+  "q.agent": "Agent question",
   "q.progress": "Question {n} of {total}",
   "todo.title": "Agent tasks: {done} of {total} done",
   "todo.halted": "Stopped: {task}",

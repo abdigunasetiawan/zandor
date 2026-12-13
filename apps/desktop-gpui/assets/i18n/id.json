@@ -2846,6 +2846,8 @@
   "q.skip": "Lewati",
   "q.next": "Berikutnya",
   "q.back": "Kembali",
+  "q.agentProgress": "Agent · {n} dari {total}",
+  "q.agent": "Pertanyaan agent",
   "q.progress": "Pertanyaan {n} dari {total}",
   "todo.title": "Tugas agent: {done} dari {total} selesai",
   "todo.halted": "Terhenti: {task}",

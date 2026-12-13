@@ -207,6 +207,14 @@ impl ChatPanel {
         let last = step + 1 >= total;
         // Header (tetap) · body (menggulir) · footer (tetap)
         // Di dalam chat: kartu utuh (semua sudut membulat), tinggi mengikuti isi.
+        let topic: Option<SharedString> = req.questions.get(step).map(|q| q.header.trim().to_string()).filter(|h| !h.is_empty()).map(Into::into);
+        let progress = (total > 1).then(|| (step + 1, total));
+        let meta: Option<String> = match (&topic, progress) {
+            (Some(_), Some((n, tot))) => Some(i.tp("q.agentProgress", &[("n", &n.to_string()), ("total", &tot.to_string())])),
+            (Some(_), None) => Some(i.t("q.agent").to_string()),
+            (None, Some((n, tot))) => Some(i.tp("q.progress", &[("n", &n.to_string()), ("total", &tot.to_string())])),
+            (None, None) => None,
+        };
         let mut card = surface(t, SurfaceKind::Composer).flex().flex_col().p_0().gap_0().child(
             div()
                 .flex()
@@ -219,8 +227,9 @@ impl ChatPanel {
                 .gap(t.space(2))
                 .typo(t, crate::theme::P)
                 .font_weight(FontWeight(t.ty(crate::theme::H4).weight))
-                .child(i.t("q.title"))
-                .when(total > 1, |d| d.child(div().small(t).font_weight(FontWeight::NORMAL).text_color(t.colors.fg_muted).child(i.tp("q.progress", &[("n", &(step + 1).to_string()), ("total", &total.to_string())])))),
+                // Topik pertanyaan (header dari agent) jadi judul kartu, huruf biasa; tanpa header → "Pertanyaan dari agent".
+                .child(div().min_w_0().truncate().child(topic.clone().unwrap_or_else(|| i.t("q.title").into())))
+                .when_some(meta, |d, m| d.child(div().flex_none().small(t).font_weight(FontWeight::NORMAL).text_color(t.colors.fg_muted).child(m))),
         );
         if let Some(q) = req.questions.get(step) {
             let qi = step;
@@ -229,11 +238,11 @@ impl ChatPanel {
                     .flex()
                     .flex_col()
                     .gap(t.space(1))
-                    .when(!q.header.is_empty(), |d| d.child(tracked(t, &q.header.to_uppercase(), 0.04)))
                     .child(div().typo(t, crate::theme::P).child(if q.question.is_empty() { i.t("q.malformed") } else { q.question.clone() })),
             );
-            if !q.options.is_empty() {
-                fs = fs.child(div().small(t).text_color(t.colors.fg_muted).child(i.t(if q.multiple { "q.multiHint" } else { "q.singleHint" })));
+            // Pilihan tunggal sudah jelas dari bentuknya; petunjuk hanya untuk pilihan banyak.
+            if !q.options.is_empty() && q.multiple {
+                fs = fs.child(div().small(t).text_color(t.colors.fg_muted).child(i.t("q.multiHint")));
             }
             let picked = qs.picks.get(&qi).cloned().unwrap_or_default();
             let mut opts = div().flex().flex_col().gap(t.space(2));
