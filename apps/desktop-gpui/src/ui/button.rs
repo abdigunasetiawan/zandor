@@ -180,7 +180,7 @@ impl Button {
         self
     }
     /// Radius kustom (mis. hasil rumus nested border radius dari wadah induk).
-    /// Sejajar baris daftar sidebar: padding kiri = baris (border 1px dikompensasi) dan ikon awal 16px.
+    /// Sejajar baris daftar sidebar: ikon awal 16px (padding tetap; baris sidebar yang menyesuaikan).
     pub fn row_align(mut self, v: bool) -> Self {
         self.row_align = v;
         self
@@ -306,7 +306,7 @@ impl RenderOnce for Button {
             .font_weight(FontWeight(t.ty(crate::theme::BUTTON).weight))
             .line_height(gpui::relative(t.ty(crate::theme::BUTTON).lh))
             .whitespace_nowrap();
-        el = if self.square { el.w(h) } else if self.row_align { el.px(t.space(2) - gpui::px(1.)) } else { el.px(t.space(size.pad_space())) };
+        el = if self.square { el.w(h) } else { el.px(t.space(size.pad_space())) };
 
         if inert {
             el = if solid { el.cursor_not_allowed() } else { el.opacity(0.42).cursor_not_allowed() };

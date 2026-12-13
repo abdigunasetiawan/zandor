@@ -583,7 +583,8 @@ fn row_base_styled(
         .items_center()
         .gap(t.space(2))
         .h(t.rem(rem::CONTROL_MD))
-        .px(t.space(2))
+        // Padding = tombol aksi (border 1px + pad 12px) agar ikon/teks sejajar dengan "Project baru"/"Otomasi".
+        .px(t.space(3) + gpui::px(1.))
         .rounded(t.inner_radius(rem::RADIUS_LG, rem::SPACE[1]))
         .cursor_pointer()
         .text_color(custom_fg.unwrap_or(if active { c.fg } else { c.fg_muted }));
@@ -945,7 +946,7 @@ fn sessions_list(cx: &Ctx, key: &str, st: Option<&SessionsState>, engine_ready: 
             && nest_open(cx.orch.nest.get(&s.id).copied(), tasks)
         {
             let rows: Vec<AnyElement> = tasks.iter().map(|tk| child_row(cx, key, tk)).collect();
-            out.push(div().flex().flex_col().gap(t.space(1)).pl(t.space(4)).children(rows).into_any_element());
+            out.push(div().flex().flex_col().gap(t.space(1)).children(rows).into_any_element());
         }
     }
     out
@@ -977,6 +978,8 @@ fn child_row(cx: &Ctx, key: &str, tk: &crate::core::orchestrator::DelegatedTask)
     let (k, id) = (key.to_string(), sid.clone());
     row_base(t, format!("c-{key}-{sid}"), active)
         .h(t.rem(rem::CONTROL_SM))
+        // Sorotan selebar baris induk; hanya isinya yang menjorok (sejajar teks induk).
+        .pl(t.space(3) + gpui::px(1.) + t.space(4))
         .text_color(t.colors.fg)
         .on_click(move |_, _, cx| {
             let (k, id) = (k.clone(), id.clone());
@@ -1387,7 +1390,7 @@ impl Render for Sidebar {
                         .when_some(pbg, |d, c| d.bg(c))
                         .children(layers)
                         .children(sheen)
-                        .when_some(pborder, |d, c| d.border_1().border_color(c).px(t.space(2) - gpui::px(1.)))
+                        .when_some(pborder, |d, c| d.border_1().border_color(c).px(t.space(3)))
                         .on_click(cx.listener(move |s, _, _, cx| {
                             if !s.collapsed.remove(&pid) {
                                 s.collapsed.insert(pid.clone());
