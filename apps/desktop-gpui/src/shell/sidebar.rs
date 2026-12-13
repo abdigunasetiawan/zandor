@@ -36,6 +36,8 @@ pub struct Sidebar {
     search: Entity<TextInput>,
     rename: Entity<TextInput>,
     show_search: bool,
+    /// Penjalan perintah dari Root (tombol cari kepala sidebar membuka Command Palette).
+    pub on_command: Option<std::rc::Rc<dyn Fn(&str, &mut Window, &mut App)>>,
     tab: SharedString,
     collapsed: HashSet<String>,
     /// Item yang disematkan: `p:<idProject>` atau `s:<idSesi>`. Disimpan di pref `sidebarPinned`.
@@ -103,6 +105,7 @@ impl Sidebar {
             search,
             rename,
             show_search: false,
+            on_command: None,
             tab: "sessions".into(),
             // Saat aplikasi dibuka semua folder proyek dilipat agar rapi (tidak memulihkan state terakhir).
             collapsed: all_projects,
@@ -1148,18 +1151,18 @@ impl Render for Sidebar {
             // Titlebar menyatu dengan panel: ruang kosong kepala sidebar = area seret jendela.
             .child(div().flex_1().self_stretch().window_control_area(gpui::WindowControlArea::Drag))
             .child(
-                icon_button("sb-search", "search", i.t("sb.searchToggle")).muted(true)
+                // Tombol cari membuka Command Palette (Ctrl+K), bukan lagi kolom cari sesi.
+                icon_button("sb-search", "search", format!("{} (Ctrl+K)", i.t("palette.placeholder"))).muted(true)
                     .variant(ButtonVariant::Ghost)
                     .size(ControlSize::Sm)
-                    .pressed(self.show_search)
-                    .on_click(cx.listener(|s, _, w, cx| {
-                        s.show_search = !s.show_search;
-                        if s.show_search {
-                            let fh = s.search.read(cx).focus_handle(cx);
-                            w.focus(&fh, cx);
+                    .on_click({
+                        let cb = self.on_command.clone();
+                        move |_, w, cx| {
+                            if let Some(f) = cb.clone() {
+                                f("app.palette", w, cx);
+                            }
                         }
-                        cx.notify();
-                    })),
+                    }),
             )
             .child(div().flex_none().w(crate::ui::header_reserve("sidebar", cx)));
 

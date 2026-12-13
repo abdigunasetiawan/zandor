@@ -43,7 +43,15 @@ impl Root {
         // Kartu versi baru di dasar tumpukan toast (pojok kanan bawah).
         let notice = super::update_notice::init(cx);
         toasts.update(cx, |t, cx| t.set_footer(notice.into(), cx));
-        let sidebar = cx.new(|cx| super::sidebar::Sidebar::new(app.clone(), cx));
+        let me_sb = cx.entity().downgrade();
+        let sidebar = cx.new(|cx| {
+            let mut sb = super::sidebar::Sidebar::new(app.clone(), cx);
+            sb.on_command = Some(Rc::new(move |id: &str, w: &mut Window, cx: &mut App| {
+                let id = id.to_string();
+                me_sb.update(cx, |r, cx| r.run_user_command(&id, w, cx)).ok();
+            }));
+            sb
+        });
         let layout = cx.new(|cx| {
             ShellLayout::new(app.clone(), PanelContent { sidebar: Some(sidebar.clone().into()), chat: Some(cx.new(|cx| super::chat_panel::ChatPanel::new(app.clone(), cx)).into()), docs: {
                 super::docs_panel::DocsState::init(cx);
