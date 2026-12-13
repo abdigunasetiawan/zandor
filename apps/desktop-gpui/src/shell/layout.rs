@@ -198,6 +198,9 @@ impl ShellLayout {
             cx.notify();
         })
         .detach();
+        // Lebar klaster titlebar baru terukur setelah frame pertama; hitung ulang cadangan kepala panel saat berubah
+        // (tanpa ini cadangan tetap 0 dan tab panel paling kanan tertimpa klaster).
+        cx.observe_global::<super::titlebar::TitleCluster>(|_, cx| cx.notify()).detach();
         cx.set_global(OpenToolRequest(None));
         cx.observe_global::<OpenToolRequest>(|s, cx| {
             if let Some(t) = cx.global::<OpenToolRequest>().0 {

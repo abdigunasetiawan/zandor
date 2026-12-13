@@ -90,6 +90,8 @@ pub fn is_silent(m: &ChatMessage) -> bool {
 pub fn is_summary(m: &ChatMessage) -> bool {
     m.info.role == Role::Assistant
         && (m.info.id.ends_with(super::v2::SUMMARY_SUFFIX)
+            // Ringkasan OpenCode (auto/manual) ditulis agent khusus `compaction`, juga saat masih di-stream.
+            || m.info.agent.as_deref() == Some("compaction")
             || m.parts.iter().any(|p| matches!(&p.kind, PartKind::Text { text, .. } if text.starts_with(super::acp::convert::SUMMARY_TITLE))))
 }
 

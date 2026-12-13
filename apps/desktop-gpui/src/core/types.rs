@@ -358,7 +358,7 @@ pub fn to_message_info(raw: Option<&Value>) -> Option<MessageInfo> {
         created: n(t, "created", 0.),
         completed: t.get("completed").and_then(Value::as_f64),
         parent_id: ne(o, "parentID"),
-        agent: ne(o, "agent"),
+        agent: ne(o, "agent").or_else(|| ne(o, "mode")),
         provider_id: ne(o, "providerID").or_else(|| ne(model, "providerID")),
         variant: ne(o, "variant").or_else(|| ne(model, "variant")),
         model_id: ne(o, "modelID").or_else(|| ne(model, "modelID")),

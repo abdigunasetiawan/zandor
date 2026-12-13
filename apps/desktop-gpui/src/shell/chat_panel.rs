@@ -1220,7 +1220,7 @@ impl ChatPanel {
                     let open = self.expanded.contains(&key);
                     let before = c.turns[..k.saturating_sub(1)].iter().map(|n| &n.message.info);
                     let size = crate::core::model_switch::compaction_sizes(before, Some(&m.info), c.turns[k + 1..].iter().map(|n| &n.message.info));
-                    (open, chat_parts::compaction_row(&t, i, auto, size, Some(open), false, &m.info.id, chat_parts::toggle_key(&me, key)))
+                    (open, chat_parts::compaction_row(&t, i, auto, size, Some(open), streaming, &m.info.id, chat_parts::toggle_key(&me, key)))
                 });
                 if let Some((false, head)) = summary_head {
                     return wrap(div().w_full().child(head).into_any_element());

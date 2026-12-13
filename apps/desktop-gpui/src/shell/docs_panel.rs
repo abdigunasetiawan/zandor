@@ -1147,7 +1147,7 @@ impl Render for DocsPanel {
         // Bila panel Dokumen paling kanan, kepala berbagi baris dengan klaster titlebar (pemakaian, toggle panel,
         // kontrol jendela). Tab selalu di baris sendiri agar tidak tertutup.
         let reserve = crate::ui::header_reserve("docs", cx);
-        let split = reserve > gpui::px(0.);
+        let split = cx.try_global::<crate::ui::HeaderReserve>().is_some_and(|r| r.slot == Some("docs"));
         // Tombol kustomisasi di ujung kanan baris tab, hanya tampak saat baris tab di-hover (atau popup terbuka).
         let customize_btn = div()
             .flex_none()
