@@ -1144,18 +1144,24 @@ impl Render for DocsPanel {
         let viewer = viewer_name(kind, raw, has_diff, false);
         // Popup kustomisasi menempel di tombolnya (bukan di ujung bawah kolom panel).
         let custom = self.customize_popup(&t, &i, super::doc_style_section::groups_for_viewer(viewer), cx);
+        // Bila panel Dokumen paling kanan, kepala berbagi baris dengan klaster titlebar (pemakaian, toggle panel,
+        // kontrol jendela). Dengan lebih dari satu tab, tab dipindah ke baris sendiri agar tidak tertutup.
+        let reserve = crate::ui::header_reserve("docs", cx);
+        let split = reserve > gpui::px(0.) && open.len() > 1;
+        let (tabs_row, tabs_inline) = if split { (Some(tabs), None) } else { (None, Some(tabs.border_b_0())) };
         let tabs_bar = div()
             .flex()
             .flex_none()
             .items_center()
             .border_b_1()
             .border_color(t.colors.border_soft)
-            .child(div().flex_1().min_w_0().child(tabs.border_b_0()))
+            .when(split, |d| d.h(t.rem(rem::PANEL_HEADER_HEIGHT)).child(div().flex_1().h_full().window_control_area(gpui::WindowControlArea::Drag)))
+            .children(tabs_inline.map(|tb| div().flex_1().min_w_0().child(tb)))
             .child(div().flex_none().px(t.space(1)).relative().child(icon_button("doc-customize", "customize", i.t("docStyle.open")).muted(true).size(ControlSize::Sm).pressed(self.customize).on_click(cx.listener(|s, _, _, cx| {
                 s.customize = !s.customize;
                 cx.notify();
             }))).children(custom))
-            .child(div().flex_none().w(crate::ui::header_reserve("docs", cx)).h(t.rem(rem::PANEL_HEADER_HEIGHT)));
+            .child(div().flex_none().w(reserve).h(t.rem(rem::PANEL_HEADER_HEIGHT)));
         let (a_mode, a3, a4, a5, a6, a7) = (active.clone(), active.clone(), active.clone(), active.clone(), active.clone(), active.clone());
         let mut bar = div().flex().flex_wrap().flex_none().items_center().gap(t.space(1)).px(t.space(2)).py(t.space(1)).border_b_1().border_color(t.colors.border_soft);
         if has_raw_mode(kind) {
@@ -1415,6 +1421,7 @@ impl Render for DocsPanel {
             .flex_col()
             .size_full()
             .child(tabs_bar)
+            .children(tabs_row)
             .child(bar)
             .children(find_bar)
             .child(if viewer == "pdf" || viewer == "media" {

@@ -1126,8 +1126,9 @@ impl Render for Sidebar {
             .items_center()
             .gap(t.space(2))
             .px(t.space(3))
-            .pt(t.space(3))
-            .pb(t.space(2))
+            // Setinggi kepala panel lain agar garis pemisah antarpanel sejajar.
+            .flex_none()
+            .h(t.rem(rem::PANEL_HEADER_HEIGHT))
             .child(
                 div()
                     .flex_none()
