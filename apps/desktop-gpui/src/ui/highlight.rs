@@ -395,12 +395,43 @@ fn highlight_line_with(res: Option<std::sync::Arc<crate::core::editor_theme::Res
 }
 
 /// Warnai seluruh teks (baris dipisah '\n'): rentang byte terhadap teks utuh.
+/// Hasil dicache (blok kode/diff di chat dirender ulang tiap frame saat digulir; mewarnai ulang ribuan baris
+/// per frame membuat scroll patah). Kunci: hash bahasa + teks + tema aktif.
 pub fn highlight_text(lang: &str, text: &str, t: &Theme) -> Vec<(Range<usize>, HighlightStyle)> {
+    use std::hash::{Hash, Hasher};
+    type Cache = std::collections::HashMap<u64, std::rc::Rc<Vec<(Range<usize>, HighlightStyle)>>>;
+    thread_local! { static CACHE: std::cell::RefCell<Cache> = std::cell::RefCell::new(Cache::new()); }
+    if family(lang) == Family::Plain {
+        return vec![];
+    }
+    let res = crate::core::editor_theme::active();
+    let key = {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (lang, text, t.dark).hash(&mut h);
+        format!("{:?}{:?}{:?}", t.colors.fg, t.colors.accent, t.colors.bg).hash(&mut h);
+        res.as_ref().map(|r| std::sync::Arc::as_ptr(r) as usize).hash(&mut h);
+        h.finish()
+    };
+    if let Some(v) = CACHE.with(|c| c.borrow().get(&key).cloned()) {
+        return (*v).clone();
+    }
+    let out = highlight_text_uncached(res, lang, text, t);
+    CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.len() > 512 {
+            c.clear();
+        }
+        c.insert(key, std::rc::Rc::new(out.clone()));
+    });
+    out
+}
+
+fn highlight_text_uncached(res: Option<std::sync::Arc<crate::core::editor_theme::Resolver>>, lang: &str, text: &str, t: &Theme) -> Vec<(Range<usize>, HighlightStyle)> {
     let mut carry = Carry::None;
     let mut out = vec![];
     let mut off = 0;
     for line in text.split('\n') {
-        for (r, s) in highlight_line(lang, line, &mut carry, t) {
+        for (r, s) in highlight_line_with(res.clone(), lang, line, &mut carry, t) {
             out.push((r.start + off..r.end + off, s));
         }
         off += line.len() + 1;

@@ -140,6 +140,34 @@ fn assistant_preview_text(turn: &Turn) -> Option<String> {
 }
 
 /// Kelompokkan `turns` menjadi daftar giliran percakapan untuk navigator.
+/// `build_entries` menyalin & membersihkan teks seluruh riwayat; navigator dirender ulang tiap kali rentang terlihat
+/// berubah saat digulir, jadi hasilnya dicache per isi riwayat (alamat Vec giliran + jumlah + id/jumlah part terakhir).
+fn cached_entries(turns: &[Turn], off: usize, i: &I18n) -> std::rc::Rc<Vec<TurnNavEntry>> {
+    use std::hash::{Hash, Hasher};
+    thread_local! { static CACHE: std::cell::RefCell<Option<(u64, std::rc::Rc<Vec<TurnNavEntry>>)>> = const { std::cell::RefCell::new(None) }; }
+    let att = i.t("chat.turnAttachment");
+    let asst = i.t("chat.assistant");
+    let key = {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (turns.as_ptr() as usize, turns.len(), off, &att, &asst).hash(&mut h);
+        if let Some(l) = turns.last() {
+            (&l.message.info.id, l.message.parts.len(), l.message.info.completed.is_some()).hash(&mut h);
+            for p in &l.message.parts {
+                if let PartKind::Text { text, .. } = &p.kind {
+                    text.len().hash(&mut h);
+                }
+            }
+        }
+        h.finish()
+    };
+    if let Some(v) = CACHE.with(|c| c.borrow().as_ref().filter(|(k, _)| *k == key).map(|(_, v)| v.clone())) {
+        return v;
+    }
+    let v = std::rc::Rc::new(build_entries(turns, off, &att, &asst));
+    CACHE.with(|c| *c.borrow_mut() = Some((key, v.clone())));
+    v
+}
+
 pub(super) fn build_entries(
     turns: &[Turn],
     off: usize,
@@ -393,7 +421,7 @@ impl ChatPanel {
         i: &I18n,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let entries = build_entries(turns, off, &i.t("chat.turnAttachment"), &i.t("chat.assistant"));
+        let entries = cached_entries(turns, off, i);
         let total = entries.len();
         if total < 2 {
             return None;
