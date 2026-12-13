@@ -86,6 +86,8 @@ fn min_rem(p: PanelId) -> f32 {
         _ => 18.,
     }
 }
+/// Ruang label kepala panel paling kanan di luar cadangan klaster titlebar.
+const LAST_LABEL_REM: f32 = 8.;
 const DEFAULT_LAYOUT: [f32; 4] = [18., 34., 22., 26.];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -371,7 +373,11 @@ impl ShellLayout {
         let before: f32 = open[..sep].iter().map(|i| self.sizes[*i]).sum::<f32>() / total * gw;
         let pair = (self.sizes[a] + self.sizes[b]) / total * gw;
         let min_a = min_rem(RESIZABLE[a]) * 16. * scale;
-        let min_b = min_rem(RESIZABLE[b]) * 16. * scale;
+        let mut min_b = min_rem(RESIZABLE[b]) * 16. * scale;
+        if sep + 2 == open.len() {
+            let r: f32 = cx.try_global::<crate::ui::HeaderReserve>().map(|r| r.right).unwrap_or(px(0.)).into();
+            min_b = min_b.max(r + LAST_LABEL_REM * 16. * scale);
+        }
         let xa: f32 = (x - g.left()).into();
         let new_a = (xa - before).clamp(min_a, (pair - min_b).max(min_a));
         let pa = new_a / gw * total;
@@ -436,6 +442,7 @@ impl Render for ShellLayout {
                 .child(inner)
         };
 
+        let last_min = cx.try_global::<crate::ui::HeaderReserve>().map(|r| r.right).unwrap_or(px(0.)) + t.rem(LAST_LABEL_REM);
         let mut group = div()
             .relative()
             .flex()
@@ -579,7 +586,9 @@ impl Render for ShellLayout {
             group = group.child(
                 div()
                     .h_full()
-                    .min_w(t.rem(min_rem(pid)))
+                    // Panel paling kanan memuat klaster titlebar di kepalanya: lebar minimum = cadangan klaster + ruang
+                    // label, agar isi kepala (mis. ikon Git) tidak masuk ke bawah klaster.
+                    .min_w(if k + 1 == open.len() { t.rem(min_rem(pid)).max(last_min) } else { t.rem(min_rem(pid)) })
                     .flex_basis(px(0.))
                     .flex_grow(frac)
                     .flex_shrink(1.)

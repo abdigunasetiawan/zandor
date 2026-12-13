@@ -399,9 +399,7 @@ impl Render for TitleBar {
             // tombol cari (Ctrl+K). Klaster melayang di pojok kanan atas, tombol sejajar tengah kepala panel.
             let flush = crate::core::settings::SettingsStore::try_global(cx).is_some_and(|s| s.read(cx).str("panelStyle") == "flush");
             let gap = if flush { px(0.) } else { t.rem(rem::SEPARATOR) };
-            let head_bg = t.side_panel_bg();
             let left = div()
-                .relative()
                 .flex()
                 .flex_none()
                 .items_center()
@@ -409,9 +407,6 @@ impl Render for TitleBar {
                 .h_full()
                 .pt(gap)
                 .pr(t.space(1))
-                .pl(t.space(1))
-                // Latar solid: isi kepala panel sempit di bawah klaster (mis. ikon Git) tidak tembus/bertabrakan.
-                .child(div().absolute().top(gap).bottom(gpui::px(1.)).left_0().right_0().rounded_l(t.rem(rem::RADIUS_MD)).bg(head_bg))
                 // Menu, kembali/maju, dan cari tidak ditaruh di atas panel (pemilik): menu & palette tetap lewat
                 // Ctrl+K. Tanpa garis pemisah di kiri agar label kepala panel (Git, Terminal, …) mendapat ruang.
                 .child(tools);
