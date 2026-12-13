@@ -89,7 +89,7 @@ fn on_link(u: &str, window: &mut gpui::Window, cx: &mut gpui::App) {
 /// Tautan ke berkas lokal yang ditulis agent (`file:///C:/...` atau `C:\...`), mis. hasil kerja Claude Code/Antigravity.
 pub fn is_file_link(href: &str) -> bool {
     let h = href.trim();
-    h.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("file://")) || regex::Regex::new(r"^[\\/]?[A-Za-z]:[\\/]").expect("regex").is_match(h)
+    h.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("file://")) || { static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"^[\\/]?[A-Za-z]:[\\/]").expect("regex")); &*RE }.is_match(h)
 }
 
 /// Tautan yang diklik di respons model: menu kecil (buka di Browser Zandor / eksternal / salin) di posisi mouse.
@@ -132,7 +132,7 @@ pub fn resolve_path(s: &str) -> Option<String> {
     if s.is_empty() || s.len() > 400 || s.contains("://") || s.contains('\n') {
         return None;
     }
-    let abs = regex::Regex::new(r"^[A-Za-z]:[\\/]").expect("regex").is_match(s);
+    let abs = { static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"^[A-Za-z]:[\\/]").expect("regex")); &*RE }.is_match(s);
     let full = if abs {
         s.to_string()
     } else {
@@ -150,7 +150,7 @@ pub fn resolve_path(s: &str) -> Option<String> {
 /// Pecah teks biasa menjadi potongan (teks, path absolut yang ada di disk). Path boleh berspasi: diambil kandidat
 /// terpanjang dari huruf drive lalu dipendekkan per spasi sampai cocok dengan berkas/folder yang ada.
 pub fn split_paths(s: &str) -> Vec<(&str, Option<String>)> {
-    let re = regex::Regex::new(r"(?:^|[^A-Za-z0-9])([A-Za-z]:[\\/])").expect("regex");
+    let re = { static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?:^|[^A-Za-z0-9])([A-Za-z]:[\\/])").expect("regex")); &*RE };
     let mut out = vec![];
     let mut pos = 0;
     while let Some(c) = re.captures(&s[pos..]) {

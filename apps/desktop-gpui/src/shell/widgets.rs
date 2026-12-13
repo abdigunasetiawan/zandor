@@ -60,7 +60,7 @@ pub fn model_logo_sized(t: &Theme, cx: &App, provider: Option<&str>, model: Opti
 
 /// SAFE_IMAGE_URI: gambar hanya dari data: URI bertipe gambar.
 pub fn safe_image_uri(url: &str) -> bool {
-    regex::Regex::new(r"(?i)^data:image/(png|jpe?g|gif|webp|svg\+xml)[;,]").expect("regex").is_match(url)
+    { static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)^data:image/(png|jpe?g|gif|webp|svg\+xml)[;,]").expect("regex")); &*RE }.is_match(url)
 }
 
 /// fileUrlToPath: file:///C:/x → C:/x.
@@ -68,7 +68,7 @@ pub fn file_url_to_path(url: &str) -> Option<String> {
     let rest = url.strip_prefix("file://")?;
     let path = rest.find('/').map(|i| &rest[i..]).unwrap_or("");
     let p = percent_decode(path);
-    let win = regex::Regex::new(r"^/[A-Za-z]:").expect("regex");
+    let win = { static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"^/[A-Za-z]:").expect("regex")); &*RE };
     Some(if win.is_match(&p) { p[1..].to_string() } else { p })
 }
 

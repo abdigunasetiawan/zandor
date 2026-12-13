@@ -150,7 +150,7 @@ fn is_diff_header(l: &str) -> bool {
 }
 
 pub fn parse_diff(text: &str) -> Vec<DiffRow> {
-    let re = regex::Regex::new(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@").expect("regex");
+    let re = { static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@").expect("regex")); &*RE };
     let mut rows: Vec<DiffRow> = vec![];
     let (mut old_no, mut new_no, mut in_hunk) = (0u32, 0u32, false);
     for raw in text.replace("\r\n", "\n").split('\n') {
@@ -215,9 +215,9 @@ pub fn as_rows(lines: &[NumberedLine]) -> Vec<DiffRow> {
 }
 
 pub fn read_lines(output: &str) -> (Vec<NumberedLine>, String) {
-    let re = regex::Regex::new(r"(?s)<content>\n?(.*?)\n?</content>").expect("regex");
+    let re = { static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?s)<content>\n?(.*?)\n?</content>").expect("regex")); &*RE };
     let inner = re.captures(output).map(|c| c[1].to_string()).unwrap_or_else(|| output.to_string());
-    let num = regex::Regex::new(r"^(\d+): ?(.*)$").expect("regex");
+    let num = { static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"^(\d+): ?(.*)$").expect("regex")); &*RE };
     let (mut lines, mut notes) = (vec![], vec![]);
     for l in inner.split('\n') {
         if let Some(c) = num.captures(l) {
@@ -238,7 +238,7 @@ pub struct GrepGroup {
 }
 
 pub fn grep_groups(output: &str) -> Vec<GrepGroup> {
-    let re = regex::Regex::new(r"^\s+Line (\d+): ?(.*)$").expect("regex");
+    let re = { static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"^\s+Line (\d+): ?(.*)$").expect("regex")); &*RE };
     let mut groups: Vec<GrepGroup> = vec![];
     for l in output.split('\n') {
         if let Some(c) = re.captures(l) {
@@ -254,7 +254,7 @@ pub fn grep_groups(output: &str) -> Vec<GrepGroup> {
 }
 
 pub fn task_result(output: &str) -> String {
-    let re = regex::Regex::new(r"(?s)<task_result>\n?(.*?)\n?</task_result>").expect("regex");
+    let re = { static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?s)<task_result>\n?(.*?)\n?</task_result>").expect("regex")); &*RE };
     re.captures(output).map(|c| c[1].trim().to_string()).unwrap_or_else(|| output.trim().to_string())
 }
 

@@ -52,13 +52,13 @@ fn now() -> u64 {
 }
 
 fn strip_ansi(s: &str) -> String {
-    let re = regex::Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07").expect("regex");
+    let re = { static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07").expect("regex")); &*RE };
     re.replace_all(s, "").to_string()
 }
 
 /// Port yang disebut di output (mis. `http://localhost:5173`).
 pub fn detect_ports(text: &str) -> Vec<u16> {
-    let re = regex::Regex::new(r"(?i)(?:https?://)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]|::):(\d{2,5})").expect("regex");
+    let re = { static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)(?:https?://)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]|::):(\d{2,5})").expect("regex")); &*RE };
     let mut out = vec![];
     for c in re.captures_iter(&strip_ansi(text)) {
         if let Ok(n) = c[1].parse::<u32>() {

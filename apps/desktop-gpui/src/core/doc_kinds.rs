@@ -242,7 +242,7 @@ fn output_of(o: &Value) -> Option<NbOutput> {
     match o["output_type"].as_str()? {
         "stream" => Some(NbOutput::Text { text: clip(join(&o["text"])), stderr: o["name"] == "stderr" }),
         "error" => {
-            let ansi = regex::Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]").expect("regex");
+            let ansi = { static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]").expect("regex")); &*RE };
             Some(NbOutput::Error {
                 name: o["ename"].as_str().unwrap_or("Error").to_string(),
                 message: o["evalue"].as_str().unwrap_or("").to_string(),
