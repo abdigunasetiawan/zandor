@@ -130,6 +130,10 @@ impl Server {
                     // Engine v2 punya tool `question` bawaan (form → kartu pertanyaan Zandor); jangan dobel.
                     list.retain(|t| t.get("name").and_then(Value::as_str) != Some("zandor_question"));
                 }
+                // Tanpa model gambar bawaan, jangan tawarkan `zandor_image`: agent kerap memanggilnya lalu gagal.
+                if !self.image_ready() {
+                    list.retain(|t| t.get("name").and_then(Value::as_str) != Some("zandor_image"));
+                }
                 Ok(json!({ "tools": list }))
             }
             "resources/list" => Ok(json!({ "resources": [] })),
@@ -155,6 +159,11 @@ impl Server {
     /// Sesi panggilan ini: dari `_meta` opencode v2 bila ada, selain itu dari argumen server (agent ACP).
     fn session(&self) -> String {
         CALL_SESSION.with(|c| c.borrow().clone()).unwrap_or_else(|| self.args.session.clone())
+    }
+
+    /// Model gambar bawaan sudah dipilih? Dibaca langsung dari prefs.json di folder data (proses ini terpisah dari app).
+    fn image_ready(&self) -> bool {
+        std::fs::read_to_string(self.args.data.join("prefs.json")).is_ok_and(|s| crate::core::model_prefs::image_configured_in_prefs_file(&s))
     }
 
     fn control(&self, action: &str, args: Value, timeout: Duration) -> String {
@@ -228,6 +237,8 @@ impl Server {
                 }
             }
             "zandor_suggest_project" => Ok(self.control("suggest_project", Value::Object(a.clone()), Duration::from_secs(20))),
+            // Tool lama di cache agent tetap bisa terpanggil: jawab tegas agar agent tidak mencoba lagi.
+            "zandor_image" if !self.image_ready() => Err("Pembuatan gambar tidak aktif (model gambar bawaan belum dipilih pengguna). Jangan panggil zandor_image lagi di sesi ini; pakai placeholder (mis. kotak warna/SVG sederhana atau URL gambar contoh) dan beri tahu pengguna bahwa gambar bisa dibuat setelah memilih model di Pengaturan → Provider dan model.".into()),
             "zandor_image" => Ok(self.control("generate_image", Value::Object(a.clone()), Duration::from_secs(180))),
             "job_start" => {
                 let command = s("command").ok_or("command wajib")?;

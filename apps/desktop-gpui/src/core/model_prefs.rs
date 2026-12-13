@@ -54,6 +54,18 @@ pub fn parse(raw: Option<&str>) -> ModelPrefs {
     }
 }
 
+/// Apakah model gambar bawaan sudah dipilih, dibaca dari isi mentah prefs.json (dipakai proses server MCP yang
+/// tidak berbagi memori dengan aplikasi).
+pub fn image_configured_in_prefs_file(prefs_json: &str) -> bool {
+    let Ok(v) = serde_json::from_str::<Value>(prefs_json) else { return false };
+    parse(v.get(KEY).and_then(Value::as_str)).default_image.is_some()
+}
+
+/// Apakah model gambar bawaan sudah dipilih (proses aplikasi).
+pub fn image_configured() -> bool {
+    parse(read_pref(KEY).as_deref()).default_image.is_some()
+}
+
 fn ref_json(r: &Option<Ref>) -> Value {
     r.as_ref().map(|r| json!({"providerID": r.provider_id, "modelID": r.model_id})).unwrap_or(Value::Null)
 }
@@ -158,6 +170,15 @@ pub fn first_run_model(list: &[crate::core::engine::ModelOption]) -> Option<&cra
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn deteksi_model_gambar_dari_prefs_file() {
+        assert!(!image_configured_in_prefs_file("{}"));
+        assert!(!image_configured_in_prefs_file("rusak"));
+        let none = json!({ KEY: serialize(&ModelPrefs::default()) }).to_string();
+        assert!(!image_configured_in_prefs_file(&none));
+        let p = ModelPrefs { default_image: Some(Ref { provider_id: "openai".into(), model_id: "gpt-image-1".into() }), ..Default::default() };
+        assert!(image_configured_in_prefs_file(&json!({ KEY: serialize(&p) }).to_string()));
+    }
     #[test]
     fn model_pertama_deepseek_opencode() {
         let m = |p: &str, id: &str| crate::core::engine::ModelOption { provider_id: p.into(), model_id: id.into(), ..Default::default() };
