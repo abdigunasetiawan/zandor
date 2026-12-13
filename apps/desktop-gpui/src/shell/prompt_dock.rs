@@ -456,13 +456,25 @@ impl ChatPanel {
         let open = !self.dock.todos_closed;
         let active = todos.iter().position(|x| x.status == TodoStatus::InProgress);
         let current = active.map(|a| if halted { i.tp("todo.halted", &[("task", &todos[a].content)]) } else { todos[a].content.clone() }).unwrap_or_else(|| if done == todos.len() { i.t("todo.allDone") } else { String::new() });
-        let head = div()
-            .id("todos-head")
+        let row = div()
             .flex()
             .items_center()
             .gap(t.space(2))
             .w_full()
             .min_h(t.rem(rem::CONTROL_MD))
+            .child(div().flex_none().text_color(t.colors.fg_muted).child(icon("list_checks").size(IconSize::Sm)))
+            .child(div().flex_none().font_weight(FontWeight(t.ty(crate::theme::H4).weight)).child(i.t("todo.heading")))
+            .child(div().flex_none().font_family(t.font_code.clone()).text_size(t.rem(t.ty(crate::theme::SMALL).size)).text_color(t.colors.fg_muted).child(format!("{done}/{}", todos.len())))
+            .child(div().flex_1().min_w_0().truncate().small(t).text_color(t.colors.fg_muted).when(open, |d| d.invisible()).child(current))
+            .child(div().flex_none().text_color(t.colors.fg_muted).child(icon(if open { "chevron_up" } else { "chevron_down" }).size(IconSize::Sm)));
+        let frac = if todos.is_empty() { 0. } else { done as f32 / todos.len() as f32 };
+        // Bilah progres di bawah judul, di dalam pembungkus yang bisa diklik (buka/tutup): latar kepala ikut membungkusnya.
+        let head = div()
+            .id("todos-head")
+            .flex()
+            .flex_col()
+            .gap(t.space(1))
+            .w_full()
             .px(t.space(3))
             .py(t.space(2))
             .cursor_pointer()
@@ -472,21 +484,14 @@ impl ChatPanel {
                 s.dock.todos_closed = !s.dock.todos_closed;
                 cx.notify();
             }))
-            .child(div().flex_none().text_color(t.colors.fg_muted).child(icon("list_checks").size(IconSize::Sm)))
-            .child(div().flex_none().font_weight(FontWeight(t.ty(crate::theme::H4).weight)).child(i.t("todo.heading")))
-            .child(div().flex_none().font_family(t.font_code.clone()).text_size(t.rem(t.ty(crate::theme::SMALL).size)).text_color(t.colors.fg_muted).child(format!("{done}/{}", todos.len())))
-            .child(div().flex_1().min_w_0().truncate().small(t).text_color(t.colors.fg_muted).when(open, |d| d.invisible()).child(current))
-            .child(div().flex_none().text_color(t.colors.fg_muted).child(icon(if open { "chevron_up" } else { "chevron_down" }).size(IconSize::Sm)));
-        let frac = if todos.is_empty() { 0. } else { done as f32 / todos.len() as f32 };
-        // Bilah progres di atas kepala (bukan di bawah): latar kartu menyambung penuh sampai ke composer di bawahnya.
-        let bar = div().mx(t.space(3)).mt(t.space(2)).child(progress_bar(t, frac));
+            .child(row)
+            .child(progress_bar(t, frac));
         let top_r = self.stack_top_radius(t, rem::RADIUS_LG);
         let mut card = self.stack_card(t)
             .flex()
             .flex_col()
             .overflow_hidden()
             .rounded_t(top_r)
-            .child(bar)
             .child(head);
         if open {
             let item_r = t.inner_radius(rem::RADIUS_LG, rem::SPACE[1]);
