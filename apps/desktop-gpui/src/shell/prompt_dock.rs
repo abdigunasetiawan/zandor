@@ -478,15 +478,16 @@ impl ChatPanel {
             .child(div().flex_1().min_w_0().truncate().small(t).text_color(t.colors.fg_muted).when(open, |d| d.invisible()).child(current))
             .child(div().flex_none().text_color(t.colors.fg_muted).child(icon(if open { "chevron_up" } else { "chevron_down" }).size(IconSize::Sm)));
         let frac = if todos.is_empty() { 0. } else { done as f32 / todos.len() as f32 };
-        let bar = div().mx(t.space(3)).mb(t.space(1)).child(progress_bar(t, frac));
+        // Bilah progres di atas kepala (bukan di bawah): latar kartu menyambung penuh sampai ke composer di bawahnya.
+        let bar = div().mx(t.space(3)).mt(t.space(2)).child(progress_bar(t, frac));
         let top_r = self.stack_top_radius(t, rem::RADIUS_LG);
         let mut card = self.stack_card(t)
             .flex()
             .flex_col()
             .overflow_hidden()
             .rounded_t(top_r)
-            .child(head)
-            .child(bar);
+            .child(bar)
+            .child(head);
         if open {
             let item_r = t.inner_radius(rem::RADIUS_LG, rem::SPACE[1]);
             let mut list = div().id("todos-list").flex().flex_col().max_h(t.rem(14.)).overflow_y_scroll().p(t.space(1));
